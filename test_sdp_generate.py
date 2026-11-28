@@ -652,15 +652,19 @@ print("ok cut and fill")
 
 # ---- terrain mesh from the survey, DXF and PDF contours
 import sdp_terrain as _tr
-V38, F38 = pg37.terrain()
+_v37 = pg37.verts(); _cx = sum(q[0] for q in _v37) / len(_v37); _cy = sum(q[1] for q in _v37) / len(_v37); print("stand", _v37[:4]); pg37.add_building({"name": "H1", "x": _cx - 7, "y": max(q[1] for q in _v37) - 25, "w": 14, "d": 10})
+R38 = pg37.terrain(); V38, F38 = R38["V"], R38["F"]
 assert len(V38) > 100 and len(F38) > 100, (len(V38), len(F38))
 zs38 = [v[2] for v in V38]; assert max(zs38) - min(zs38) > 1, ("the ground slopes", min(zs38), max(zs38), pg37.verts()[:3])
 _tr.write_obj("/tmp/_t_terrain.obj", V38, F38)
 assert open("/tmp/_t_terrain.obj").read().count("\nf ") == len(F38)
 pg37.export_terrain("/tmp/_t_terrain.dxf")
 import ezdxf as _ez
-assert len(list(_ez.readfile("/tmp/_t_terrain.dxf").modelspace().query("3DFACE"))) == len(F38)
-dlg38 = _tr.TerrainDialog(pg37, V38, F38, []); dlg38.show(); dlg38.view.grab().save("/tmp/_t_terrain.png"); dlg38.yaw += 0.7; dlg38.view.update(); dlg38.close()
+assert len(list(_ez.readfile("/tmp/_t_terrain.dxf").modelspace().query("3DFACE"))) >= len(F38)
+assert 1 in R38["C"], "the road is built into the mesh"
+assert R38["cut"] + R38["fill"] > 0 and len(R38["pads"]) == 1 and 2 in R38["C"] and len(R38["solids"]) == 1, (R38["pads"], set(R38["C"]))
+pz = {round(V38[i][2], 3) for f_, k_ in zip(F38, R38["C"]) if k_ == 2 for i in f_}; assert max(pz) - min(pz) < 0.1, pz       # the pad is flat
+dlg38 = _tr.TerrainDialog(pg37, V38, F38, [], C=R38["C"], solids=R38["solids"]); dlg38.show(); dlg38.view.grab().save("/tmp/_t_terrain.png"); dlg38.yaw += 0.7; dlg38.view.update(); dlg38.close()
 import fitz as _fz                                                      # a vector PDF with red contours and 'nn.nnm' labels
 doc38 = _fz.open(); pgf = doc38.new_page(width=842, height=595)
 for k in range(10):

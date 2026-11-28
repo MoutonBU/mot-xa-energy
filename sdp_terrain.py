@@ -8,69 +8,205 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLa
 import sdp_parking as sp
 
 
-def build_mesh(under, poly, step=None, margin=12.0):
-    """(vertices [(x, y, z)], faces [(a, b, c)]) of the ground over the stand and a margin around it, in world metres.
-    Cells without a known height are left out, so the mesh never invents ground beyond the survey."""
+CLASS_NAMES = {0: "TERRAIN_MESH", 1: "ROAD_SURFACE", 2: "BUILDING_PAD", 3: "CUT_BATTER", 4: "FILL_BATTER"}
+
+
+def _smooth_level(arc, z, grade):
+    """a road's own level along its centre line: the ground there, smoothed over about 14 m and kept to the road's steepest allowed fall"""
     import numpy as np
+    z = np.array(z, float)
+    ok = np.isfinite(z)
+    if not ok.any():
+        return None
+    z = np.interp(arc, arc[ok], z[ok])
+    k = 3
+    pad = np.concatenate((np.full(k, z[0]), z, np.full(k, z[-1])))
+    z = np.convolve(pad, np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
+    ds = np.diff(arc)
+    for _ in range(2):
+        for i in range(1, len(z)):
+            z[i] = min(max(z[i], z[i - 1] - grade * ds[i - 1]), z[i - 1] + grade * ds[i - 1])
+        for i in range(len(z) - 2, -1, -1):
+            z[i] = min(max(z[i], z[i + 1] - grade * ds[i]), z[i + 1] + grade * ds[i])
+    return z
+
+
+def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, step=None, margin=12.0, reach=14.0):
+    """The ground as designed: roads at their own smooth level, flat pads for the buildings, and cut and fill batters sloped back to the natural ground.
+    roads: [(centre line points, half width)] (half width may be a list); pads: [(footprint polygon, storeys)].
+    Returns {"V", "F", "C" (class of each face: 0 ground, 1 road, 2 pad, 3 cut, 4 fill), "solids": [(polygon, z0, z1)], "cut", "fill" (m3), "pads": [levels]}"""
+    import numpy as np
+    import shapely
+    from shapely.geometry import LineString, Polygon
+    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": []}
     if under is None or not under.has_ground() or len(poly) < 3:
-        return [], []
+        return res
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
     x0, x1, y0, y1 = min(xs) - margin, max(xs) + margin, min(ys) - margin, max(ys) + margin
     if step is None:
-        step = max(1.0, max(x1 - x0, y1 - y0) / 110.0)
+        step = max(0.8, max(x1 - x0, y1 - y0) / 150.0)
     nx, ny = int((x1 - x0) / step) + 1, int((y1 - y0) / step) + 1
-    gx = x0 + np.arange(nx) * step
-    gy = y0 + np.arange(ny) * step
+    gx, gy = x0 + np.arange(nx) * step, y0 + np.arange(ny) * step
     X, Y = np.meshgrid(gx, gy)
-    Z = under.z_many(np.column_stack([X.ravel(), Y.ravel()])).reshape(ny, nx)
-    ok = np.isfinite(Z)
+    P = shapely.points(X.ravel(), Y.ravel())
+    Zn = under.z_many(np.column_stack([X.ravel(), Y.ravel()]))
+    Z, cls = Zn.copy(), np.zeros(len(Zn), int)
+    flat = np.zeros(len(Zn), bool)
+
+    def batter(dist, level, lim):
+        """slope back from a flat level over the cells at distance `dist` (nan where outside the reach)"""
+        near = (dist > 0) & (dist <= lim) & np.isfinite(Zn) & ~flat
+        if not near.any():
+            return
+        lv = level[near]
+        cut = Zn[near] > lv
+        zb = np.where(cut, np.minimum(Zn[near], lv + dist[near] / ratio), np.maximum(Zn[near], lv - dist[near] / ratio))
+        idx = np.where(near)[0]
+        chg = np.abs(zb - Zn[near]) > 0.02
+        # keep the steeper work where two batters meet
+        take = chg & (np.abs(zb - Zn[idx]) >= np.abs(Z[idx] - Zn[idx]) - 1e-9)
+        Z[idx[take]] = zb[take]
+        cls[idx[take]] = np.where(cut[take], 3, 4)
+
+    items = []
+    for C, hw in roads:
+        C = np.array(C, float)
+        if len(C) < 2:
+            continue
+        arc = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(C, axis=0).T))))
+        zl = _smooth_level(arc, under.z_many(C), max_grade)
+        if zl is None:
+            continue
+        half = np.full(len(C), float(hw)) if np.isscalar(hw) else np.array(hw, float)
+        ln = LineString(C)
+        dist = shapely.distance(ln, P)
+        sloc = shapely.line_locate_point(ln, P)
+        level = np.interp(sloc, arc, zl)
+        hh = np.interp(sloc, arc, half)
+        items.append((dist - hh, level, dist <= hh))
+    for fp, storeys in pads:
+        pg = Polygon(fp)
+        if not pg.is_valid or pg.area < 1:
+            continue
+        inside = shapely.contains_xy(pg, X.ravel(), Y.ravel())
+        zin = Zn[inside & np.isfinite(Zn)]
+        if len(zin) < 3:
+            zin = under.z_many(list(fp) + [pg.centroid.coords[0]])
+            zin = zin[np.isfinite(zin)]
+        if not len(zin):
+            continue
+        lv = float(np.mean(zin))
+        grown = pg.buffer(0.6)
+        dist = np.where(shapely.contains(grown, P), 0.0, shapely.distance(grown, P)) - 1e-9
+        res["pads"].append(lv)
+        res["solids"].append((list(fp), lv, lv + 3.0 * max(1, int(storeys or 1))))
+        items.append((np.where(dist <= 0, -1.0, dist), np.full(len(Zn), lv), dist <= 0, 2))
+    for it in items:
+        rel, level, inside = it[0], it[1], it[2]
+        kind = it[3] if len(it) > 3 else 1
+        ok = inside & np.isfinite(Zn)
+        Z[ok], cls[ok], flat[ok] = level[ok], kind, True
+    for it in items:                                           # batters after every flat is placed, so they never cut into a road or a pad
+        rel, level = it[0], it[1]
+        d = np.where(rel > 0, rel, 0.0)
+        batter(d, level, reach)
+    Zg, cg = Z.reshape(ny, nx), cls.reshape(ny, nx)
+    okg = np.isfinite(Zg)
     try:
-        from shapely.geometry import Polygon
         big = Polygon(poly).buffer(margin)
         ring = list(big.exterior.coords) if big.geom_type == "Polygon" else list(poly)
     except Exception:
         ring = list(poly)
-    vid, V, F = {}, [], []
+    vid, V, F, C_ = {}, [], [], []
 
     def vx(i, j):
         k = (i, j)
         if k not in vid:
             vid[k] = len(V)
-            V.append((float(gx[i]), float(gy[j]), float(Z[j, i])))
+            V.append((float(gx[i]), float(gy[j]), float(Zg[j, i])))
         return vid[k]
     for j in range(ny - 1):
         for i in range(nx - 1):
-            if not (ok[j, i] and ok[j, i + 1] and ok[j + 1, i] and ok[j + 1, i + 1]):
+            if not (okg[j, i] and okg[j, i + 1] and okg[j + 1, i] and okg[j + 1, i + 1]):
                 continue
             if not sp.pip(((gx[i] + gx[i + 1]) / 2, (gy[j] + gy[j + 1]) / 2), ring):
                 continue
-            a, b, c, d = vx(i, j), vx(i + 1, j), vx(i + 1, j + 1), vx(i, j + 1)
-            F += [(a, b, c), (a, c, d)]
-    return V, F
+            cs = [cg[j, i], cg[j, i + 1], cg[j + 1, i + 1], cg[j + 1, i]]
+            k = 1 if cs.count(1) >= 3 else 2 if cs.count(2) >= 3 else 3 if 3 in cs else 4 if 4 in cs else 0
+            a_, b_, c_, d_ = vx(i, j), vx(i + 1, j), vx(i + 1, j + 1), vx(i, j + 1)
+            F += [(a_, b_, c_), (a_, c_, d_)]
+            C_ += [k, k]
+    res.update(V=V, F=F, C=C_)
+    dz = (Zg - Zn.reshape(ny, nx))
+    dz = dz[np.isfinite(dz)]
+    res["fill"] = float(dz[dz > 0].sum() * step * step)
+    res["cut"] = float(-dz[dz < 0].sum() * step * step)
+    return res
 
 
-def write_obj(path, V, F):
+def build_mesh(under, poly, step=None, margin=12.0):
+    """(vertices [(x, y, z)], faces [(a, b, c)]) of the natural ground over the stand and a margin around it, in world metres.
+    Cells without a known height are left out, so the mesh never invents ground beyond the survey."""
+    r = build_design(under, poly, step=step, margin=margin)
+    return r["V"], r["F"]
+
+
+def write_obj(path, V, F, C=None, solids=()):
     with open(path, "w", encoding="utf-8") as f:
-        f.write("# terrain from the survey heights (metres, x east, y north, z up)\no terrain\n")
+        f.write("# terrain from the survey heights (metres, x east, y north, z up)\n")
         for x, y, z in V:
             f.write("v %.3f %.3f %.3f\n" % (x, y, z))
-        for a, b, c in F:
-            f.write("f %d %d %d\n" % (a + 1, b + 1, c + 1))
+        if C is None:
+            f.write("o terrain\n")
+            for a, b, c in F:
+                f.write("f %d %d %d\n" % (a + 1, b + 1, c + 1))
+        else:
+            for k in sorted(set(C)):
+                f.write("o %s\n" % CLASS_NAMES[k])
+                for (a, b, c), kk in zip(F, C):
+                    if kk == k:
+                        f.write("f %d %d %d\n" % (a + 1, b + 1, c + 1))
+        n = len(V)
+        for poly, z0, z1 in solids:
+            f.write("o BUILDING\n")
+            m = len(poly)
+            for z in (z0, z1):
+                for x, y in poly:
+                    f.write("v %.3f %.3f %.3f\n" % (x, y, z))
+            for i in range(m):
+                j = (i + 1) % m
+                f.write("f %d %d %d %d\n" % (n + i + 1, n + j + 1, n + m + j + 1, n + m + i + 1))
+            f.write("f " + " ".join(str(n + m + i + 1) for i in range(m)) + "\n")
+            n += 2 * m
 
 
-def add_to_dxf(msp, V, F, layer="TERRAIN_MESH"):
-    for a, b, c in F:
-        msp.add_3dface([V[a], V[b], V[c], V[c]], dxfattribs={"layer": layer})
+def add_to_dxf(msp, V, F, layer="TERRAIN_MESH", C=None, solids=()):
+    for t, (a, b, c) in enumerate(F):
+        lay = CLASS_NAMES[C[t]] if C is not None else layer
+        msp.add_3dface([V[a], V[b], V[c], V[c]], dxfattribs={"layer": lay})
+    for poly, z0, z1 in solids:
+        m = len(poly)
+        for i in range(m):
+            p, q = poly[i], poly[(i + 1) % m]
+            msp.add_3dface([(p[0], p[1], z0), (q[0], q[1], z0), (q[0], q[1], z1), (p[0], p[1], z1)], dxfattribs={"layer": "BUILDING_3D"})
+        if m in (3, 4):
+            msp.add_3dface([(x, y, z1) for x, y in poly] + [(poly[-1][0], poly[-1][1], z1)] * (4 - m), dxfattribs={"layer": "BUILDING_3D"})
+        else:
+            cx, cy = sum(p[0] for p in poly) / m, sum(p[1] for p in poly) / m
+            for i in range(m):
+                p, q = poly[i], poly[(i + 1) % m]
+                msp.add_3dface([(p[0], p[1], z1), (q[0], q[1], z1), (cx, cy, z1), (cx, cy, z1)], dxfattribs={"layer": "BUILDING_3D"})
 
 
 class TerrainDialog(QDialog):
     """A turnable view of the terrain: drag to turn, wheel to zoom, shaded by slope and coloured by height."""
 
-    def __init__(self, parent, V, F, lines=(), title="3D terrain"):
+    def __init__(self, parent, V, F, lines=(), title="3D terrain", C=None, solids=(), note=""):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(900, 640)
         self.V, self.F, self.lines = V, F, list(lines)
+        self.C, self.solids, self.note = (C if C is not None else [0] * len(F)), list(solids), note
         self.yaw, self.pitch, self.zoom, self.zx = -0.6, 0.9, 1.0, 2.0
         self._drag = None
         lay = QVBoxLayout(self)
@@ -97,7 +233,7 @@ class TerrainDialog(QDialog):
             self.cx = sum(v[0] for v in V) / len(V)
             self.cy = sum(v[1] for v in V) / len(V)
             self.span = max(max(v[0] for v in V) - min(v[0] for v in V), max(v[1] for v in V) - min(v[1] for v in V), 1.0)
-            self.info.setText("Ground from %.1f m to %.1f m, %d triangles. Drag to turn, wheel to zoom." % (self.zmin, self.zmax, len(F)))
+            self.info.setText("Ground %.1f m to %.1f m. %s Drag to turn, wheel to zoom." % (self.zmin, self.zmax, note))
 
     def _exag(self):
         self.zx = {2.0: 4.0, 4.0: 1.0}.get(self.zx, 2.0)
@@ -133,16 +269,34 @@ class TerrainDialog(QDialog):
         P = [self._proj(v) for v in self.V]
         tris = sorted(self.F, key=lambda f: -(P[f[0]][2] + P[f[1]][2] + P[f[2]][2]))
         rng = max(self.zmax - self.zmin, 0.01)
+        palette = {1: (88, 88, 92), 2: (205, 190, 150), 3: (226, 130, 30), 4: (40, 120, 205)}
+        cmap = dict(zip(map(tuple, self.F), self.C))
         for a, b, c in tris:
             za = (self.V[a][2] + self.V[b][2] + self.V[c][2]) / 3
             t = (za - self.zmin) / rng
             (ax, ay, _), (bx, by, _), (cx, cy, _) = P[a], P[b], P[c]
             nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
             sh = 0.8 + 0.2 * min(1.0, abs(nz) / 400.0)
-            col = QColor.fromRgbF(min(1, (0.55 + 0.4 * t) * sh), min(1, (0.75 - 0.15 * t) * sh), min(1, (0.45 + 0.05 * t) * sh))
+            k = cmap.get((a, b, c), 0)
+            if k in palette:
+                col = QColor(*[min(255, int(v * sh)) for v in palette[k]])
+            else:
+                col = QColor.fromRgbF(min(1, (0.55 + 0.4 * t) * sh), min(1, (0.75 - 0.15 * t) * sh), min(1, (0.45 + 0.05 * t) * sh))
             q.setPen(QPen(col, 0.6))
             q.setBrush(col)
             q.drawPolygon(QPolygonF([QPointF(ax, ay), QPointF(bx, by), QPointF(cx, cy)]))
+        quads = []
+        for poly, z0, z1 in self.solids:
+            m = len(poly)
+            for i in range(m):
+                pq = poly[i], poly[(i + 1) % m]
+                pts = [self._proj((pq[0][0], pq[0][1], z0)), self._proj((pq[1][0], pq[1][1], z0)), self._proj((pq[1][0], pq[1][1], z1)), self._proj((pq[0][0], pq[0][1], z1))]
+                quads.append((sum(p[2] for p in pts) / 4.0, pts, (235, 235, 230)))
+            quads.append((min(min(p[2] for p in qd[1]) for qd in quads[-m:]) - 0.01, [self._proj((x, y, z1)) for x, y in poly], (200, 60, 50)))
+        for _d, pts, colr in sorted(quads, key=lambda t_: -t_[0]):
+            q.setPen(QPen(QColor(90, 90, 90), 0.8))
+            q.setBrush(QColor(*colr))
+            q.drawPolygon(QPolygonF([QPointF(p[0], p[1]) for p in pts]))
         for pts, colr, w in self.lines:
             q.setPen(QPen(QColor(*colr), w))
             pp = [self._proj(p) for p in pts]

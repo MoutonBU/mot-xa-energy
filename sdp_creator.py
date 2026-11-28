@@ -2429,38 +2429,49 @@ class SdpPage(SitePage):
         self.set_hint("Numbers saved to " + path)
 
     def terrain(self):
+        """the designed ground: roads at their own level, a flat pad under every building, cut and fill batters (see sdp_terrain.build_design)"""
         import sdp_terrain as tr
         u = self.ground_u()
         if u is None:
-            return [], []
-        return tr.build_mesh(u, self.verts())
+            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": []}
+        roads = []
+        for rd in self.roads:
+            if len(rd["pts"]) < 2:
+                continue
+            c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
+            if len(c) < 2:
+                continue
+            arc, a_ = [], 0.0
+            for i, q in enumerate(c):
+                if i:
+                    a_ += math.hypot(q[0] - c[i - 1][0], q[1] - c[i - 1][1])
+                arc.append(a_)
+            roads.append((c, [self._half_at(rd, x) for x in arc]))
+        st = {b["block"]: b["storeys"] for b in self.blocks()}
+        pads = [(bpoly(b), st.get(b["name"], 3)) for b in self.buildings()]
+        return tr.build_design(u, self.verts(), roads, pads, self.batter.value(), self.max_road.value() / 100.0)
 
-    def show_terrain(self):
-        import sdp_terrain as tr
-        V, F = self.terrain()
-        if not V:
-            QMessageBox.information(self, self.TITLE, "Import a survey with contour heights first (a DXF, DWG or PDF that shows the heights).")
-            return
-        u = self.ground_u()
+    def _terrain_lines(self, u, V):
         lines = []
         v = self.verts()
         if len(v) >= 3:
             zs = u.z_many(v + [v[0]])
             lines.append(([(p[0], p[1], (z if z == z else V[0][2]) + 0.1) for p, z in zip(v + [v[0]], zs)], (200, 40, 40), 2))
-        for rd in self.roads:
-            c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
-            if len(c) >= 2:
-                zs = u.z_many(c)
-                lines.append(([(p[0], p[1], (z if z == z else V[0][2]) + 0.2) for p, z in zip(c, zs)], (70, 70, 70), 2))
-        for b in self.buildings():
-            P = bpoly(b)
-            zs = u.z_many(P + [P[0]])
-            lines.append(([(p[0], p[1], (z if z == z else V[0][2]) + 0.2) for p, z in zip(P + [P[0]], zs)], (40, 60, 160), 2))
-        tr.TerrainDialog(self, V, F, lines).exec()
+        return lines
+
+    def show_terrain(self):
+        import sdp_terrain as tr
+        r = self.terrain()
+        if not r["V"]:
+            QMessageBox.information(self, self.TITLE, "Import a survey with contour heights first (a DXF, DWG or PDF that shows the heights).")
+            return
+        note = "%d flat building pads, roads at their own level; cut %.0f m3 (orange), fill %.0f m3 (blue)." % (len(r["pads"]), r["cut"], r["fill"])
+        tr.TerrainDialog(self, r["V"], r["F"], self._terrain_lines(self.ground_u(), r["V"]), C=r["C"], solids=r["solids"], note=note).exec()
 
     def export_terrain(self, path=None):
         import sdp_terrain as tr
-        V, F = self.terrain()
+        r = self.terrain()
+        V, F = r["V"], r["F"]
         if not V:
             QMessageBox.information(self, self.TITLE, "Import a survey with contour heights first (a DXF, DWG or PDF that shows the heights).")
             return
@@ -2471,11 +2482,12 @@ class SdpPage(SitePage):
         if path.lower().endswith(".dxf"):
             import ezdxf
             doc = ezdxf.new("R2010")
-            doc.layers.add("TERRAIN_MESH", color=3)
-            tr.add_to_dxf(doc.modelspace(), V, F)
+            for nm, col in ((tr.CLASS_NAMES[0], 3), (tr.CLASS_NAMES[1], 9), (tr.CLASS_NAMES[2], 40), (tr.CLASS_NAMES[3], 30), (tr.CLASS_NAMES[4], 5), ("BUILDING_3D", 7)):
+                doc.layers.add(nm, color=col)
+            tr.add_to_dxf(doc.modelspace(), V, F, C=r["C"], solids=r["solids"])
             doc.saveas(path)
         else:
-            tr.write_obj(path, V, F)
+            tr.write_obj(path, V, F, r["C"], r["solids"])
         self.set_hint("Terrain (%d triangles) saved to %s" % (len(F), path))
 
     def export_dxf(self, path=None):

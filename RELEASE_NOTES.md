@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.421
+Current version: 1.86.422
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **SDP Creator: roads and flat building pads in the 3D terrain (1.86.422).** The 3D terrain now shows the designed ground: every road is built at its own smooth level (kept to the road gradient limit), every building stands on a flat pad with its block drawn on it (storeys x 3 m), and cut (orange) and fill (blue) batters slope back to the natural ground at the batter ratio you set. The cut and fill volumes are shown. The OBJ and DXF exports carry it in separate layers (TERRAIN_MESH, ROAD_SURFACE, BUILDING_PAD, CUT_BATTER, FILL_BATTER, BUILDING_3D).
 - **SDP Creator: contour heights from DXF, DWG and PDF, and a 3D terrain mesh (1.86.421).** The DXF/DWG reader now picks the contour lines by their heights (and the spot heights) and ignores boundary and dimension numbers. The PDF reader reads vector contour lines and their 'nn.nn m' labels, so a PDF survey also gives heights for the road gradients and cut and fill. New buttons: '3D terrain' (a turnable, height-coloured view with the stand, roads and buildings draped on it) and 'Export terrain (OBJ / DXF)' (OBJ mesh or DXF 3D faces for ArchiCAD and other CAD). Only ground the survey really covers is meshed. A DWG still needs the DWG converter to be read; a DXF always works.
 - **SDP Creator: no retaining walls, continuous cut and fill (1.86.420).** The retaining wall / Loffelstein option is switched off and hidden: the ground beside a road is shown only as cut (orange hatch) and fill (blue hatch). The bands now run the whole length of the road on both sides without gaps (a minimum visible width, and each band runs on into the next so cut meets fill end to end).
 - **SDP Creator: retaining walls drawn as real walls on the plan (1.86.419).** Each wall is now a clear, dark-edged band along the road (brown with brick joints for solid brick or stone, green with block marks for 70 degree Loffelstein) with a boxed label giving the type, height and thickness. It is part of the printed plan, not only a working aid.
