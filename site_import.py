@@ -121,12 +121,17 @@ class Underlay:
             self._gmodel = False
             try:
                 import numpy as np
-                from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+                from matplotlib import tri as _mt                       # (part of matplotlib, which pyplot already brings into the installer)
+                LinearTriInterpolator, Triangulation = _mt.LinearTriInterpolator, _mt.Triangulation
                 g = self.ground_samples()
                 zs = {round(q[2], 3) for q in g}
                 if len(g) >= 6 and len(zs) >= 2:
                     a = np.array(g, float)
-                    self._gmodel = (LinearNDInterpolator(a[:, :2], a[:, 2]), NearestNDInterpolator(a[:, :2], a[:, 2]), a[:, :2])
+                    _, ix = np.unique(np.round(a[:, :2], 3), axis=0, return_index=True)       # one height per place
+                    a = a[np.sort(ix)]
+                    tri = Triangulation(a[:, 0], a[:, 1])
+                    li = LinearTriInterpolator(tri, a[:, 2])
+                    self._gmodel = (lambda x, y, _li=li: _li(np.asarray(x, float), np.asarray(y, float)).filled(np.nan), None, a[:, :2])
             except Exception:
                 self._gmodel = False
         return self._gmodel or None
@@ -344,7 +349,6 @@ def _label_contours(polys, players, pz, texts, spots, reach=4.0):
     """a contour drawn flat gets the height written beside it: each number goes to the nearest flat line within `reach` metres.
     A number that is not beside any line is a spot height at that place."""
     import numpy as np
-    from scipy.spatial import cKDTree
     pts, own = [], []
     for i, pl in enumerate(polys):
         if pz[i] is not None or len(pl) < 2:
@@ -361,7 +365,19 @@ def _label_contours(polys, players, pz, texts, spots, reach=4.0):
     gotxy = {}
     loose = []
     if pts and texts:
-        tree = cKDTree(np.array(pts))
+        P_ = np.array(pts, float)
+        own_ = np.array(own)
+
+        class _Tree:
+            def query(self, q):
+                d = np.hypot(P_[:, 0] - q[0], P_[:, 1] - q[1])
+                k = int(d.argmin())
+                return float(d[k]), k
+
+            def query_ball_point(self, q, r):
+                d = np.hypot(P_[:, 0] - q[0], P_[:, 1] - q[1])
+                return [int(j) for j in np.nonzero(d <= r)[0]]
+        tree = _Tree()
         votes = {}
         near = []
         for x, y, v in texts:
