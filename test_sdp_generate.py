@@ -694,3 +694,23 @@ pg38 = sc.SdpPage(W()); up38.role = "site"; pg38.under["site"] = up38
 assert pg38.ground_u() is up38
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok terrain mesh and PDF contours")
+
+# ---- road levels: automatic, snap to a contour, ramps within the limits
+import numpy as _np2
+def _earth(pg_): w_ = pg_.terrain(); return w_["cut"] + w_["fill"]
+pg37.road_cb.setCurrentIndex(0); pg37._sync_level_box()
+pg37.lvl_cb.setCurrentIndex(2); pg37.set_road_level(); e_ground = _earth(pg37)
+pg37.lvl_cb.setCurrentIndex(0); pg37.set_road_level(); e_auto = _earth(pg37)
+assert pg37.roads[0]["lvl_mode"] == "auto" and e_auto <= e_ground + 1e-6, (e_auto, e_ground)
+pg37.best_contour(); assert pg37.roads[0]["lvl_mode"] == "contour" and pg37.roads[0]["lvl_h"] in u37.contour_heights(), pg37.roads[0]
+d38 = pg37.terrain(); pr38 = d38["profiles"][0]
+g38 = _np2.abs(_np2.diff(pr38["z"]) / _np2.diff(pr38["arc"])); assert g38.max() <= pg37.max_road.value() / 100.0 + 1e-3, g38.max()
+pg37.max_road.setValue(4.0); d39 = pg37.terrain(); g39 = _np2.abs(_np2.diff(d39["profiles"][0]["z"]) / _np2.diff(d39["profiles"][0]["arc"]))
+assert g39.max() <= 0.04 + 1e-3, "ramps keep to the limit you set"
+assert all(abs(r["grade"]) <= 0.04 + 1e-3 for r in d39["ramps"]), d39["ramps"][:1]
+ck39 = {c[0]: c for c in pg37.sdp()["checks"]}; assert "Road levels and ramps" in ck39 and ck39["Road levels and ramps"][3]
+pg37.max_road.setValue(12.5)
+pg37.plan.snapshot(900, 500).save("/tmp/ramps.png")
+st39 = pg37.state(); pg37c = sc.SdpPage(W()); pg37c.set_state(st39); assert pg37c.roads[0]["lvl_mode"] == "contour"
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok road levels and ramps")

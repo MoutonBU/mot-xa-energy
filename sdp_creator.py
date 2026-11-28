@@ -569,6 +569,21 @@ class SdpPage(SitePage):
         self.bend_cb.setToolTip("Click a bend point of a road on the plan (it turns orange), then pick the bend radius here.")
         self.bend_cb.activated.connect(lambda ix: self.sel_corner is not None and self.sel_corner[0] == "road" and self.set_road_radius(self.sel_corner[1], self.sel_corner[2], (0, 3, 4, 5, 6)[ix]))
         fl.addWidget(self._pair("Bend radius at selected point", self.bend_cb))
+        self.lvl_cb = QComboBox()
+        self.lvl_cb.addItems(["Automatic (least cut and fill, ramps within the limits)", "Snap to a contour height", "Follow the natural ground"])
+        self.lvl_cb.setToolTip("How the road's own level is set along its centre line. Automatic keeps the road as close to the ground as the gradient limits allow, so there is the least cut and fill, and puts the ramps where the contours need them. Snap to a contour holds the road at that contour's height where it crosses it.")
+        self.lvl_h = QComboBox()
+        self.lvl_h.setEditable(True)
+        self.lvl_h.setToolTip("The contour height the road is held at (pick one from the survey or type it).")
+        self.lvl_best = QPushButton("Best contour for this road")
+        self.lvl_best.setToolTip("Picks the survey contour closest to the middle height of the ground this road runs over, and snaps the road to it.")
+        self.curve_max = sl.spin(2, 20, 10.0, 1, " %")
+        self.curve_max.setToolTip("The steepest a road or ramp may be where it bends tightly (a radius under 20 m). 10 % is 1 in 10.")
+        self.lvl_cb.activated.connect(lambda _i: self.set_road_level())
+        self.lvl_h.activated.connect(lambda _i: self.set_road_level())
+        self.lvl_h.lineEdit().editingFinished.connect(lambda: self.set_road_level())
+        self.lvl_best.clicked.connect(lambda _=False: self.best_contour())
+        self.curve_max.valueChanged.connect(lambda _v: (None if self._pbusy else (self.plan.update(), self.update_metrics(), self.changed())))
         self.max_road = sl.spin(0, 30, 12.5, 1, " %")
         self.max_road.setToolTip("The steepest a road may be, from the heights on the survey (contour lines, the numbers written on them, spot heights). 12.5 % is 1 in 8, a usual limit for residential streets: set your municipality's own. 0 = no limit.")
         self.max_road.valueChanged.connect(lambda _v: (None if self._pbusy else (self.refresh_parking(user=True), self.plan.update())))
@@ -603,7 +618,11 @@ class SdpPage(SitePage):
         fl.addWidget(self._pair("Wall thickness", self.wall_t))
         fl.addWidget(self._pair("Wall from a drop of", self.wall_from))
         fl.addWidget(self._pair("Cut and fill slope", self.batter))
-        fl.addWidget(self._pair("Steepest road", self.max_road))
+        fl.addWidget(self._pair("Road level", self.lvl_cb))
+        fl.addWidget(self._pair("Contour height", self.lvl_h))
+        fl.addWidget(self.lvl_best)
+        fl.addWidget(self._pair("Steepest road / ramp", self.max_road))
+        fl.addWidget(self._pair("Steepest on tight bends", self.curve_max))
         fl.addWidget(self._pair("Steepest bay ground", self.max_bay))
         fl.addWidget(self.show_steep)
         self.corner_r = sl.spin(0, 3, 2, 1, " m")
@@ -1126,7 +1145,7 @@ class SdpPage(SitePage):
         """the designed ground for the plan (a coarser grid than the 3D view, and recalculated at most every 0.4 s while things are being moved)"""
         u = self.ground_u()
         if u is None:
-            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": [], "walls": []}
+            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": [], "walls": [], "ramps": []}
         key = self._terr_key_now(u, 0)
         if getattr(self, "_plan_key", None) == key:
             return self._plan_val
@@ -1159,7 +1178,7 @@ class SdpPage(SitePage):
         """the cut and fill of the designed ground: {"polys": [...], "cut": m3, "fill": m3, "pads": [levels], "pad_at": [(x, y, level)], "walls": [...]}.
         The same model as the 3D terrain: roads at their own level, a flat pad under each building, retaining walls or batters back to the natural ground."""
         if not self.cutfill_on.isChecked() or self.ground_u() is None:
-            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": [], "walls": []}
+            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": [], "walls": [], "ramps": []}
         return self.plan_design(quick)
 
     def wall_summary(self):
@@ -1379,13 +1398,79 @@ class SdpPage(SitePage):
                 self.left_sp.setValue(int(self.roads[i].get("left", 0)))
                 self.right_sp.setValue(int(self.roads[i].get("right", 0)))
                 self.start_sp.setValue(float(self.roads[i].get("start", 0.0)))
+                self._sync_level_box()
         finally:
             self._rw_busy = False
+
+    def _sync_level_box(self):
+        """show the level settings of the selected road"""
+        i = self.road_cb.currentIndex() if hasattr(self, "road_cb") else -1
+        u = self.ground_u()
+        self.lvl_cb.setEnabled(u is not None and 0 <= i < len(self.roads))
+        self.lvl_h.setEnabled(self.lvl_cb.isEnabled())
+        self.lvl_best.setEnabled(self.lvl_cb.isEnabled())
+        if not self.lvl_cb.isEnabled():
+            return
+        rd = self.roads[i]
+        self.lvl_cb.blockSignals(True)
+        self.lvl_cb.setCurrentIndex({"auto": 0, "contour": 1, "ground": 2}.get(rd.get("lvl_mode", "auto"), 0))
+        self.lvl_cb.blockSignals(False)
+        hs = u.contour_heights()
+        cur = [self.lvl_h.itemText(k) for k in range(self.lvl_h.count())]
+        want = ["%.2f" % h for h in hs]
+        if cur != want:
+            self.lvl_h.blockSignals(True)
+            self.lvl_h.clear()
+            self.lvl_h.addItems(want)
+            self.lvl_h.blockSignals(False)
+        v = rd.get("lvl_h")
+        self.lvl_h.blockSignals(True)
+        self.lvl_h.setEditText("" if v is None else "%.2f" % v)
+        self.lvl_h.blockSignals(False)
+
+    def set_road_level(self):
+        i = self.road_cb.currentIndex()
+        if self._pbusy or getattr(self, "_rw_busy", False) or not (0 <= i < len(self.roads)):
+            return
+        rd = self.roads[i]
+        rd["lvl_mode"] = ("auto", "contour", "ground")[self.lvl_cb.currentIndex()]
+        try:
+            rd["lvl_h"] = float(self.lvl_h.currentText().replace(",", ".")) if self.lvl_h.currentText().strip() else None
+        except ValueError:
+            rd["lvl_h"] = None
+        if rd["lvl_mode"] == "contour" and rd["lvl_h"] is None:
+            self.best_contour()
+            return
+        self.plan.update()
+        self.update_metrics()
+        self.changed()
+
+    def best_contour(self):
+        """snap the selected road to the contour nearest the middle height of the ground it runs over"""
+        i = self.road_cb.currentIndex()
+        u = self.ground_u()
+        if u is None or not (0 <= i < len(self.roads)):
+            return
+        rd = self.roads[i]
+        c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
+        import numpy as np
+        z = u.z_many(c)
+        z = z[np.isfinite(z)]
+        hs = u.contour_heights()
+        if not len(z) or not hs:
+            return
+        mid = float(np.median(z))
+        rd["lvl_mode"], rd["lvl_h"] = "contour", min(hs, key=lambda h: abs(h - mid))
+        self._sync_level_box()
+        self.plan.update()
+        self.update_metrics()
+        self.changed()
 
     def _load_road_fields(self, i):
         rd = self.roads[i]
         self._rw_busy = True
         try:
+            self._sync_level_box()
             self.road_w.setValue(rd["w"])
             self.left_sp.setValue(int(rd.get("left", 0)))
             self.right_sp.setValue(int(rd.get("right", 0)))
@@ -2381,7 +2466,7 @@ class SdpPage(SitePage):
     def _terr_key_now(self, u, plan):
         return (plan, round(self.batter.value(), 2), round(self.max_road.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), self.r_aisle.value(),
                 self.walls_on.isChecked(), self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2),
-                repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path"))) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
+                round(self.curve_max.value(), 2), repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path")), r.get("lvl_mode"), r.get("lvl_h")) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
 
     def terrain(self, plan=False):
         """the designed ground: roads at their own level, a flat pad under every building, walls or cut and fill batters (see sdp_terrain.build_design).
@@ -2389,7 +2474,7 @@ class SdpPage(SitePage):
         import sdp_terrain as tr
         u = self.ground_u()
         if u is None:
-            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": [], "walls": []}
+            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": [], "walls": [], "ramps": []}
         key = self._terr_key_now(u, plan)
         if not plan and getattr(self, "_terr_key", None) == key:
             return self._terr_val
@@ -2405,13 +2490,14 @@ class SdpPage(SitePage):
                 if i:
                     a_ += math.hypot(q[0] - c[i - 1][0], q[1] - c[i - 1][1])
                 arc.append(a_)
-            roads.append((c, [self._half_at(rd, x) for x in arc]))
+            roads.append((c, [self._half_at(rd, x) for x in arc], {"mode": rd.get("lvl_mode", "auto"), "h": rd.get("lvl_h")}))
         st = {b["block"]: b["storeys"] for b in self.blocks()}
         pads = [(bpoly(b), st.get(b["name"], 3)) for b in self.buildings()]
         v = self.verts()
         ext = max(max(q[0] for q in v) - min(q[0] for q in v), max(q[1] for q in v) - min(q[1] for q in v)) if v else 100.0
         r = tr.build_design(u, v, roads, pads, self.batter.value(), self.max_road.value() / 100.0, step=(max(1.2, ext / 110.0) if plan else None),
-                            walls=self.walls_on.isChecked(), wall_from=self.wall_from.value(), wall_t=self.wall_t.value(), wall_type=self.wall_type.currentIndex(), want_mesh=not plan)
+                            walls=self.walls_on.isChecked(), wall_from=self.wall_from.value(), wall_t=self.wall_t.value(), wall_type=self.wall_type.currentIndex(), want_mesh=not plan,
+                            curve_grade=self.curve_max.value() / 100.0)
         if not plan:
             self._terr_key, self._terr_val = key, r
         return r
@@ -2844,6 +2930,39 @@ class SdpPage(SitePage):
                 c_ = to((x_, y_))
                 p.setPen(QPen(QColor(120, 60, 0), 1))
                 p.drawText(QPointF(c_.x() - 28, c_.y() + 18), "Pad %.2f" % lv_)
+        if self.ground_u() is not None and self.cutfill_on.isChecked():       # the ramps: where the road climbs or falls steadily, with the gradient it is built at
+            f_ = QFont("Arial")
+            f_.setPixelSize(10 if W < 900 else 12)
+            f_.setBold(True)
+            p.setFont(f_)
+            for rp_ in self.plan_design(True).get("ramps", []):
+                pts_ = rp_["pts"]
+                if len(pts_) < 2:
+                    continue
+                a_, b_ = to(pts_[0]), to(pts_[-1])
+                m_ = to(pts_[len(pts_) // 2])
+                g_ = abs(rp_["grade"])
+                col_ = QColor(200, 30, 30) if g_ > self.max_road.value() / 100.0 + 1e-6 else QColor(30, 100, 60)
+                p.setPen(QPen(col_, 2.2, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPolyline(QPolygonF([to(q) for q in pts_]))
+                dx_, dy_ = b_.x() - a_.x(), b_.y() - a_.y()          # the arrow points down the ramp
+                if rp_["grade"] < 0:
+                    dx_, dy_ = -dx_, -dy_
+                ln_ = math.hypot(dx_, dy_) or 1.0
+                ux_, uy_ = dx_ / ln_, dy_ / ln_
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col_)
+                p.drawPolygon(QPolygonF([QPointF(m_.x() + ux_ * 9, m_.y() + uy_ * 9), QPointF(m_.x() - ux_ * 5 - uy_ * 6, m_.y() - uy_ * 5 + ux_ * 6), QPointF(m_.x() - ux_ * 5 + uy_ * 6, m_.y() - uy_ * 5 - ux_ * 6)]))
+                if s > 2:
+                    from PySide6.QtCore import QRectF as _QRf
+                    txt_ = "Ramp 1:%.1f (%.1f %%), %.0f m" % (1.0 / max(g_, 1e-3), g_ * 100, rp_["len"])
+                    fm_ = p.fontMetrics()
+                    r_ = _QRf(m_.x() + 12, m_.y() + 4, fm_.horizontalAdvance(txt_) + 8, fm_.height() + 2)
+                    p.setPen(QPen(col_, 1))
+                    p.setBrush(QColor(255, 255, 255, 225))
+                    p.drawRect(r_)
+                    p.drawText(r_, Qt.AlignmentFlag.AlignCenter, txt_)
         for w_ in (self.road_walls(True) if self.walls_on.isChecked() else []):                              # retaining walls along the roads and pads: drawn as real walls, clear at any zoom
             solid_ = w_["type"] == "solid"
             col_ = QColor(140, 84, 48) if solid_ else QColor(84, 124, 56)
@@ -3202,6 +3321,16 @@ class SdpPage(SitePage):
             wk = self.road_works()
             if wk["cut"] + wk["fill"] > 0.5:
                 a["checks"].append(("Cut and fill (roads and pads)", "cut %.0f m3, fill %.0f m3" % (wk["cut"], wk["fill"]), "%d building pads, slopes 1 in %.1f, from the survey heights" % (len(wk.get("pads", [])), self.batter.value()), True))
+        if getattr(self, "walls_on", None) is not None and self.ground_u() is not None and self.roads:
+            pd_ = self.plan_design()
+            rps, pr_ = pd_.get("ramps", []), pd_.get("profiles", [])
+            if pr_:
+                import numpy as _np
+                gm_ = max(float(_np.max(_np.abs(_np.diff(q_["z"]) / _np.maximum(_np.diff(q_["arc"]), 1e-6)))) for q_ in pr_ if len(q_["z"]) > 1)
+                ok_ = gm_ <= self.max_road.value() / 100.0 + 1e-3
+                a["checks"].append(("Road levels and ramps", "%d ramp(s), steepest %.1f %% (1 in %.1f)" % (len(rps), gm_ * 100, 1.0 / max(gm_, 1e-3)),
+                                    "at most %.1f %% (1 in %.1f), %.0f %% on tight bends" % (self.max_road.value(), 100.0 / max(self.max_road.value(), 0.1), self.curve_max.value()), ok_))
+                a["ok"] = a["ok"] and ok_
         ws = self.wall_summary() if getattr(self, "walls_on", None) is not None else None
         if ws:
             a["checks"].append(("Retaining walls", "%.0f m (up to %.1f m high)" % (ws["len"], ws["h"]), "%.0f mm thick, %.0f m Loffelstein, %.0f m solid" % (self.wall_t.value() * 1000, ws["loff"], ws["solid"]), True))
@@ -3329,7 +3458,7 @@ class SdpPage(SitePage):
     def state(self):
         d = super().state()
         d.update({"sdp": self.site(), "blocks": self.blocks(), "zones": [dict(z) for z in self.zones], "bays": [dict(b) for b in self.bays],
-                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "cutfill_on": self.cutfill_on.isChecked(), "batter": self.batter.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
+                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "cutfill_on": self.cutfill_on.isChecked(), "batter": self.batter.value(), "curve_max": self.curve_max.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
         return d
 
     # --- the turning handle (like the one in the house spacing tool): a ring round the selected building or parking area with a round handle to drag
@@ -3443,7 +3572,7 @@ class SdpPage(SitePage):
             if gd:
                 self.max_road.setValue(_num(gd.get("max_road"), 12.5)), self.max_bay.setValue(_num(gd.get("max_bay"), 8.0))
                 self.walls_on.setChecked(bool(gd.get("walls_on", True))), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
-                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
+                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.curve_max.setValue(_num(gd.get("curve_max"), 10.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
             self.fill_blocks([b for b in (d.get("blocks") or []) if isinstance(b, dict)])
             self.zones = [dict(z) for z in (d.get("zones") or []) if isinstance(z, dict) and z.get("poly")]
             self.bays = [dict(b) for b in (d.get("bays") or []) if isinstance(b, dict) and "x" in b]

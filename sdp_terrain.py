@@ -66,8 +66,118 @@ def _runs(mask, sign, closed=False, minlen=3):
     return out
 
 
+def _radius(C):
+    """the horizontal radius of a centre line at each point (inf on straights)"""
+    import numpy as np
+    n = len(C)
+    R = np.full(n, np.inf)
+    for i in range(1, n - 1):
+        a, b, c = C[i - 1], C[i], C[i + 1]
+        ab, bc, ca = math.hypot(b[0] - a[0], b[1] - a[1]), math.hypot(c[0] - b[0], c[1] - b[1]), math.hypot(a[0] - c[0], a[1] - c[1])
+        ar = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0
+        if ar > 1e-6:
+            R[i] = ab * bc * ca / (4.0 * ar)
+    if n > 2:
+        R[0], R[-1] = R[1], R[-2]
+    return R
+
+
+def design_profile(arc, zt, glim, mode="auto", h=None, zc=None):
+    """The level of a road along its centre line.
+    zt: the ground to follow at each station (the mean across the road); glim: the steepest fall allowed on each step; mode 'auto' keeps as close to the ground as the grade limit allows
+    (so cut and fill are least), 'contour' also holds the road at height h where it crosses that contour, 'ground' simply smooths the ground."""
+    import numpy as np
+    arc = np.asarray(arc, float)
+    n = len(arc)
+    ds = np.diff(arc)
+    zt = np.asarray(zt, float)
+    ok = np.isfinite(zt)
+    if not ok.any():
+        return None
+    zt = np.interp(arc, arc[ok], zt[ok])
+    if mode == "ground" or n < 3:
+        return _smooth_level(arc, zt, float(np.max(glim)) if len(glim) else 0.125)
+    lo, hi = float(zt.min()) - 1.0, float(zt.max()) + 1.0
+    if h is not None:
+        lo, hi = min(lo, h - 1.0), max(hi, h + 1.0)
+    dz = max(0.05, (hi - lo) / 400.0)
+    lv = lo + dz * np.arange(int((hi - lo) / dz) + 1)
+    K = len(lv)
+    pin = np.zeros(n)
+    if mode == "contour" and h is not None:
+        zz = np.asarray(zc if zc is not None else zt, float)
+        zz = np.interp(arc, arc[np.isfinite(zz)], zz[np.isfinite(zz)]) if np.isfinite(zz).any() else zt
+        cross = [i for i in range(n - 1) if (zz[i] - h) * (zz[i + 1] - h) <= 0]
+        idx = [i if abs(zz[i] - h) <= abs(zz[i + 1] - h) else i + 1 for i in cross] or [int(np.argmin(np.abs(zz - h)))]
+        pin[idx] = 1.0
+    INF = 1e18
+    cost = np.empty((n, K))
+    back = np.zeros((n, K), dtype=np.int16)
+    base = (lv[None, :] - zt[:, None]) ** 2
+    if pin.any():
+        base = base + pin[:, None] * 300.0 * (lv[None, :] - h) ** 2
+    cost[0] = base[0]
+    for i in range(1, n):
+        m = max(1, int(glim[i - 1] * ds[i - 1] / dz))
+        best = np.full(K, INF)
+        arg = np.zeros(K, dtype=np.int16)
+        prev = cost[i - 1]
+        for off in range(-m, m + 1):
+            sh = np.full(K, INF)
+            if off >= 0:
+                sh[off:] = prev[:K - off] if off else prev
+            else:
+                sh[:off] = prev[-off:]
+            better = sh < best
+            best = np.where(better, sh, best)
+            arg = np.where(better, off, arg)
+        cost[i] = base[i] + best
+        back[i] = arg
+    k = int(np.argmin(cost[-1]))
+    z = np.empty(n)
+    z[-1] = lv[k]
+    for i in range(n - 1, 0, -1):
+        k = k - int(back[i][k])
+        k = min(max(k, 0), K - 1)
+        z[i - 1] = lv[k]
+    # round the corners where the grade changes (an average keeps every grade inside the limit)
+    w = 2
+    pad = np.concatenate((np.full(w, z[0]), z, np.full(w, z[-1])))
+    z = np.convolve(pad, np.ones(2 * w + 1) / (2 * w + 1), mode="valid")
+    for _ in range(2):
+        for i in range(1, n):
+            z[i] = min(max(z[i], z[i - 1] - glim[i - 1] * ds[i - 1]), z[i - 1] + glim[i - 1] * ds[i - 1])
+        for i in range(n - 2, -1, -1):
+            z[i] = min(max(z[i], z[i + 1] - glim[i] * ds[i]), z[i + 1] + glim[i] * ds[i])
+    return z
+
+
+def find_ramps(C, arc, z, min_grade=0.05, min_len=6.0):
+    """the stretches of a road where it climbs or falls steadily: [{"pts": [...], "grade": signed fall as a fraction (negative = climbing), "len": m, "z0", "z1"}]"""
+    import numpy as np
+    n = len(arc)
+    out, i = [], 0
+    g = np.zeros(n - 1)
+    for k in range(n - 1):
+        d = arc[k + 1] - arc[k]
+        g[k] = (z[k + 1] - z[k]) / d if d > 1e-9 else 0.0
+    while i < n - 1:
+        if abs(g[i]) >= min_grade:
+            j = i
+            while j + 1 < n - 1 and abs(g[j + 1]) >= min_grade and (g[j + 1] > 0) == (g[i] > 0):
+                j += 1
+            L = float(arc[j + 1] - arc[i])
+            if L >= min_len:
+                out.append({"pts": [tuple(map(float, q)) for q in C[i:j + 2]], "grade": float((z[j + 1] - z[i]) / L), "len": L, "z0": float(z[i]), "z1": float(z[j + 1]),
+                            "max": float(np.max(np.abs(g[i:j + 1])))})
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
 def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, step=None, margin=12.0, reach=14.0,
-                 walls=False, wall_from=0.5, wall_t=0.35, wall_type=0, want_mesh=True):
+                 walls=False, wall_from=0.5, wall_t=0.35, wall_type=0, want_mesh=True, curve_grade=0.10, curve_radius=20.0):
     """The ground as designed: roads at their own smooth level, flat pads for the buildings, and cut and fill batters sloped back to the natural ground.
     Where the ground beside a road or pad is higher or lower by more than wall_from and walls is on, a retaining wall holds it instead (solid in a cut,
     70 degree Loffelstein in a fill) and there is no batter there.
@@ -76,7 +186,7 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
     import numpy as np
     import shapely.geometry
     from shapely.geometry import LineString, Polygon
-    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": [], "walls": []}
+    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": [], "walls": [], "ramps": [], "profiles": []}
     if under is None or not under.has_ground() or len(poly) < 3:
         return res
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
@@ -131,20 +241,28 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
 
     items, roadgeo = [], []
     N_ = len(Zn)
-    for C, hw in roads:
+    for rt in roads:
+        C, hw = rt[0], rt[1]
+        opt = rt[2] if len(rt) > 2 and rt[2] else {}
         C = np.array(C, float)
         if len(C) < 2:
             continue
         arc = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(C, axis=0).T))))
-        zl = _smooth_level(arc, zn_at(C), max_grade)
-        if zl is None:
-            continue
         half = np.full(len(C), float(hw)) if np.isscalar(hw) else np.array(hw, float)
         T = np.gradient(C, axis=0)
         Ln = np.hypot(T[:, 0], T[:, 1])
         Ln[Ln < 1e-9] = 1.0
         T = T / Ln[:, None]
         Nn = np.column_stack((-T[:, 1], T[:, 0]))
+        zc_ = zn_at(C)
+        zt_ = np.nanmean(np.vstack((zc_, zn_at(C + Nn * half[:, None]), zn_at(C - Nn * half[:, None]))), axis=0) if len(C) else zc_
+        R_ = _radius(C)
+        glim = np.where(0.5 * (R_[:-1] + R_[1:]) < curve_radius, min(curve_grade, max_grade), max_grade)
+        zl = design_profile(arc, zt_, glim, opt.get("mode", "auto"), opt.get("h"), zc_)
+        if zl is None:
+            continue
+        res["profiles"].append({"arc": arc, "z": zl, "C": C})
+        res["ramps"] += find_ramps(C, arc, zl)
         rmax = float(half.max()) + reach
         cand = np.where((Xr >= C[:, 0].min() - rmax) & (Xr <= C[:, 0].max() + rmax) & (Yr >= C[:, 1].min() - rmax) & (Yr <= C[:, 1].max() + rmax))[0]
         rel = np.full(N_, np.inf)

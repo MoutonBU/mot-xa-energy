@@ -143,6 +143,12 @@ class Underlay:
                 self._gmodel = False
         return self._gmodel or None
 
+    def contour_heights(self):
+        """the heights of the contour lines in the drawing, lowest first"""
+        zs = {round(float(z), 3) for _p, z in self.ground_lines}
+        zs |= {round(float(z), 3) for z in self.poly_z if z is not None}
+        return sorted(zs)
+
     def has_ground(self):
         return self.ground() is not None
 
