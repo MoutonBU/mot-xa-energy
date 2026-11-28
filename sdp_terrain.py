@@ -177,7 +177,7 @@ def find_ramps(C, arc, z, min_grade=0.05, min_len=6.0):
 
 
 def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, step=None, margin=12.0, reach=14.0,
-                 walls=False, wall_from=0.5, wall_t=0.35, wall_type=0, want_mesh=True, curve_grade=0.10, curve_radius=20.0):
+                 walls=False, wall_from=0.5, wall_t=0.35, wall_type=0, want_mesh=True, curve_grade=0.10, curve_radius=20.0, apron=2.0, road_polys=()):
     """The ground as designed: roads at their own smooth level, flat pads for the buildings, and cut and fill batters sloped back to the natural ground.
     Where the ground beside a road or pad is higher or lower by more than wall_from and walls is on, a retaining wall holds it instead (solid in a cut,
     70 degree Loffelstein in a fill) and there is no batter there.
@@ -289,11 +289,18 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
             sd = np.where(cx * Nn[kk, 0] + cy * Nn[kk, 1] >= 0, 1.0, -1.0)
             nowall[cand] = np.where(sd > 0, ws[1.0][kk], ws[-1.0][kk])
         items.append((rel, level, inside, 1, nowall))
+    platforms = []
     for fp, storeys in pads:
         pg = Polygon(fp)
         if not pg.is_valid or pg.area < 1:
             continue
-        inside_ = shapely.contains_xy(pg, Xr, Yr)
+        try:                                                       # a clean terrace around the building: its bounding rectangle and a walkway all round
+            plat = pg.minimum_rotated_rectangle.buffer(apron, join_style=2) if apron > 0 else pg
+        except Exception:
+            plat = pg.buffer(apron, join_style=2)
+        if plat.geom_type != "Polygon" or plat.area < 1:
+            continue
+        inside_ = shapely.contains_xy(plat, Xr, Yr)
         zin = Zn[inside_ & np.isfinite(Zn)]
         if len(zin) < 3:
             zin = zn_at(list(fp) + [pg.centroid.coords[0]])
@@ -301,7 +308,8 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
         if not len(zin):
             continue
         lv = float(np.mean(zin))
-        grown = pg.buffer(0.6, join_style=2)
+        grown = plat
+        platforms.append(plat)
         res["pads"].append(lv)
         res["pad_at"].append((pg.centroid.x, pg.centroid.y, lv))
         res["solids"].append((list(fp), lv, lv + 3.0 * max(1, int(storeys or 1))))
@@ -318,10 +326,17 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
         inside[cand] = ins
         if walls and grown.geom_type == "Polygon":
             ring = LineString(grown.exterior.coords)
-            L = ring.length
-            n = max(8, int(L / 1.5))
-            ss = np.linspace(0, L, n, endpoint=False)
-            R = np.array([ring.interpolate(float(v)).coords[0] for v in ss])
+            co = list(grown.exterior.coords)
+            R, sarc, acc = [], [], 0.0
+            for q0, q1 in zip(co[:-1], co[1:]):                       # a station at every corner and at least every 1.5 m
+                sl_ = math.hypot(q1[0] - q0[0], q1[1] - q0[1])
+                nseg = max(1, int(math.ceil(sl_ / 1.5)))
+                for k_ in range(nseg):
+                    R.append((q0[0] + (q1[0] - q0[0]) * k_ / nseg, q0[1] + (q1[1] - q0[1]) * k_ / nseg))
+                    sarc.append(acc + sl_ * k_ / nseg)
+                acc += sl_
+            R, sarc = np.array(R), np.array(sarc)
+            n = len(R)
             Tg = np.roll(R, -1, axis=0) - np.roll(R, 1, axis=0)
             Tl = np.hypot(Tg[:, 0], Tg[:, 1])
             Tl[Tl < 1e-9] = 1.0
@@ -331,7 +346,9 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
             Nr = np.where(isin[:, None], -Nr, Nr)
             d = zn_at(R + Nr * 0.5) - lv
             wz = add_walls(np.vstack((R, R[:1])), np.append(d, d[0]))[:-1]
-            kk = np.clip(np.rint(shapely.line_locate_point(ring, Pc) / (L / n)).astype(int), 0, n - 1)
+            loc = shapely.line_locate_point(ring, Pc)
+            kk = np.clip(np.searchsorted(sarc, loc), 0, n - 1)
+            kk = np.where((kk > 0) & (np.abs(sarc[np.maximum(kk - 1, 0)] - loc) < np.abs(sarc[kk] - loc)), kk - 1, kk)
             nowall[cand] = wz[kk]
         items.append((rel, np.full(N_, lv), inside, 2, nowall))
     for rel, level, inside, kind, _nw in items:
@@ -348,24 +365,48 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
     dzf = dz[np.isfinite(dz)]
     res["fill"] = float(dzf[dzf > 0].sum() * step * step)
     res["cut"] = float(-dzf[dzf < 0].sum() * step * step)
-    # the same earthwork as smooth shapes for the plan: pads and batters (not the road surface itself), cut where the natural ground is above the finished level
+    # the same earthwork as smooth shapes for the plan: batters beside the roads and pads, and the cut and fill inside each terrace (where the wall holds it)
     try:
         from shapely.ops import unary_union
         d_all = (Z - Zn)
         h = step / 2.0
-        rp = unary_union([ln.buffer(hw_, cap_style=2) for ln, hw_ in roadgeo]) if roadgeo else None
+        if road_polys:
+            rp = unary_union([Polygon(q).buffer(0) for q in road_polys if len(q) >= 3])
+        elif roadgeo:
+            rp = unary_union([ln.buffer(hw_, cap_style=2) for ln, hw_ in roadgeo])
+        else:
+            rp = None
+        PP = unary_union(platforms) if platforms else None
+        flat_u = unary_union([g_ for g_ in (rp, PP) if g_ is not None]) if (rp is not None or PP is not None) else None
+        parts = {}
         for kind, mask in (("cut", (d_all < -0.03)), ("fill", (d_all > 0.03))):
-            m = mask & np.isin(cls, (2, 3, 4)) & np.isfinite(Zn)
-            idx = np.where(m)[0]
-            if not len(idx):
+            mk = mask & np.isfinite(Zn)
+            shp = None
+            ib = np.where(mk & np.isin(cls, (3, 4)))[0]
+            if len(ib):
+                ub = shapely.union_all(shapely.box(Xr[ib] - h, Yr[ib] - h, Xr[ib] + h, Yr[ib] + h))
+                if flat_u is not None:                              # reach right up to the road edge and the wall so there is no gap
+                    ub = unary_union([ub, flat_u.intersection(ub.buffer(step * 1.3))])
+                ub = _smooth_outline(ub, step)
+                if flat_u is not None:
+                    ub = ub.difference(flat_u)
+                shp = ub
+            ip = np.where(mk & (cls == 2))[0]
+            if len(ip) and PP is not None:
+                up = _smooth_outline(shapely.union_all(shapely.box(Xr[ip] - h, Yr[ip] - h, Xr[ip] + h, Yr[ip] + h)), step).buffer(step * 0.6).intersection(PP)
+                parts[kind + "_in"] = up
+            if shp is not None:
+                parts[kind] = shp
+        if "cut_in" in parts and "fill_in" in parts:
+            parts["fill_in"] = parts["fill_in"].difference(parts["cut_in"])
+        for kind in ("cut", "fill"):
+            gs = [parts[k] for k in (kind, kind + "_in") if k in parts]
+            if not gs:
                 continue
-            boxes = shapely.box(Xr[idx] - h, Yr[idx] - h, Xr[idx] + h, Yr[idx] + h)
-            u_ = _smooth_outline(shapely.union_all(boxes), step)
-            if rp is not None:
-                u_ = u_.difference(rp)
+            u_ = unary_union(gs)
             for g in (list(u_.geoms) if hasattr(u_, "geoms") else [u_]):
-                if g.geom_type == "Polygon" and g.area >= 2.0:
-                    res["polys"].append({"poly": _chaikin([tuple(map(float, c)) for c in list(g.exterior.coords)[:-1]], 2), "kind": kind, "h": float(np.abs(d_all[idx]).max())})
+                if g.geom_type == "Polygon" and g.area >= 1.5:
+                    res["polys"].append({"poly": _chaikin([tuple(map(float, c)) for c in list(g.exterior.coords)[:-1]], 1), "kind": kind, "h": float(np.abs(d_all[np.isfinite(d_all) & (cls > 1)]).max()) if (cls > 1).any() else 0.0})
     except Exception:
         pass
     if not want_mesh:

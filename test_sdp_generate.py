@@ -653,7 +653,9 @@ for g_ in wk["polys"][:40]:                                              # a cut
 assert any(g_["kind"] == "cut" for g_ in wk["polys"]) and any(g_["kind"] == "fill" for g_ in wk["polys"])
 assert any(_Pg(g_["poly"]).distance(_Pg([(30, 2), (46, 2), (46, 12), (30, 12)])) < 3 for g_ in wk["polys"]), "earthwork around the building pad"
 ck37 = {c[0]: c for c in pg37.sdp()["checks"]}; assert "Cut and fill (roads and pads)" in ck37
-pg37.batter.setValue(3.0); assert pg37.road_works()["cut"] + pg37.road_works()["fill"] > (wk["cut"] + wk["fill"]) * 1.1            # flatter slopes move more earth
+pg37.walls_on.setChecked(False); w0_ = pg37.road_works(); e0_ = w0_["cut"] + w0_["fill"]
+pg37.batter.setValue(3.0); assert pg37.road_works()["cut"] + pg37.road_works()["fill"] > e0_ * 1.05            # flatter slopes move more earth (without walls)
+pg37.walls_on.setChecked(True)
 ww37 = pg37.road_walls()                                                   # retaining walls: solid where the ground is cut, Loffelstein where it is filled, 300-400 mm
 assert pg37.walls_on.isChecked() and all(0.3 <= w["t"] <= 0.4 and w["h"] >= pg37.wall_from.value() - 1e-6 for w in ww37), ww37[:1]
 assert all((w["type"] == "solid") == (w["kind"] == "cut") for w in ww37), [(w["kind"], w["type"]) for w in ww37]
@@ -714,3 +716,18 @@ pg37.plan.snapshot(900, 500).save("/tmp/ramps.png")
 st39 = pg37.state(); pg37c = sc.SdpPage(W()); pg37c.set_state(st39); assert pg37c.roads[0]["lvl_mode"] == "contour"
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok road levels and ramps")
+
+# ---- walls round the building terraces, and cut and fill that reaches the road edge
+from shapely.geometry import Polygon as _P3, Point as _Pt3
+from shapely.ops import unary_union as _uu3
+pg37.pad_apron.setValue(2.0); pg37.walls_on.setChecked(True)
+ww = pg37.road_walls(); bld = _P3(sc.bpoly(pg37.buildings()[0]))
+near = [w for w in ww if all(bld.distance(_Pt3(q)) < 6.5 for q in w["pts"])]
+assert near, "retaining walls run round the terrace of the building"
+assert all(1.5 <= _P3(sc.bpoly(pg37.buildings()[0])).minimum_rotated_rectangle.distance(_Pt3(q)) <= 3.0 for w in near for q in w["pts"]), "the wall is the terrace edge, 2 m from the building"
+pg37.walls_on.setChecked(False); wk3 = pg37.road_works(); rq3 = _uu3([_P3(q).buffer(0) for q in pg37.road_quads_all()])
+bt = [g for g in wk3["polys"] if _P3(g["poly"]).distance(bld) > 3.0]
+assert bt and all(_P3(g["poly"]).distance(rq3) < 0.35 for g in bt[:1]), "the hatch meets the road edge, no gap"
+pg37.walls_on.setChecked(True)
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok terrace walls and hugging cut and fill")

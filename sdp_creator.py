@@ -577,6 +577,9 @@ class SdpPage(SitePage):
         self.lvl_h.setToolTip("The contour height the road is held at (pick one from the survey or type it).")
         self.lvl_best = QPushButton("Best contour for this road")
         self.lvl_best.setToolTip("Picks the survey contour closest to the middle height of the ground this road runs over, and snaps the road to it.")
+        self.pad_apron = sl.spin(0, 8, 2.0, 1, " m")
+        self.pad_apron.setToolTip("How far the flat terrace reaches beyond the building on every side (a walkway). The retaining wall runs round the terrace.")
+        self.pad_apron.valueChanged.connect(lambda _v: (None if self._pbusy else (self.plan.update(), self.update_metrics(), self.changed())))
         self.curve_max = sl.spin(2, 20, 10.0, 1, " %")
         self.curve_max.setToolTip("The steepest a road or ramp may be where it bends tightly (a radius under 20 m). 10 % is 1 in 10.")
         self.lvl_cb.activated.connect(lambda _i: self.set_road_level())
@@ -617,6 +620,7 @@ class SdpPage(SitePage):
         fl.addWidget(self._pair("Retaining wall type", self.wall_type))
         fl.addWidget(self._pair("Wall thickness", self.wall_t))
         fl.addWidget(self._pair("Wall from a drop of", self.wall_from))
+        fl.addWidget(self._pair("Terrace round buildings", self.pad_apron))
         fl.addWidget(self._pair("Cut and fill slope", self.batter))
         fl.addWidget(self._pair("Road level", self.lvl_cb))
         fl.addWidget(self._pair("Contour height", self.lvl_h))
@@ -2466,7 +2470,7 @@ class SdpPage(SitePage):
     def _terr_key_now(self, u, plan):
         return (plan, round(self.batter.value(), 2), round(self.max_road.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), self.r_aisle.value(),
                 self.walls_on.isChecked(), self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2),
-                round(self.curve_max.value(), 2), repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path")), r.get("lvl_mode"), r.get("lvl_h")) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
+                round(self.curve_max.value(), 2), round(self.pad_apron.value(), 2), repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path")), r.get("lvl_mode"), r.get("lvl_h")) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
 
     def terrain(self, plan=False):
         """the designed ground: roads at their own level, a flat pad under every building, walls or cut and fill batters (see sdp_terrain.build_design).
@@ -2497,7 +2501,7 @@ class SdpPage(SitePage):
         ext = max(max(q[0] for q in v) - min(q[0] for q in v), max(q[1] for q in v) - min(q[1] for q in v)) if v else 100.0
         r = tr.build_design(u, v, roads, pads, self.batter.value(), self.max_road.value() / 100.0, step=(max(1.2, ext / 110.0) if plan else None),
                             walls=self.walls_on.isChecked(), wall_from=self.wall_from.value(), wall_t=self.wall_t.value(), wall_type=self.wall_type.currentIndex(), want_mesh=not plan,
-                            curve_grade=self.curve_max.value() / 100.0)
+                            curve_grade=self.curve_max.value() / 100.0, apron=self.pad_apron.value(), road_polys=([list(q) for q in self.road_quads_all()] if plan else ()))
         if not plan:
             self._terr_key, self._terr_val = key, r
         return r
@@ -3458,7 +3462,7 @@ class SdpPage(SitePage):
     def state(self):
         d = super().state()
         d.update({"sdp": self.site(), "blocks": self.blocks(), "zones": [dict(z) for z in self.zones], "bays": [dict(b) for b in self.bays],
-                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "cutfill_on": self.cutfill_on.isChecked(), "batter": self.batter.value(), "curve_max": self.curve_max.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
+                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "cutfill_on": self.cutfill_on.isChecked(), "batter": self.batter.value(), "curve_max": self.curve_max.value(), "pad_apron": self.pad_apron.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
         return d
 
     # --- the turning handle (like the one in the house spacing tool): a ring round the selected building or parking area with a round handle to drag
@@ -3572,7 +3576,7 @@ class SdpPage(SitePage):
             if gd:
                 self.max_road.setValue(_num(gd.get("max_road"), 12.5)), self.max_bay.setValue(_num(gd.get("max_bay"), 8.0))
                 self.walls_on.setChecked(bool(gd.get("walls_on", True))), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
-                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.curve_max.setValue(_num(gd.get("curve_max"), 10.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
+                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.curve_max.setValue(_num(gd.get("curve_max"), 10.0)), self.pad_apron.setValue(_num(gd.get("pad_apron"), 2.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
             self.fill_blocks([b for b in (d.get("blocks") or []) if isinstance(b, dict)])
             self.zones = [dict(z) for z in (d.get("zones") or []) if isinstance(z, dict) and z.get("poly")]
             self.bays = [dict(b) for b in (d.get("bays") or []) if isinstance(b, dict) and "x" in b]
