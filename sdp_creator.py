@@ -587,15 +587,22 @@ class SdpPage(SitePage):
         self.wall_t = sl.spin(0.30, 0.40, 0.35, 2, " m")
         self.wall_t.setSingleStep(0.05)
         self.wall_t.setToolTip("The thickness of the wall: 300 to 400 mm.")
+        self.cutfill_on = QCheckBox("Show cut and fill beside the roads")
+        self.cutfill_on.setChecked(True)
+        self.cutfill_on.setToolTip("Orange hatch = cut (the ground is higher than the road and is dug away), blue hatch = fill (the ground is lower and is built up), sloped back at the batter below. Where a retaining wall holds the ground there is no slope. Needs heights in the survey.")
+        self.batter = sl.spin(1.0, 4.0, 2.0, 1, " : 1")
+        self.batter.setToolTip("How flat the cut and fill slopes are: 2 means 2 m along for every 1 m of height (1 in 2).")
         self.wall_from = sl.spin(0.2, 3.0, 0.5, 1, " m")
         self.wall_from.setToolTip("A wall is added where the ground beside the road is this much higher or lower than the road.")
-        for w_ in (self.walls_on, self.wall_type, self.wall_t, self.wall_from):
+        for w_ in (self.walls_on, self.wall_type, self.wall_t, self.wall_from, self.cutfill_on, self.batter):
             sig = w_.toggled if isinstance(w_, QCheckBox) else (w_.currentIndexChanged if isinstance(w_, QComboBox) else w_.valueChanged)
             sig.connect(lambda *_a: (None if self._pbusy else (self.plan.update(), self.update_metrics(), self.changed())))
         fl.addWidget(self.walls_on)
         fl.addWidget(self._pair("Retaining wall type", self.wall_type))
         fl.addWidget(self._pair("Wall thickness", self.wall_t))
         fl.addWidget(self._pair("Wall from a drop of", self.wall_from))
+        fl.addWidget(self.cutfill_on)
+        fl.addWidget(self._pair("Cut and fill slope", self.batter))
         fl.addWidget(self._pair("Steepest road", self.max_road))
         fl.addWidget(self._pair("Steepest bay ground", self.max_bay))
         fl.addWidget(self.show_steep)
@@ -1113,15 +1120,20 @@ class SdpPage(SitePage):
         """the retaining walls the roads need: [{"pts": [...], "h": highest, "kind": 'cut'|'fill', "road": i, "type": 'loffelstein'|'solid', "len": metres}].
         The road level is taken as the ground on its centre line; where the ground beside the kerb is higher (a cutting) or lower (a fill) by the set drop, a wall runs along that stretch."""
         u = self.ground_u()
-        if u is None or not self.roads or not self.walls_on.isChecked():
+        if u is None or not self.roads:
+            self._works = {"polys": [], "cut": 0.0, "fill": 0.0}
             return []
-        key = (id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), repr([(r["pts"], r.get("rad"), r["w"], r.get("_zs"), r.get("segs"), bool(r.get("path"))) for r in self.roads]),
+        key = (self.walls_on.isChecked(), self.cutfill_on.isChecked(), round(self.batter.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), repr([(r["pts"], r.get("rad"), r["w"], r.get("_zs"), r.get("segs"), bool(r.get("path"))) for r in self.roads]),
                self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2), self.r_aisle.value())
         if getattr(self, "_wall_key", None) == key:
+            self._works = self._works_val
             return self._wall_val
         import numpy as np
         out = []
-        thr, t = self.wall_from.value(), self.wall_t.value()
+        self._works = {"polys": [], "cut": 0.0, "fill": 0.0}
+        t = self.wall_t.value()
+        thr = self.wall_from.value() if self.walls_on.isChecked() else 1e9
+        ratio = self.batter.value()
         for ri, rd in enumerate(self.roads):
             if rd.get("path") or len(rd["pts"]) < 2:
                 continue
@@ -1154,6 +1166,7 @@ class SdpPage(SitePage):
                 d = np.where(ok, d, 0.0)
                 if len(d) >= 3:
                     d = np.convolve(np.pad(d, 1, mode="edge"), np.ones(3) / 3.0, mode="valid")
+                inwall = np.zeros(len(d), bool)
                 i = 0
                 while i < len(d):
                     if ok[i] and abs(d[i]) >= thr:
@@ -1168,11 +1181,39 @@ class SdpPage(SitePage):
                             pts = [tuple(map(float, q)) for q in E[i:j + 1]]
                             out.append({"pts": pts, "h": h, "kind": "cut" if sg > 0 else "fill", "road": ri, "type": kind, "t": t,
                                         "len": float(arc[j] - arc[i])})
+                            inwall[i:j + 1] = True
                         i = j + 1
                     else:
                         i += 1
-        self._wall_key, self._wall_val = key, out
+                if self.cutfill_on.isChecked():                       # the slopes of cut and fill where there is no wall
+                    i = 0
+                    while i < len(d):
+                        if ok[i] and not inwall[i] and abs(d[i]) >= 0.08:
+                            sg = 1 if d[i] > 0 else -1
+                            j = i
+                            while j + 1 < len(d) and ok[j + 1] and not inwall[j + 1] and abs(d[j + 1]) >= 0.08 and (1 if d[j + 1] > 0 else -1) == sg:
+                                j += 1
+                            if j > i:
+                                inner = C[i:j + 1] + N[i:j + 1] * (side * half[i:j + 1])[:, None]
+                                bw = np.minimum(np.abs(d[i:j + 1]) * ratio, 15.0)
+                                outer = inner + N[i:j + 1] * (side * bw)[:, None]
+                                poly = [tuple(map(float, q)) for q in inner] + [tuple(map(float, q)) for q in outer[::-1]]
+                                self._works["polys"].append({"poly": poly, "kind": "cut" if sg > 0 else "fill", "h": float(np.abs(d[i:j + 1]).max())})
+                                for k_ in range(i, j + 1):
+                                    ds = 2.0
+                                    self._works["cut" if sg > 0 else "fill"] += 0.5 * abs(d[k_]) * float(bw[k_ - i]) * ds
+                            i = j + 1
+                        else:
+                            i += 1
+        if not self.walls_on.isChecked():
+            out = []
+        self._wall_key, self._wall_val, self._works_val = key, out, self._works
         return out
+
+    def road_works(self):
+        """the cut and fill beside the roads: {"polys": [...], "cut": m3, "fill": m3}"""
+        self.road_walls()
+        return getattr(self, "_works", {"polys": [], "cut": 0.0, "fill": 0.0})
 
     def wall_summary(self):
         w = self.road_walls()
@@ -2759,6 +2800,18 @@ class SdpPage(SitePage):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor(206, 196, 176))
                     p.drawPolygon(QPolygonF([to(c_) for c_ in q_]))
+        wk_ = self.road_works()
+        if self.cutfill_on.isChecked() and wk_["polys"]:           # cut (orange) and fill (blue) beside the roads, sloped back
+            for g_ in wk_["polys"]:
+                cut_ = g_["kind"] == "cut"
+                col_ = QColor(226, 130, 30) if cut_ else QColor(40, 120, 205)
+                pg_ = QPolygonF([to(q) for q in g_["poly"]])
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(col_.red(), col_.green(), col_.blue(), 85))
+                p.drawPolygon(pg_)
+                p.setPen(QPen(col_.darker(115), 1.2))
+                p.setBrush(QBrush(QColor(col_.red(), col_.green(), col_.blue(), 220), Qt.BrushStyle.BDiagPattern if cut_ else Qt.BrushStyle.FDiagPattern))
+                p.drawPolygon(pg_)
         for w_ in self.road_walls():                              # retaining walls along the roads
             col_ = QColor(150, 98, 60) if w_["type"] == "solid" else QColor(92, 128, 64)
             pen_ = QPen(col_, max(2.5, w_["t"] * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
@@ -3098,6 +3151,10 @@ class SdpPage(SitePage):
                 ok = max(ms) <= self.max_road.value() / 100.0 + 1e-6
                 a["checks"].append(("Road gradient", "%.1f %% steepest" % (max(ms) * 100), "%.1f %% at most" % self.max_road.value(), ok))
                 a["ok"] = a["ok"] and ok
+        if getattr(self, "walls_on", None) is not None and self.ground_u() is not None and self.roads:
+            wk = self.road_works()
+            if wk["cut"] + wk["fill"] > 0.5:
+                a["checks"].append(("Cut and fill beside roads", "cut %.0f m3, fill %.0f m3" % (wk["cut"], wk["fill"]), "slopes 1 in %.1f, outside the walls" % self.batter.value(), True))
         ws = self.wall_summary() if getattr(self, "walls_on", None) is not None else None
         if ws:
             a["checks"].append(("Retaining walls", "%.0f m (up to %.1f m high)" % (ws["len"], ws["h"]), "%.0f mm thick, %.0f m Loffelstein, %.0f m solid" % (self.wall_t.value() * 1000, ws["loff"], ws["solid"]), True))
@@ -3225,7 +3282,7 @@ class SdpPage(SitePage):
     def state(self):
         d = super().state()
         d.update({"sdp": self.site(), "blocks": self.blocks(), "zones": [dict(z) for z in self.zones], "bays": [dict(b) for b in self.bays],
-                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
+                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "cutfill_on": self.cutfill_on.isChecked(), "batter": self.batter.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
         return d
 
     # --- the turning handle (like the one in the house spacing tool): a ring round the selected building or parking area with a round handle to drag
@@ -3339,7 +3396,7 @@ class SdpPage(SitePage):
             if gd:
                 self.max_road.setValue(_num(gd.get("max_road"), 12.5)), self.max_bay.setValue(_num(gd.get("max_bay"), 8.0))
                 self.walls_on.setChecked(bool(gd.get("walls_on", True))), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
-                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
+                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
             self.fill_blocks([b for b in (d.get("blocks") or []) if isinstance(b, dict)])
             self.zones = [dict(z) for z in (d.get("zones") or []) if isinstance(z, dict) and z.get("poly")]
             self.bays = [dict(b) for b in (d.get("bays") or []) if isinstance(b, dict) and "x" in b]

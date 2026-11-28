@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.417
+Current version: 1.86.418
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **SDP Creator: cut and fill beside the roads (1.86.418).** From the survey heights, the ground beside each road is shaded where it is cut (orange hatch, the ground is higher than the road) or filled (blue hatch, the ground is lower), sloped back at the batter you set (default 1 in 2). Where a retaining wall holds the ground there is no slope. The Check list gets 'Cut and fill beside roads' with the cut and fill volumes (m3, outside the walls). Switch it off or change the slope in the road panel; saved with the plan.
 - **SDP Creator: retaining walls along roads (1.86.417).** From the survey heights, where the ground beside a road is higher (a cutting) or lower (a fill) than the road by the set drop (default 0.5 m), a retaining wall is added along that stretch, 300 to 400 mm thick: a solid brick or stone wall, or a 70 degree Loffelstein wall (Automatic = Loffelstein up to 1.2 m, solid above). It is drawn on the plan with its height, listed in the Check list (length, height, Loffelstein and solid metres) and exported to the DXF on a RETAINING_WALLS layer. No wall is drawn across a junction. The settings are saved with the plan.
 - **SDP Creator: no hole where a pathway meets the pushback (1.86.416).** The grey drive lane that carries on across a pathway's gap was cut off at the purple area's edge, leaving a white hole where the 7 m pushback reaches past it. The lane is now kept inside the stand, not the area, so it is continuous.
 - **SDP Creator: pathways across parking, no stray bays (1.86.415).** Drawing a pathway (or road) now at once takes out the bays it crosses and parks the areas again round it. Where it cuts a row, the drive lane carries on across the gap in road grey, with the pathway crossing on top. A bay the program put in another bay's aisle (which made the bays beside it red and stuck out of the area), and a lone bay left in the gap beside a pathway, are now removed automatically.

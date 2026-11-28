@@ -653,3 +653,21 @@ pg36.plan.snapshot(900, 500).save("/tmp/walls.png")
 pg36b = sc.SdpPage(W()); pg36b.set_state(pg36.state()); assert pg36b.walls_on.isChecked() and abs(pg36b.wall_t.value() - 0.4) < 1e-9
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok retaining walls")
+
+# ---- cut and fill beside the roads
+pg37 = sc.SdpPage(W()); pg37.resize(1300, 800); pg37.q_w.setValue(100), pg37.q_d.setValue(30); pg37.make_rect()
+u37 = _si.load_dxf("/tmp/_t_sdp.dxf", "m"); u37.role = "site"; pg37.under["site"] = u37; pg37._update_under_labels()
+pg37.start_road(); pg37.trace_done("trace_road", "", [(5, 12), (50, 14), (95, 12)])
+wk = pg37.road_works()                                                  # 0.4 m drop each side, under the 0.5 m wall limit: slopes, no walls
+assert pg37.road_walls() == [] and {g["kind"] for g in wk["polys"]} == {"cut", "fill"}, (pg37.road_walls(), wk["polys"][:1])
+assert wk["cut"] > 5 and wk["fill"] > 5, wk
+ck37 = {c[0]: c for c in pg37.sdp()["checks"]}; assert "Cut and fill beside roads" in ck37
+pg37.batter.setValue(3.0); assert pg37.road_works()["cut"] > wk["cut"] * 1.3            # flatter slopes move more earth
+pg37.wall_from.setValue(0.3)
+assert pg37.road_walls() and not pg37.road_works()["polys"], "where a wall holds the ground there is no slope"
+pg37.cutfill_on.setChecked(False); assert pg37.road_works()["polys"] == []
+pg37.cutfill_on.setChecked(True); pg37.wall_from.setValue(0.5); pg37.batter.setValue(2.0)
+pg37.plan.snapshot(900, 500).save("/tmp/cutfill.png")
+pg37b = sc.SdpPage(W()); pg37b.set_state(pg37.state()); assert abs(pg37b.batter.value() - 2.0) < 1e-9 and pg37b.cutfill_on.isChecked()
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok cut and fill")
