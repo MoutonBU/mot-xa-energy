@@ -36,7 +36,7 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
     roads: [(centre line points, half width)] (half width may be a list); pads: [(footprint polygon, storeys)].
     Returns {"V", "F", "C" (class of each face: 0 ground, 1 road, 2 pad, 3 cut, 4 fill), "solids": [(polygon, z0, z1)], "cut", "fill" (m3), "pads": [levels]}"""
     import numpy as np
-    import shapely
+    import shapely.geometry
     from shapely.geometry import LineString, Polygon
     res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": []}
     if under is None or not under.has_ground() or len(poly) < 3:
