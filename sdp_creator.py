@@ -359,6 +359,14 @@ class ParkView(PlanView):
                         for R_ in (0, 3, 4, 5, 6):
                             menu.addAction("Sharp corner here" if R_ == 0 else "%d m bend here" % R_, lambda R_=R_: pg.set_road_radius(ri, k, R_))
                         menu.addSeparator()
+                    if pg.ground_u() is not None:
+                        zk = pg.road_zpt(pg.roads[ri])[k]
+                        menu.addAction("Set the height of this point..." + ("" if zk is None else "  (now %.2f m)" % zk), lambda: pg.ask_point_height(ri, k))
+                        menu.addAction("Snap this point's height to the nearest contour", lambda: pg.snap_point_height(ri, k, "contour"))
+                        menu.addAction("Set this point to the ground height here", lambda: pg.snap_point_height(ri, k, "ground"))
+                        if zk is not None:
+                            menu.addAction("Clear this point's height (automatic)", lambda: pg.set_point_height(ri, k, None))
+                        menu.addSeparator()
                     if len(pg.roads[ri]["pts"]) > 2:
                         end = k in (0, len(pg.roads[ri]["pts"]) - 1)
                         menu.addAction("Cut the road back from this end" if end else "Remove this bend point", lambda: pg.remove_road_point(ri, k))
@@ -1873,7 +1881,10 @@ class SdpPage(SitePage):
         rd = self.roads[i]
         f = self.road_flags(rd)
         rad = self.road_rad(rd)
+        zp = self.road_zpt(rd)
         rd["pts"].insert(piece + 1, [round(pt[0], 3), round(pt[1], 3)])
+        zp.insert(piece + 1, None)
+        rd["zpt"] = zp
         if "rad" in rd:
             rad.insert(piece + 1, 0.0)
             rd["rad"] = rad
@@ -1890,7 +1901,10 @@ class SdpPage(SitePage):
             return
         f = self.road_flags(rd)
         rad = self.road_rad(rd)
+        zp = self.road_zpt(rd)
         del rd["pts"][k]
+        del zp[k]
+        rd["zpt"] = zp
         if "rad" in rd:
             del rad[k]
             rd["rad"] = rad
@@ -1900,6 +1914,86 @@ class SdpPage(SitePage):
         self.sel_corner = None
         self._roads_changed()
         self.set_hint("Point removed. A road keeps at least two points.")
+
+    def road_zpt(self, rd):
+        """the heights set at the points of a road (None = not set), one for each point"""
+        n = len(rd["pts"])
+        z = list(rd.get("zpt") or [])
+        z = (z + [None] * n)[:n]
+        return [None if v is None else float(v) for v in z]
+
+    def set_point_height(self, i, k, h, ask=False):
+        """fix the road's level at point k of road i to h (None clears it)"""
+        if not (0 <= i < len(self.roads)) or not (0 <= k < len(self.roads[i]["pts"])):
+            return
+        u = self.ground_u()
+        rd = self.roads[i]
+        e0 = None
+        if u is not None:
+            d0 = self.terrain(plan=True)
+            e0 = d0["cut"] + d0["fill"]
+        z = self.road_zpt(rd)
+        z[k] = None if h is None else float(h)
+        rd["zpt"] = z
+        if h is not None and rd.get("lvl_mode") == "ground":
+            rd["lvl_mode"] = "auto"
+        self._rq = (None, [], [], [])
+        self.changed()
+        self.plan.update()
+        try:
+            self.update_metrics()
+        except Exception:
+            pass
+        if u is None:
+            self.set_hint("Height noted. Import a survey with contours to see its effect on the cut and fill.")
+            return
+        d1 = self.terrain(plan=True)
+        msg = "Point %d of the road %s. Cut and fill now %.0f m3 (was %.0f m3)." % (k + 1, "set to %.2f m" % h if h is not None else "set back to automatic", d1["cut"] + d1["fill"], e0)
+        if d1.get("pin_errors"):
+            msg += " The road cannot reach that height within the gradient limit: it is off by %.1f m." % max(abs(a - b) for _x, _y, a, b in d1["pin_errors"])
+        self.set_hint(msg)
+
+    def ask_point_height(self, i, k):
+        u = self.ground_u()
+        if u is None:
+            self.set_hint("Import a survey with contour lines first, then set the height of a road point.")
+            return
+        rd = self.roads[i]
+        g = u.z_at(tuple(rd["pts"][k]))
+        hs = u.contour_heights()
+        cur = self.road_zpt(rd)[k]
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Height of this road point")
+        lay = QVBoxLayout(dlg)
+        near = min(hs, key=lambda h: abs(h - g)) if (g is not None and hs) else None
+        lay.addWidget(QLabel("The ground here is %s. The nearest contour is %s.\nPick a contour or type a height. The road is held at this height at this point (within the gradient limits) so the cut and fill is least." %
+                             ("%.2f m" % g if g is not None else "unknown", "%.2f m" % near if near is not None else "unknown")))
+        cb = QComboBox()
+        cb.setEditable(True)
+        cb.addItems(["%.2f" % h for h in hs])
+        cb.setEditText("%.2f" % (cur if cur is not None else (near if near is not None else (g or 0.0))))
+        lay.addWidget(cb)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec():
+            try:
+                self.set_point_height(i, k, float(cb.currentText().replace(",", ".")))
+            except ValueError:
+                self.set_hint("That is not a height.")
+
+    def snap_point_height(self, i, k, mode="contour"):
+        """set the height of a road point to the nearest contour (or to the ground height there)"""
+        u = self.ground_u()
+        if u is None:
+            return
+        g = u.z_at(tuple(self.roads[i]["pts"][k]))
+        hs = u.contour_heights()
+        if g is None or not hs:
+            self.set_hint("There is no ground height at that point.")
+            return
+        self.set_point_height(i, k, min(hs, key=lambda h: abs(h - g)) if mode == "contour" else g)
 
     def set_road_radius(self, i, k, R):
         """a round bend of R metres (0 = sharp) at control point k of road i"""
@@ -2523,7 +2617,7 @@ class SdpPage(SitePage):
     def _terr_key_now(self, u, plan):
         return (plan, round(self.batter.value(), 2), round(self.max_road.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), self.r_aisle.value(),
                 self.walls_on.isChecked(), self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2),
-                round(self.curve_max.value(), 2), round(self.pad_apron.value(), 2), repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path")), r.get("lvl_mode"), r.get("lvl_h")) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
+                round(self.curve_max.value(), 2), round(self.pad_apron.value(), 2), repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path")), r.get("lvl_mode"), r.get("lvl_h"), r.get("zpt")) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
 
     def terrain(self, plan=False):
         """the designed ground: roads at their own level, a flat pad under every building, walls or cut and fill batters (see sdp_terrain.build_design).
@@ -2547,7 +2641,8 @@ class SdpPage(SitePage):
                 if i:
                     a_ += math.hypot(q[0] - c[i - 1][0], q[1] - c[i - 1][1])
                 arc.append(a_)
-            roads.append((c, [self._half_at(rd, x) for x in arc], {"mode": rd.get("lvl_mode", "auto"), "h": rd.get("lvl_h")}))
+            roads.append((c, [self._half_at(rd, x) for x in arc], {"mode": rd.get("lvl_mode", "auto"), "h": rd.get("lvl_h"),
+                                                                  "pins": [(q[0], q[1], z_) for q, z_ in zip(rd["pts"], self.road_zpt(rd)) if z_ is not None]}))
         st = {b["block"]: b["storeys"] for b in self.blocks()}
         pads = [(bpoly(b), st.get(b["name"], 3)) for b in self.buildings()]
         v = self.verts()
@@ -2987,6 +3082,24 @@ class SdpPage(SitePage):
                 c_ = to((x_, y_))
                 p.setPen(QPen(QColor(120, 60, 0), 1))
                 p.drawText(QPointF(c_.x() - 28, c_.y() + 18), "Pad %.2f" % lv_)
+        if self.ground_u() is not None:                           # the heights set at road points
+            f_ = QFont("Arial")
+            f_.setPixelSize(10 if W < 900 else 12)
+            f_.setBold(True)
+            p.setFont(f_)
+            for rd_ in self.roads:
+                for q_, z_ in zip(rd_["pts"], self.road_zpt(rd_)):
+                    if z_ is None:
+                        continue
+                    c_ = to(q_)
+                    txt_ = "%.2f" % z_
+                    from PySide6.QtCore import QRectF as _QRh
+                    fm_ = p.fontMetrics()
+                    r_ = _QRh(c_.x() + 8, c_.y() - fm_.height() - 6, fm_.horizontalAdvance(txt_) + 8, fm_.height() + 2)
+                    p.setPen(QPen(QColor(20, 70, 160), 1))
+                    p.setBrush(QColor(225, 238, 255, 235))
+                    p.drawRect(r_)
+                    p.drawText(r_, Qt.AlignmentFlag.AlignCenter, txt_)
         if self.ground_u() is not None and self.cutfill_on.isChecked():       # the ramps: where the road climbs or falls steadily, with the gradient it is built at
             f_ = QFont("Arial")
             f_.setPixelSize(10 if W < 900 else 12)

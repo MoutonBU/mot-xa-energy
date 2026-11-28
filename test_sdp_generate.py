@@ -755,3 +755,24 @@ assert all(abs(_np2.hypot(a[0] - b[0], a[1] - b[1])) <= pg39.snap_reach.value() 
 pg39.plan.snapshot(900, 500).save("/tmp/snap.png")
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok snap to contours")
+
+# ---- the height of a point on a road (right-click: set it, snap it to a contour, clear it)
+pg40 = sc.SdpPage(W()); pg40.resize(1300, 800); pg40.q_w.setValue(100), pg40.q_d.setValue(30); pg40.make_rect()
+u40 = _si.load_dxf("/tmp/_t_hill.dxf", "m"); u40.role = "site"; u40.ox, u40.oy = -5.0, -40.0; pg40.under["site"] = u40; pg40._update_under_labels()
+pg40.start_road(); pg40.trace_done("trace_road", "", [(5, 10), (30, 12), (55, 10), (80, 12), (95, 10)])
+d40 = pg40.terrain(plan=True)
+g40 = u40.z_at(tuple(pg40.roads[0]["pts"][2]))
+pg40.set_point_height(0, 2, g40 - 1.5)                                    # hold point 3 of the road 1.5 m below the ground
+assert abs(pg40.road_zpt(pg40.roads[0])[2] - (g40 - 1.5)) < 1e-9
+d41 = pg40.terrain(plan=True); pr41 = d41["profiles"][0]
+assert pr41["pins"] and abs(float(pr41["z"][pr41["pins"][0][0]]) - (g40 - 1.5)) < 0.25, (pr41["pins"], g40)
+pg40.snap_point_height(0, 2, "contour"); hz = pg40.road_zpt(pg40.roads[0])[2]; assert hz in u40.contour_heights(), hz
+pg40.snap_point_height(0, 2, "ground"); assert abs(pg40.road_zpt(pg40.roads[0])[2] - g40) < 1e-6
+pg40.add_road_point(0, 1, (42.0, 11.0)); z40 = pg40.road_zpt(pg40.roads[0]); assert len(z40) == 6 and z40[2] is None and z40[3] is not None, z40     # heights stay with their points
+pg40.remove_road_point(0, 1); assert len(pg40.road_zpt(pg40.roads[0])) == 5
+pg40.set_point_height(0, 3, None); assert pg40.road_zpt(pg40.roads[0])[3] is None
+pg40.set_point_height(0, 1, 105.0)
+pg40c = sc.SdpPage(W()); pg40c.set_state(pg40.state()); assert pg40c.road_zpt(pg40c.roads[0])[1] == 105.0, "saved with the plan"
+pg40.plan.snapshot(900, 500).save("/tmp/pointh.png")
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok road point heights")

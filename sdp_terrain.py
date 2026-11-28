@@ -82,7 +82,7 @@ def _radius(C):
     return R
 
 
-def design_profile(arc, zt, glim, mode="auto", h=None, zc=None):
+def design_profile(arc, zt, glim, mode="auto", h=None, zc=None, pins=()):
     """The level of a road along its centre line.
     zt: the ground to follow at each station (the mean across the road); glim: the steepest fall allowed on each step; mode 'auto' keeps as close to the ground as the grade limit allows
     (so cut and fill are least), 'contour' also holds the road at height h where it crosses that contour, 'ground' simply smooths the ground."""
@@ -95,9 +95,11 @@ def design_profile(arc, zt, glim, mode="auto", h=None, zc=None):
     if not ok.any():
         return None
     zt = np.interp(arc, arc[ok], zt[ok])
-    if mode == "ground" or n < 3:
+    if (mode == "ground" and not pins) or n < 3:
         return _smooth_level(arc, zt, float(np.max(glim)) if len(glim) else 0.125)
     lo, hi = float(zt.min()) - 1.0, float(zt.max()) + 1.0
+    for _i, ph in pins:
+        lo, hi = min(lo, ph - 1.0), max(hi, ph + 1.0)
     if h is not None:
         lo, hi = min(lo, h - 1.0), max(hi, h + 1.0)
     dz = max(0.05, (hi - lo) / 400.0)
@@ -116,6 +118,8 @@ def design_profile(arc, zt, glim, mode="auto", h=None, zc=None):
     base = (lv[None, :] - zt[:, None]) ** 2
     if pin.any():
         base = base + pin[:, None] * 300.0 * (lv[None, :] - h) ** 2
+    for pi, ph in pins:                                          # heights fixed by the designer at a point of the road
+        base[min(max(int(pi), 0), n - 1)] += 5000.0 * (lv - ph) ** 2
     cost[0] = base[0]
     for i in range(1, n):
         m = max(1, int(glim[i - 1] * ds[i - 1] / dz))
@@ -403,10 +407,16 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
         zt_ = np.nanmean(np.vstack((zc_, zn_at(C + Nn * half[:, None]), zn_at(C - Nn * half[:, None]))), axis=0) if len(C) else zc_
         R_ = _radius(C)
         glim = np.where(0.5 * (R_[:-1] + R_[1:]) < curve_radius, min(curve_grade, max_grade), max_grade)
-        zl = design_profile(arc, zt_, glim, opt.get("mode", "auto"), opt.get("h"), zc_)
+        pins_ = []
+        for px, py, ph in (opt.get("pins") or []):
+            pins_.append((int(np.argmin(np.hypot(C[:, 0] - px, C[:, 1] - py))), float(ph)))
+        zl = design_profile(arc, zt_, glim, opt.get("mode", "auto"), opt.get("h"), zc_, pins_)
         if zl is None:
             continue
-        res["profiles"].append({"arc": arc, "z": zl, "C": C})
+        res["profiles"].append({"arc": arc, "z": zl, "C": C, "pins": pins_})
+        for pi_, ph_ in pins_:
+            if abs(float(zl[pi_]) - ph_) > 0.15:
+                res.setdefault("pin_errors", []).append((float(C[pi_, 0]), float(C[pi_, 1]), ph_, float(zl[pi_])))
         res["ramps"] += find_ramps(C, arc, zl)
         rmax = float(half.max()) + reach
         cand = np.where((Xr >= C[:, 0].min() - rmax) & (Xr <= C[:, 0].max() + rmax) & (Yr >= C[:, 1].min() - rmax) & (Yr <= C[:, 1].max() + rmax))[0]
