@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.420
+Current version: 1.86.421
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **SDP Creator: contour heights from DXF, DWG and PDF, and a 3D terrain mesh (1.86.421).** The DXF/DWG reader now picks the contour lines by their heights (and the spot heights) and ignores boundary and dimension numbers. The PDF reader reads vector contour lines and their 'nn.nn m' labels, so a PDF survey also gives heights for the road gradients and cut and fill. New buttons: '3D terrain' (a turnable, height-coloured view with the stand, roads and buildings draped on it) and 'Export terrain (OBJ / DXF)' (OBJ mesh or DXF 3D faces for ArchiCAD and other CAD). Only ground the survey really covers is meshed. A DWG still needs the DWG converter to be read; a DXF always works.
 - **SDP Creator: no retaining walls, continuous cut and fill (1.86.420).** The retaining wall / Loffelstein option is switched off and hidden: the ground beside a road is shown only as cut (orange hatch) and fill (blue hatch). The bands now run the whole length of the road on both sides without gaps (a minimum visible width, and each band runs on into the next so cut meets fill end to end).
 - **SDP Creator: retaining walls drawn as real walls on the plan (1.86.419).** Each wall is now a clear, dark-edged band along the road (brown with brick joints for solid brick or stone, green with block marks for 70 degree Loffelstein) with a boxed label giving the type, height and thickness. It is part of the printed plan, not only a working aid.
 - **SDP Creator: cut and fill beside the roads (1.86.418).** From the survey heights, the ground beside each road is shaded where it is cut (orange hatch, the ground is higher than the road) or filled (blue hatch, the ground is lower), sloped back at the batter you set (default 1 in 2). Where a retaining wall holds the ground there is no slope. The Check list gets 'Cut and fill beside roads' with the cut and fill volumes (m3, outside the walls). Switch it off or change the slope in the road panel; saved with the plan.

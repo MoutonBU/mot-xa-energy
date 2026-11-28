@@ -64,6 +64,7 @@ class Underlay:
         self.snap_contours = False   # ... and to the contour lines (off: they pull the points about)
         self.show_heights = False    # draw the height numbers
         self._gmodel = None
+        self.ground_lines = []       # contour lines read from a vector PDF: ([points in raw metres], height)
 
     # ---- layers
     def is_contour(self, i):
@@ -80,7 +81,7 @@ class Underlay:
         return sorted(((k, v[0], v[1]) for k, v in t.items()), key=lambda r: -r[1])
 
     def has_contours(self):
-        return any(z is not None for z in self.poly_z)
+        return any(z is not None for z in self.poly_z) or bool(self.ground_lines)
 
     def shown(self, i):
         return not self.poly_layer or self.poly_layer[i] not in self.off
@@ -104,6 +105,12 @@ class Underlay:
     # ---- the ground (heights from the contours, their numbers and the spot heights)
     def ground_samples(self):
         out = [(x, y, z) for x, y, z in self.spots]
+        for pl, z in self.ground_lines:
+            last = None
+            for q in pl:
+                if last is None or math.hypot(q[0] - last[0], q[1] - last[1]) * self.k >= 2.5:       # (raw paper metres: a point every 2.5 m on the ground)
+                    out.append((q[0], q[1], z))
+                    last = q
         for i, pl in enumerate(self.polys):
             z = self.poly_z[i] if i < len(self.poly_z) else None
             if z is None:
@@ -345,6 +352,24 @@ def _height_number(txt):
     return v if -100.0 <= v <= 4000.0 else None
 
 
+def _keep_contour_layers(players, pz, texts, spots):
+    """lines with an elevation are contours only on a layer that is mostly such lines (walls, banks and kerbs may carry a height too: they are not the ground)"""
+    st = {}
+    for ly, z in zip(players, pz):
+        a = st.setdefault(ly, [0, 0, set()])
+        a[0] += 1
+        if z is not None:
+            a[1] += 1
+            a[2].add(round(z, 3))
+    ok = {ly for ly, (n, nz, zs) in st.items() if nz and ((nz >= 0.6 * n and len(zs) >= 3 and nz >= 20) or any(w in ly.upper() for w in ("CONT", "KONTUUR", "ELEV")))}
+    for i, ly in enumerate(players):
+        if ly not in ok:
+            pz[i] = None
+    zs_ = [z for z in pz if z is not None]
+    if zs_:
+        texts[:] = [t for t in texts if min(zs_) - 3.0 <= t[2] <= max(zs_) + 3.0]      # keep the numbers that read like heights here (for showing them)
+
+
 def _label_contours(polys, players, pz, texts, spots, reach=4.0):
     """a contour drawn flat gets the height written beside it: each number goes to the nearest flat line within `reach` metres.
     A number that is not beside any line is a spot height at that place."""
@@ -480,7 +505,10 @@ def load_dxf(path, unit="m", underlay=None):
     texts = [(x - mnx, y - mny, v) for x, y, v in texts]
     spots = [(x - mnx, y - mny, z) for x, y, z in spots]
     try:
-        _label_contours(polys, players, pz, texts, spots)
+        if sum(1 for z in pz if z is not None) >= 5:
+            _keep_contour_layers(players, pz, texts, spots)          # the lines carry their own heights (elevation): use them as they are
+        else:
+            _label_contours(polys, players, pz, texts, spots)        # flat lines with the heights written beside them
     except Exception:
         pass
     u = underlay or Underlay("dxf", path)
@@ -498,6 +526,74 @@ def pdf_pages(path):
     import fitz
     with fitz.open(path) as d:
         return len(d)
+
+
+def _pdf_contours(pg, h_pt):
+    """contour lines and their heights from a vector PDF: the lines of the colour that the 'number m' labels sit on, each with the label beside it.
+    Returns ([(points in paper metres, height)], [(x, y, height)])"""
+    import re
+    import numpy as np
+    words = []
+    for w in pg.get_text("words"):
+        m = re.fullmatch(r"(\d{1,3}(?:[.,]\d{1,2})?)\s*m", w[4])
+        if m:
+            v = float(m.group(1).replace(",", "."))
+            if 0.0 <= v <= 4000.0:
+                words.append(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2, v))
+    if len(words) < 8:
+        return [], []
+    lines, key_of = [], []
+    for d in pg.get_drawings():
+        pts = []
+        for it in d.get("items", []):
+            if it[0] == "l":
+                a, b = it[1], it[2]
+            elif it[0] == "c":
+                a, b = it[1], it[4]
+            else:
+                continue
+            if not pts or abs(pts[-1][0] - a.x) + abs(pts[-1][1] - a.y) > 0.01:
+                pts.append((a.x, a.y))
+            pts.append((b.x, b.y))
+        if len(pts) >= 3:
+            lines.append(pts)
+            key_of.append((tuple(round(c, 2) for c in (d.get("color") or ())), round(d.get("width") or 0, 2)))
+    if not lines:
+        return [], []
+    P, own = [], []
+    for i, pl in enumerate(lines):
+        for a, b in zip(pl, pl[1:]):
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 2.0))
+            for k in range(n + 1):
+                t = k / float(n)
+                P.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+                own.append(i)
+    P, own = np.array(P, float), np.array(own)
+    got = {}
+    for x, y, v in words:
+        d = np.hypot(P[:, 0] - x, P[:, 1] - y)
+        k = int(d.argmin())
+        if d[k] <= 14.0:
+            got.setdefault(int(own[k]), []).append((v, x, y))
+    votes = {}
+    for i, vs in got.items():
+        votes[key_of[i]] = votes.get(key_of[i], 0) + len(vs)
+    good = {k for k, c in votes.items() if c >= 8 and k[0]}
+    out, texts = [], []
+    for i, vs in got.items():
+        if key_of[i] in good:
+            hs = sorted(v for v, _x, _y in vs)
+            out.append(([(x * PT_M, (h_pt - y) * PT_M) for x, y in lines[i]], hs[len(hs) // 2], vs))
+    if len(out) >= 5:                                      # a label that belongs to something else (a dimension, a level note) sits far from the other heights
+        zs = sorted(z for _p, z, _v in out)
+        med, q1, q3 = zs[len(zs) // 2], zs[len(zs) // 4], zs[(3 * len(zs)) // 4]
+        lim = max(25.0, 3.0 * (q3 - q1))
+        out = [o for o in out if abs(o[1] - med) <= lim]
+    res = []
+    for pl, z, vs in out:
+        res.append((pl, z))
+        texts += [(x * PT_M, (h_pt - y) * PT_M, v) for v, x, y in vs if abs(v - z) < 3.0]
+    return res, texts
 
 
 def load_pdf(path, scale_n=500, page=0, underlay=None, dpi=150):
@@ -538,7 +634,14 @@ def load_pdf(path, scale_n=500, page=0, underlay=None, dpi=150):
     except Exception:
         pass
     cands = [c for c in cands if len(c) >= 3 and len(c) <= 400]
+    glines, gtexts = [], []
+    try:
+        if not pg.rotation:
+            glines, gtexts = _pdf_contours(pg, h_pt)
+    except Exception:
+        glines, gtexts = [], []
     u = underlay or Underlay("pdf", path)
+    u.ground_lines, u.texts, u.spots, u._gmodel = glines, gtexts, [], None
     u.kind, u.file, u.page, u.polys, u.image = "pdf", path, page, [], img
     u.raw_w, u.raw_h = w_pt * PT_M, h_pt * PT_M
     u.cands = cands

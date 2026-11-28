@@ -649,3 +649,30 @@ pg37.plan.snapshot(900, 500).save("/tmp/cutfill.png")
 pg37b = sc.SdpPage(W()); pg37b.set_state(pg37.state()); assert abs(pg37b.batter.value() - 2.0) < 1e-9 and pg37b.cutfill_on.isChecked()
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok cut and fill")
+
+# ---- terrain mesh from the survey, DXF and PDF contours
+import sdp_terrain as _tr
+V38, F38 = pg37.terrain()
+assert len(V38) > 100 and len(F38) > 100, (len(V38), len(F38))
+zs38 = [v[2] for v in V38]; assert max(zs38) - min(zs38) > 1, ("the ground slopes", min(zs38), max(zs38), pg37.verts()[:3])
+_tr.write_obj("/tmp/_t_terrain.obj", V38, F38)
+assert open("/tmp/_t_terrain.obj").read().count("\nf ") == len(F38)
+pg37.export_terrain("/tmp/_t_terrain.dxf")
+import ezdxf as _ez
+assert len(list(_ez.readfile("/tmp/_t_terrain.dxf").modelspace().query("3DFACE"))) == len(F38)
+dlg38 = _tr.TerrainDialog(pg37, V38, F38, []); dlg38.show(); dlg38.view.grab().save("/tmp/_t_terrain.png"); dlg38.yaw += 0.7; dlg38.view.update(); dlg38.close()
+import fitz as _fz                                                      # a vector PDF with red contours and 'nn.nnm' labels
+doc38 = _fz.open(); pgf = doc38.new_page(width=842, height=595)
+for k in range(10):
+    y = 100 + k * 40
+    shape = pgf.new_shape(); shape.draw_polyline([(60 + 8 * k, y), (300, y + 6), (500, y - 4), (780 - 8 * k, y + 3)]); shape.finish(color=(0.87, 0, 0), width=0.48, closePath=False); shape.commit()
+    pgf.insert_text((300, y + 2), "%.2fm" % (20 + k * 0.5), fontsize=6)
+    pgf.insert_text((120, y + 1), "%.2fm" % (20 + k * 0.5), fontsize=6)
+doc38.save("/tmp/_t_contours.pdf")
+up38 = _si.load_pdf("/tmp/_t_contours.pdf", 400, 0)
+assert len(up38.ground_lines) == 10 and up38.has_ground(), len(up38.ground_lines)
+assert sorted({z for _p, z in up38.ground_lines}) == [20 + k * 0.5 for k in range(10)]
+pg38 = sc.SdpPage(W()); up38.role = "site"; pg38.under["site"] = up38
+assert pg38.ground_u() is up38
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok terrain mesh and PDF contours")

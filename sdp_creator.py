@@ -653,7 +653,7 @@ class SdpPage(SitePage):
         bv.addLayout(mixl)
         self.mix_lbl = QLabel("")
         bv.addWidget(self.mix_lbl)
-        for txt, fn in (("Use this unit mix", self.use_mix), ("More like this", self.more_like_this), ("Set them aside", self.assign_special), ("Save as a scheme", self.save_scheme), ("Export to CAD (DXF)", self.export_dxf), ("Export numbers (CSV)", self.export_csv)):
+        for txt, fn in (("Use this unit mix", self.use_mix), ("More like this", self.more_like_this), ("Set them aside", self.assign_special), ("Save as a scheme", self.save_scheme), ("Export to CAD (DXF)", self.export_dxf), ("Export numbers (CSV)", self.export_csv), ("3D terrain", self.show_terrain), ("Export terrain (OBJ / DXF)", self.export_terrain)):
             b = QPushButton(txt)
             b.clicked.connect(lambda _=False, f=fn: f())
             br.addWidget(b)
@@ -1077,7 +1077,7 @@ class SdpPage(SitePage):
     # --- the ground (from the heights on the survey)
     def ground_u(self):
         u = self.under.get("site") if getattr(self, "under", None) else None
-        return u if (u is not None and u.kind == "dxf" and u.has_ground()) else None
+        return u if (u is not None and u.kind in ("dxf", "pdf") and u.has_ground()) else None
 
     def road_grades(self, rd):
         """the fall along a road, over stretches of about 6 m: [(from point, to point, grade as a fraction)]. Empty without heights"""
@@ -2427,6 +2427,56 @@ class SdpPage(SitePage):
         with open(path, "w", newline="", encoding="utf-8") as f:
             csv.writer(f).writerows(rows)
         self.set_hint("Numbers saved to " + path)
+
+    def terrain(self):
+        import sdp_terrain as tr
+        u = self.ground_u()
+        if u is None:
+            return [], []
+        return tr.build_mesh(u, self.verts())
+
+    def show_terrain(self):
+        import sdp_terrain as tr
+        V, F = self.terrain()
+        if not V:
+            QMessageBox.information(self, self.TITLE, "Import a survey with contour heights first (a DXF, DWG or PDF that shows the heights).")
+            return
+        u = self.ground_u()
+        lines = []
+        v = self.verts()
+        if len(v) >= 3:
+            zs = u.z_many(v + [v[0]])
+            lines.append(([(p[0], p[1], (z if z == z else V[0][2]) + 0.1) for p, z in zip(v + [v[0]], zs)], (200, 40, 40), 2))
+        for rd in self.roads:
+            c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
+            if len(c) >= 2:
+                zs = u.z_many(c)
+                lines.append(([(p[0], p[1], (z if z == z else V[0][2]) + 0.2) for p, z in zip(c, zs)], (70, 70, 70), 2))
+        for b in self.buildings():
+            P = bpoly(b)
+            zs = u.z_many(P + [P[0]])
+            lines.append(([(p[0], p[1], (z if z == z else V[0][2]) + 0.2) for p, z in zip(P + [P[0]], zs)], (40, 60, 160), 2))
+        tr.TerrainDialog(self, V, F, lines).exec()
+
+    def export_terrain(self, path=None):
+        import sdp_terrain as tr
+        V, F = self.terrain()
+        if not V:
+            QMessageBox.information(self, self.TITLE, "Import a survey with contour heights first (a DXF, DWG or PDF that shows the heights).")
+            return
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "Export the terrain", "terrain.obj", "OBJ mesh (*.obj);;DXF 3D faces (*.dxf)")
+        if not path:
+            return
+        if path.lower().endswith(".dxf"):
+            import ezdxf
+            doc = ezdxf.new("R2010")
+            doc.layers.add("TERRAIN_MESH", color=3)
+            tr.add_to_dxf(doc.modelspace(), V, F)
+            doc.saveas(path)
+        else:
+            tr.write_obj(path, V, F)
+        self.set_hint("Terrain (%d triangles) saved to %s" % (len(F), path))
 
     def export_dxf(self, path=None):
         if path is None:
