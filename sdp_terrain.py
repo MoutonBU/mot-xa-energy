@@ -38,7 +38,7 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
     import numpy as np
     import shapely.geometry
     from shapely.geometry import LineString, Polygon
-    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": []}
+    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": []}
     if under is None or not under.has_ground() or len(poly) < 3:
         return res
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
@@ -99,6 +99,7 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
         grown = pg.buffer(0.6)
         dist = np.where(shapely.contains(grown, P), 0.0, shapely.distance(grown, P)) - 1e-9
         res["pads"].append(lv)
+        res["pad_at"].append((pg.centroid.x, pg.centroid.y, lv))
         res["solids"].append((list(fp), lv, lv + 3.0 * max(1, int(storeys or 1))))
         items.append((np.where(dist <= 0, -1.0, dist), np.full(len(Zn), lv), dist <= 0, 2))
     for it in items:
@@ -141,6 +142,22 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
     dz = dz[np.isfinite(dz)]
     res["fill"] = float(dz[dz > 0].sum() * step * step)
     res["cut"] = float(-dz[dz < 0].sum() * step * step)
+    # the same earthwork as shapes for the plan: pads and batters (not the road surface itself), cut where the natural ground is above the design, fill where below
+    try:
+        d_all = (Z - Zn)
+        h = step / 2.0
+        for kind, mask in (("cut", (d_all < -0.03)), ("fill", (d_all > 0.03))):
+            m = mask & np.isin(cls, (2, 3, 4)) & np.isfinite(Zn)
+            idx = np.where(m)[0]
+            if not len(idx):
+                continue
+            boxes = shapely.box(X.ravel()[idx] - h, Y.ravel()[idx] - h, X.ravel()[idx] + h, Y.ravel()[idx] + h)
+            u_ = shapely.union_all(boxes).simplify(step * 0.3)
+            for g in (list(u_.geoms) if hasattr(u_, "geoms") else [u_]):
+                if g.geom_type == "Polygon" and g.area >= 2.0:
+                    res["polys"].append({"poly": [tuple(map(float, c)) for c in list(g.exterior.coords)[:-1]], "kind": kind, "h": float(np.abs(d_all[idx]).max())})
+    except Exception:
+        pass
     return res
 
 

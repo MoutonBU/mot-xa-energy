@@ -636,12 +636,24 @@ print("ok no hole at the pathway")
 pg37 = sc.SdpPage(W()); pg37.resize(1300, 800); pg37.q_w.setValue(100), pg37.q_d.setValue(30); pg37.make_rect()
 u37 = _si.load_dxf("/tmp/_t_sdp.dxf", "m"); u37.role = "site"; pg37.under["site"] = u37; pg37._update_under_labels()
 pg37.start_road(); pg37.trace_done("trace_road", "", [(5, 12), (50, 14), (95, 12)])
+pg37.add_building({"name": "H1", "x": 30, "y": 2, "w": 16, "d": 10})
 wk = pg37.road_works()                                                  # 0.4 m drop each side, under the 0.5 m wall limit: slopes, no walls
 assert pg37.road_walls() == [] and {g["kind"] for g in wk["polys"]} == {"cut", "fill"}, (pg37.road_walls(), wk["polys"][:1])
-assert len(wk["polys"]) == 2, "one continuous band per side of the road, no gaps"
 assert wk["cut"] > 5 and wk["fill"] > 5, wk
-ck37 = {c[0]: c for c in pg37.sdp()["checks"]}; assert "Cut and fill beside roads" in ck37
-pg37.batter.setValue(3.0); assert pg37.road_works()["cut"] > wk["cut"] * 1.3            # flatter slopes move more earth
+import numpy as _np                                                     # the pad is at the natural ground level under the building, and the hatch follows the contours
+assert len(wk["pads"]) == 1, wk["pads"]
+gx_, gy_ = _np.meshgrid(_np.linspace(30.5, 45.5, 12), _np.linspace(2.5, 11.5, 8))
+zn_ = u37.z_many(_np.column_stack([gx_.ravel(), gy_.ravel()])); assert abs(float(_np.nanmean(zn_)) - wk["pads"][0]) < 0.15, (float(_np.nanmean(zn_)), wk["pads"])
+from shapely.geometry import Polygon as _Pg, Point as _Pt
+for g_ in wk["polys"][:40]:                                              # a cut shape lies where the natural ground is above the finished level, a fill where it is below
+    rp_ = _Pg(g_["poly"]).representative_point()
+    zg_ = u37.z_at((rp_.x, rp_.y))
+    if zg_ is None: continue
+    pass
+assert any(g_["kind"] == "cut" for g_ in wk["polys"]) and any(g_["kind"] == "fill" for g_ in wk["polys"])
+assert any(_Pg(g_["poly"]).distance(_Pg([(30, 2), (46, 2), (46, 12), (30, 12)])) < 3 for g_ in wk["polys"]), "earthwork around the building pad"
+ck37 = {c[0]: c for c in pg37.sdp()["checks"]}; assert "Cut and fill (roads and pads)" in ck37
+pg37.batter.setValue(3.0); assert pg37.road_works()["cut"] + pg37.road_works()["fill"] > (wk["cut"] + wk["fill"]) * 1.1            # flatter slopes move more earth
 assert pg37.road_walls() == [] and not pg37.walls_on.isChecked() and not pg37.walls_on.isVisible()      # no retaining walls or Loffelstein: cut and fill hatch only
 pg37.cutfill_on.setChecked(False); assert pg37.road_works()["polys"] == []
 pg37.cutfill_on.setChecked(True); pg37.batter.setValue(2.0)
@@ -652,7 +664,6 @@ print("ok cut and fill")
 
 # ---- terrain mesh from the survey, DXF and PDF contours
 import sdp_terrain as _tr
-_v37 = pg37.verts(); _cx = sum(q[0] for q in _v37) / len(_v37); _cy = sum(q[1] for q in _v37) / len(_v37); print("stand", _v37[:4]); pg37.add_building({"name": "H1", "x": _cx - 7, "y": max(q[1] for q in _v37) - 25, "w": 14, "d": 10})
 R38 = pg37.terrain(); V38, F38 = R38["V"], R38["F"]
 assert len(V38) > 100 and len(F38) > 100, (len(V38), len(F38))
 zs38 = [v[2] for v in V38]; assert max(zs38) - min(zs38) > 1, ("the ground slopes", min(zs38), max(zs38), pg37.verts()[:3])

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.423
+Current version: 1.86.424
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **SDP Creator: the plan's cut and fill now follows the survey contours, roads and building pads (1.86.424).** The orange (cut) and blue (fill) hatch on the plan comes from the same designed ground as the 3D terrain: each road at its own smooth level, each building on a flat pad at the average natural ground under it (the level is written on the plan as 'Pad 100.97'), and batters sloped back to the natural ground at your batter ratio. Cut is where the survey ground is above the finished level, fill where it is below. The Check list shows one set of cut and fill volumes for roads and pads.
 - **SDP Creator: roads and flat building pads in the 3D terrain (1.86.423).** The 3D terrain now shows the designed ground: every road is built at its own smooth level (kept to the road gradient limit), every building stands on a flat pad with its block drawn on it (storeys x 3 m), and cut (orange) and fill (blue) batters slope back to the natural ground at the batter ratio you set. The cut and fill volumes are shown. The OBJ and DXF exports carry it in separate layers (TERRAIN_MESH, ROAD_SURFACE, BUILDING_PAD, CUT_BATTER, FILL_BATTER, BUILDING_3D).
 - **SDP Creator: contour heights from DXF, DWG and PDF, and a 3D terrain mesh (1.86.421).** The DXF/DWG reader now picks the contour lines by their heights (and the spot heights) and ignores boundary and dimension numbers. The PDF reader reads vector contour lines and their 'nn.nn m' labels, so a PDF survey also gives heights for the road gradients and cut and fill. New buttons: '3D terrain' (a turnable, height-coloured view with the stand, roads and buildings draped on it) and 'Export terrain (OBJ / DXF)' (OBJ mesh or DXF 3D faces for ArchiCAD and other CAD). Only ground the survey really covers is meshed. A DWG still needs the DWG converter to be read; a DXF always works.
 - **SDP Creator: no retaining walls, continuous cut and fill (1.86.420).** The retaining wall / Loffelstein option is switched off and hidden: the ground beside a road is shown only as cut (orange hatch) and fill (blue hatch). The bands now run the whole length of the road on both sides without gaps (a minimum visible width, and each band runs on into the next so cut meets fill end to end).

@@ -1114,103 +1114,16 @@ class SdpPage(SitePage):
         return " The ground along it is at most %.1f %% (1 in %.0f)." % (m * 100, 1 / m) if m > 0.005 else " The ground along it is nearly flat."
 
     def road_walls(self):
-        """the retaining walls the roads need: [{"pts": [...], "h": highest, "kind": 'cut'|'fill', "road": i, "type": 'loffelstein'|'solid', "len": metres}].
-        The road level is taken as the ground on its centre line; where the ground beside the kerb is higher (a cutting) or lower (a fill) by the set drop, a wall runs along that stretch."""
-        u = self.ground_u()
-        if u is None or not self.roads:
-            self._works = {"polys": [], "cut": 0.0, "fill": 0.0}
-            return []
-        key = (self.walls_on.isChecked(), self.cutfill_on.isChecked(), round(self.batter.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), repr([(r["pts"], r.get("rad"), r["w"], r.get("_zs"), r.get("segs"), bool(r.get("path"))) for r in self.roads]),
-               self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2), self.r_aisle.value())
-        if getattr(self, "_wall_key", None) == key:
-            self._works = self._works_val
-            return self._wall_val
-        import numpy as np
-        out = []
-        self._works = {"polys": [], "cut": 0.0, "fill": 0.0}
-        t = self.wall_t.value()
-        thr = self.wall_from.value() if self.walls_on.isChecked() else 1e9
-        ratio = self.batter.value()
-        for ri, rd in enumerate(self.roads):
-            if rd.get("path") or len(rd["pts"]) < 2:
-                continue
-            c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
-            if len(c) < 3:
-                continue
-            C = np.array(c, float)
-            T = np.gradient(C, axis=0)
-            Ln = np.hypot(T[:, 0], T[:, 1])
-            Ln[Ln < 1e-9] = 1.0
-            T = T / Ln[:, None]
-            N = np.column_stack((-T[:, 1], T[:, 0]))
-            arc = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(C, axis=0).T))))
-            half = np.array([self._half_at(rd, float(a)) for a in arc])
-            zc = u.z_many(C)
-            for side in (1.0, -1.0):
-                E = C + N * (side * (half + t / 2.0))[:, None]
-                zo = u.z_many(C + N * (side * (half + 0.6))[:, None])
-                d = zo - zc
-                ok = ~np.isnan(d)
-                for j_, o_ in enumerate(self.roads):                   # no wall across another road or a pathway (a junction)
-                    if j_ == ri:
-                        continue
-                    for q_ in self.road_geom(o_):
-                        bx_ = (min(c_[0] for c_ in q_) - 0.5, min(c_[1] for c_ in q_) - 0.5, max(c_[0] for c_ in q_) + 0.5, max(c_[1] for c_ in q_) + 0.5)
-                        hit_ = np.nonzero((E[:, 0] >= bx_[0]) & (E[:, 0] <= bx_[2]) & (E[:, 1] >= bx_[1]) & (E[:, 1] <= bx_[3]))[0]
-                        for k_ in hit_:
-                            if ok[k_] and sp.pip((float(E[k_][0]), float(E[k_][1])), [tuple(c_) for c_ in q_]):
-                                ok[k_] = False
-                d = np.where(ok, d, 0.0)
-                if len(d) >= 3:
-                    d = np.convolve(np.pad(d, 1, mode="edge"), np.ones(3) / 3.0, mode="valid")
-                inwall = np.zeros(len(d), bool)
-                i = 0
-                while i < len(d):
-                    if ok[i] and abs(d[i]) >= thr:
-                        sg = 1 if d[i] > 0 else -1
-                        j = i
-                        while j + 1 < len(d) and ok[j + 1] and abs(d[j + 1]) >= thr * 0.8 and (1 if d[j + 1] > 0 else -1) == sg:
-                            j += 1
-                        if j - i >= 2:
-                            h = float(np.abs(d[i:j + 1]).max())
-                            ty = self.wall_type.currentIndex()
-                            kind = "loffelstein" if ty == 2 or (ty == 0 and h <= 1.2) else "solid"
-                            pts = [tuple(map(float, q)) for q in E[i:j + 1]]
-                            out.append({"pts": pts, "h": h, "kind": "cut" if sg > 0 else "fill", "road": ri, "type": kind, "t": t,
-                                        "len": float(arc[j] - arc[i])})
-                            inwall[i:j + 1] = True
-                        i = j + 1
-                    else:
-                        i += 1
-                if self.cutfill_on.isChecked():                       # the slopes of cut and fill where there is no wall
-                    i = 0
-                    while i < len(d):
-                        if ok[i] and not inwall[i]:
-                            sg = 1 if d[i] > 0 else -1
-                            j = i
-                            while j + 1 < len(d) and ok[j + 1] and not inwall[j + 1] and (1 if d[j + 1] > 0 else -1) == sg:
-                                j += 1
-                            jj = j + 1 if (j + 1 < len(d) and ok[j + 1]) else j          # run on to the next station so the bands meet end to end, no gap
-                            if jj > i:
-                                inner = C[i:jj + 1] + N[i:jj + 1] * (side * half[i:jj + 1])[:, None]
-                                bw = np.clip(np.abs(d[i:jj + 1]) * ratio, 1.0, 15.0)         # always a visible band
-                                outer = inner + N[i:jj + 1] * (side * bw)[:, None]
-                                poly = [tuple(map(float, q)) for q in inner] + [tuple(map(float, q)) for q in outer[::-1]]
-                                self._works["polys"].append({"poly": poly, "kind": "cut" if sg > 0 else "fill", "h": float(np.abs(d[i:j + 1]).max())})
-                                for k_ in range(i, j + 1):
-                                    self._works["cut" if sg > 0 else "fill"] += 0.5 * abs(d[k_]) * min(abs(d[k_]) * ratio, 15.0) * 2.0
-                            i = j + 1
-                        else:
-                            i += 1
-        if not self.walls_on.isChecked():
-            out = []
-        self._wall_key, self._wall_val, self._works_val = key, out, self._works
-        return out
+        """retaining walls are not used any more (the ground is shown as cut and fill only)"""
+        return []
 
     def road_works(self):
-        """the cut and fill beside the roads: {"polys": [...], "cut": m3, "fill": m3}"""
-        self.road_walls()
-        return getattr(self, "_works", {"polys": [], "cut": 0.0, "fill": 0.0})
+        """the cut and fill of the designed ground: {"polys": [...], "cut": m3, "fill": m3, "pads": [levels], "pad_at": [(x, y, level)]}.
+        The same model as the 3D terrain: roads at their own level, a flat pad under each building, batters sloped back to the natural ground (from the survey heights)."""
+        if not self.cutfill_on.isChecked() or self.ground_u() is None:
+            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": []}
+        d = self.terrain()
+        return d
 
     def wall_summary(self):
         w = self.road_walls()
@@ -2433,7 +2346,11 @@ class SdpPage(SitePage):
         import sdp_terrain as tr
         u = self.ground_u()
         if u is None:
-            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": []}
+            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": []}
+        key = (round(self.batter.value(), 2), round(self.max_road.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), self.r_aisle.value(),
+               repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path"))) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
+        if getattr(self, "_terr_key", None) == key:
+            return self._terr_val
         roads = []
         for rd in self.roads:
             if len(rd["pts"]) < 2:
@@ -2449,7 +2366,9 @@ class SdpPage(SitePage):
             roads.append((c, [self._half_at(rd, x) for x in arc]))
         st = {b["block"]: b["storeys"] for b in self.blocks()}
         pads = [(bpoly(b), st.get(b["name"], 3)) for b in self.buildings()]
-        return tr.build_design(u, self.verts(), roads, pads, self.batter.value(), self.max_road.value() / 100.0)
+        r = tr.build_design(u, self.verts(), roads, pads, self.batter.value(), self.max_road.value() / 100.0)
+        self._terr_key, self._terr_val = key, r
+        return r
 
     def _terrain_lines(self, u, V):
         lines = []
@@ -2871,6 +2790,14 @@ class SdpPage(SitePage):
                 p.setPen(QPen(col_.darker(115), 1.2))
                 p.setBrush(QBrush(QColor(col_.red(), col_.green(), col_.blue(), 220), Qt.BrushStyle.BDiagPattern if cut_ else Qt.BrushStyle.FDiagPattern))
                 p.drawPolygon(pg_)
+        if self.cutfill_on.isChecked():
+            f_ = QFont("Arial")
+            f_.setPixelSize(10 if W < 900 else 12)
+            p.setFont(f_)
+            for x_, y_, lv_ in wk_.get("pad_at", []):             # the flat level each building stands on
+                c_ = to((x_, y_))
+                p.setPen(QPen(QColor(120, 60, 0), 1))
+                p.drawText(QPointF(c_.x() - 28, c_.y() + 18), "Pad %.2f" % lv_)
         for w_ in self.road_walls():                              # retaining walls along the roads: drawn as real walls, clear at any zoom
             solid_ = w_["type"] == "solid"
             col_ = QColor(140, 84, 48) if solid_ else QColor(84, 124, 56)
@@ -3228,7 +3155,7 @@ class SdpPage(SitePage):
         if getattr(self, "walls_on", None) is not None and self.ground_u() is not None and self.roads:
             wk = self.road_works()
             if wk["cut"] + wk["fill"] > 0.5:
-                a["checks"].append(("Cut and fill beside roads", "cut %.0f m3, fill %.0f m3" % (wk["cut"], wk["fill"]), "slopes 1 in %.1f, outside the walls" % self.batter.value(), True))
+                a["checks"].append(("Cut and fill (roads and pads)", "cut %.0f m3, fill %.0f m3" % (wk["cut"], wk["fill"]), "%d building pads, slopes 1 in %.1f, from the survey heights" % (len(wk.get("pads", [])), self.batter.value()), True))
         ws = self.wall_summary() if getattr(self, "walls_on", None) is not None else None
         if ws:
             a["checks"].append(("Retaining walls", "%.0f m (up to %.1f m high)" % (ws["len"], ws["h"]), "%.0f mm thick, %.0f m Loffelstein, %.0f m solid" % (self.wall_t.value() * 1000, ws["loff"], ws["solid"]), True))
