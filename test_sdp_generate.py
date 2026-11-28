@@ -631,3 +631,25 @@ for yy in (21.0, 23.0, 25.0, 26.5):          # past the purple edge (y 24) the l
     assert U.contains(_Pt(61.0, yy)), "hole in the lane at y=%s" % yy
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok no hole at the pathway")
+
+# ---- retaining walls where the ground beside a road is too far above or below it
+pg36 = sc.SdpPage(W()); pg36.resize(1300, 800); pg36.q_w.setValue(100), pg36.q_d.setValue(30); pg36.make_rect()
+u36 = _si.load_dxf("/tmp/_t_sdp.dxf", "m"); u36.role = "site"; pg36.under["site"] = u36; pg36._update_under_labels()      # 10 % fall up the y axis
+pg36.start_road(); pg36.trace_done("trace_road", "", [(5, 12), (50, 14), (95, 12)])                      # across the slope: cut above, fill below
+assert pg36.road_walls() == []                                                                 # a 10 % slope across a 7 m road is a 0.4 m drop: under the 0.5 m default
+pg36.wall_from.setValue(0.3)
+w36 = pg36.road_walls()
+assert w36 and {x["kind"] for x in w36} == {"cut", "fill"}, w36
+assert all(0.3 <= x["h"] <= 1.2 for x in w36), [x["h"] for x in w36]
+assert all(x["type"] == "loffelstein" for x in w36)
+pg36.wall_type.setCurrentIndex(1); assert all(x["type"] == "solid" for x in pg36.road_walls())
+pg36.wall_t.setValue(0.4); assert abs(pg36.road_walls()[0]["t"] - 0.4) < 1e-9
+ck36 = {c[0]: c for c in pg36.sdp()["checks"]}; assert "Retaining walls" in ck36
+pg36.walls_on.setChecked(False); assert pg36.road_walls() == []
+pg36.walls_on.setChecked(True)
+pg36.start_road(); pg36.trace_done("trace_road", "", [(50, 2), (52, 15), (50, 28)])                     # up the slope: the ground beside it is level with it
+n36 = len(pg36.road_walls())
+pg36.plan.snapshot(900, 500).save("/tmp/walls.png")
+pg36b = sc.SdpPage(W()); pg36b.set_state(pg36.state()); assert pg36b.walls_on.isChecked() and abs(pg36b.wall_t.value() - 0.4) < 1e-9
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok retaining walls")

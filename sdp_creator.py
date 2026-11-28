@@ -578,6 +578,24 @@ class SdpPage(SitePage):
         self.show_steep = QCheckBox("Shade the ground that is too steep")
         self.show_steep.setToolTip("Red = steeper than the road limit, amber = within 2 % of it. Needs heights in the survey drawing.")
         self.show_steep.toggled.connect(lambda _v: self.plan.update())
+        self.walls_on = QCheckBox("Retaining walls where the ground needs them")
+        self.walls_on.setChecked(True)
+        self.walls_on.setToolTip("Where the ground beside a road is higher (a cutting) or lower (a fill) than the road by more than the figure below, the road needs a retaining wall. It is worked out from the survey heights and drawn along that stretch of the road.")
+        self.wall_type = QComboBox()
+        self.wall_type.addItems(["Automatic (Loffelstein up to 1.2 m, solid above)", "Solid brick or stone wall", "70 degree Loffelstein wall"])
+        self.wall_type.setToolTip("A solid face-brick or stone wall, or a 70 degree Loffelstein (interlocking planter block) wall.")
+        self.wall_t = sl.spin(0.30, 0.40, 0.35, 2, " m")
+        self.wall_t.setSingleStep(0.05)
+        self.wall_t.setToolTip("The thickness of the wall: 300 to 400 mm.")
+        self.wall_from = sl.spin(0.2, 3.0, 0.5, 1, " m")
+        self.wall_from.setToolTip("A wall is added where the ground beside the road is this much higher or lower than the road.")
+        for w_ in (self.walls_on, self.wall_type, self.wall_t, self.wall_from):
+            sig = w_.toggled if isinstance(w_, QCheckBox) else (w_.currentIndexChanged if isinstance(w_, QComboBox) else w_.valueChanged)
+            sig.connect(lambda *_a: (None if self._pbusy else (self.plan.update(), self.update_metrics(), self.changed())))
+        fl.addWidget(self.walls_on)
+        fl.addWidget(self._pair("Retaining wall type", self.wall_type))
+        fl.addWidget(self._pair("Wall thickness", self.wall_t))
+        fl.addWidget(self._pair("Wall from a drop of", self.wall_from))
         fl.addWidget(self._pair("Steepest road", self.max_road))
         fl.addWidget(self._pair("Steepest bay ground", self.max_bay))
         fl.addWidget(self.show_steep)
@@ -1090,6 +1108,78 @@ class SdpPage(SitePage):
         if lim and m > lim + 1e-6:
             return " The ground along it is up to %.1f %% (1 in %.0f): too steep, the limit is %.1f %% (red on the plan). Move the bends to follow the contours." % (m * 100, 1 / m, lim * 100)
         return " The ground along it is at most %.1f %% (1 in %.0f)." % (m * 100, 1 / m) if m > 0.005 else " The ground along it is nearly flat."
+
+    def road_walls(self):
+        """the retaining walls the roads need: [{"pts": [...], "h": highest, "kind": 'cut'|'fill', "road": i, "type": 'loffelstein'|'solid', "len": metres}].
+        The road level is taken as the ground on its centre line; where the ground beside the kerb is higher (a cutting) or lower (a fill) by the set drop, a wall runs along that stretch."""
+        u = self.ground_u()
+        if u is None or not self.roads or not self.walls_on.isChecked():
+            return []
+        key = (id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), repr([(r["pts"], r.get("rad"), r["w"], r.get("_zs"), r.get("segs"), bool(r.get("path"))) for r in self.roads]),
+               self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2), self.r_aisle.value())
+        if getattr(self, "_wall_key", None) == key:
+            return self._wall_val
+        import numpy as np
+        out = []
+        thr, t = self.wall_from.value(), self.wall_t.value()
+        for ri, rd in enumerate(self.roads):
+            if rd.get("path") or len(rd["pts"]) < 2:
+                continue
+            c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
+            if len(c) < 3:
+                continue
+            C = np.array(c, float)
+            T = np.gradient(C, axis=0)
+            Ln = np.hypot(T[:, 0], T[:, 1])
+            Ln[Ln < 1e-9] = 1.0
+            T = T / Ln[:, None]
+            N = np.column_stack((-T[:, 1], T[:, 0]))
+            arc = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(C, axis=0).T))))
+            half = np.array([self._half_at(rd, float(a)) for a in arc])
+            zc = u.z_many(C)
+            for side in (1.0, -1.0):
+                E = C + N * (side * (half + t / 2.0))[:, None]
+                zo = u.z_many(C + N * (side * (half + 0.6))[:, None])
+                d = zo - zc
+                ok = ~np.isnan(d)
+                for j_, o_ in enumerate(self.roads):                   # no wall across another road or a pathway (a junction)
+                    if j_ == ri:
+                        continue
+                    for q_ in self.road_geom(o_):
+                        bx_ = (min(c_[0] for c_ in q_) - 0.5, min(c_[1] for c_ in q_) - 0.5, max(c_[0] for c_ in q_) + 0.5, max(c_[1] for c_ in q_) + 0.5)
+                        hit_ = np.nonzero((E[:, 0] >= bx_[0]) & (E[:, 0] <= bx_[2]) & (E[:, 1] >= bx_[1]) & (E[:, 1] <= bx_[3]))[0]
+                        for k_ in hit_:
+                            if ok[k_] and sp.pip((float(E[k_][0]), float(E[k_][1])), [tuple(c_) for c_ in q_]):
+                                ok[k_] = False
+                d = np.where(ok, d, 0.0)
+                if len(d) >= 3:
+                    d = np.convolve(np.pad(d, 1, mode="edge"), np.ones(3) / 3.0, mode="valid")
+                i = 0
+                while i < len(d):
+                    if ok[i] and abs(d[i]) >= thr:
+                        sg = 1 if d[i] > 0 else -1
+                        j = i
+                        while j + 1 < len(d) and ok[j + 1] and abs(d[j + 1]) >= thr * 0.8 and (1 if d[j + 1] > 0 else -1) == sg:
+                            j += 1
+                        if j - i >= 2:
+                            h = float(np.abs(d[i:j + 1]).max())
+                            ty = self.wall_type.currentIndex()
+                            kind = "loffelstein" if ty == 2 or (ty == 0 and h <= 1.2) else "solid"
+                            pts = [tuple(map(float, q)) for q in E[i:j + 1]]
+                            out.append({"pts": pts, "h": h, "kind": "cut" if sg > 0 else "fill", "road": ri, "type": kind, "t": t,
+                                        "len": float(arc[j] - arc[i])})
+                        i = j + 1
+                    else:
+                        i += 1
+        self._wall_key, self._wall_val = key, out
+        return out
+
+    def wall_summary(self):
+        w = self.road_walls()
+        if not w:
+            return None
+        return {"n": len(w), "len": sum(x["len"] for x in w), "h": max(x["h"] for x in w),
+                "loff": sum(x["len"] for x in w if x["type"] == "loffelstein"), "solid": sum(x["len"] for x in w if x["type"] == "solid")}
 
     def steep_cells(self):
         """the stand in squares of 3 m with the ground's fall in each: [(x, y, size, grade)] (cached)"""
@@ -2308,7 +2398,7 @@ class SdpPage(SitePage):
         import ezdxf
         doc = ezdxf.new("R2010")
         msp = doc.modelspace()
-        for name, col in (("STAND", 7), ("BUILDINGS", 1), ("BAYS", 3), ("BAY_ACCESSIBLE", 5), ("BAY_EV", 6), ("BAY_OTHER", 30), ("PARKING_AREAS", 8), ("BAY_NUMBERS", 3), ("ROADS", 9), ("PATHWAYS", 2), ("ROAD_CENTRELINE", 4)):
+        for name, col in (("STAND", 7), ("BUILDINGS", 1), ("BAYS", 3), ("BAY_ACCESSIBLE", 5), ("BAY_EV", 6), ("BAY_OTHER", 30), ("PARKING_AREAS", 8), ("BAY_NUMBERS", 3), ("ROADS", 9), ("PATHWAYS", 2), ("ROAD_CENTRELINE", 4), ("RETAINING_WALLS", 40)):
             doc.layers.add(name, color=col)
         poly = lambda pts, layer: msp.add_lwpolyline([(q[0], q[1]) for q in pts], close=True, dxfattribs={"layer": layer})
         if len(self.verts()) >= 3:
@@ -2319,6 +2409,16 @@ class SdpPage(SitePage):
             msp.add_text(b["name"], dxfattribs={"layer": "BUILDINGS", "height": 1.5, "insert": (sum(q[0] for q in P) / len(P), sum(q[1] for q in P) / len(P))})
         for z in self.zones:
             poly(z["poly"], "PARKING_AREAS")
+        try:
+            from shapely.geometry import LineString
+            for w_ in self.road_walls():
+                g_ = LineString(w_["pts"]).buffer(w_["t"] / 2.0, cap_style=2, join_style=2)
+                if g_.geom_type == "Polygon":
+                    msp.add_lwpolyline(list(g_.exterior.coords)[:-1], close=True, dxfattribs={"layer": "RETAINING_WALLS"})
+                    mid = w_["pts"][len(w_["pts"]) // 2]
+                    msp.add_text("%s H=%.1f" % ("70deg Loffelstein" if w_["type"] == "loffelstein" else "Retaining wall", w_["h"]), dxfattribs={"layer": "RETAINING_WALLS", "height": 0.8, "insert": (mid[0], mid[1])})
+        except Exception:
+            pass
         for rd in self.roads:
             c = sp.spline(self.rpts(rd), 1.5, (rd.get("segs") or rd.get("smooth", True)))
             msp.add_lwpolyline(c, dxfattribs={"layer": "ROAD_CENTRELINE"})
@@ -2659,6 +2759,20 @@ class SdpPage(SitePage):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor(206, 196, 176))
                     p.drawPolygon(QPolygonF([to(c_) for c_ in q_]))
+        for w_ in self.road_walls():                              # retaining walls along the roads
+            col_ = QColor(150, 98, 60) if w_["type"] == "solid" else QColor(92, 128, 64)
+            pen_ = QPen(col_, max(2.5, w_["t"] * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen_)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(QPolygonF([to(q) for q in w_["pts"]]))
+            if s > 5 and w_["len"] > 6:
+                m_ = to(w_["pts"][len(w_["pts"]) // 2])
+                f_ = QFont("Arial")
+                f_.setPixelSize(11 if W < 900 else 13)
+                f_.setBold(True)
+                p.setFont(f_)
+                p.setPen(col_.darker(150))
+                p.drawText(QPointF(m_.x() + 4, m_.y() - 4), "%s %.1f m" % ("Loffelstein" if w_["type"] == "loffelstein" else "Retaining wall", w_["h"]))
         if not snapshot and self.max_road.value():
             lim_ = self.max_road.value() / 100.0
             p.setPen(QPen(QColor(224, 36, 58, 230), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
@@ -2984,6 +3098,9 @@ class SdpPage(SitePage):
                 ok = max(ms) <= self.max_road.value() / 100.0 + 1e-6
                 a["checks"].append(("Road gradient", "%.1f %% steepest" % (max(ms) * 100), "%.1f %% at most" % self.max_road.value(), ok))
                 a["ok"] = a["ok"] and ok
+        ws = self.wall_summary() if getattr(self, "walls_on", None) is not None else None
+        if ws:
+            a["checks"].append(("Retaining walls", "%.0f m (up to %.1f m high)" % (ws["len"], ws["h"]), "%.0f mm thick, %.0f m Loffelstein, %.0f m solid" % (self.wall_t.value() * 1000, ws["loff"], ws["solid"]), True))
         return a
 
     def current_floor_area(self):
@@ -3108,7 +3225,7 @@ class SdpPage(SitePage):
     def state(self):
         d = super().state()
         d.update({"sdp": self.site(), "blocks": self.blocks(), "zones": [dict(z) for z in self.zones], "bays": [dict(b) for b in self.bays],
-                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
+                  "prules": self.rules_now(), "gen": self._gen_names(), "schemes": self.schemes, "excl": self.excl, "roads": self.roads, "ground": {"max_road": self.max_road.value(), "max_bay": self.max_bay.value(), "walls_on": self.walls_on.isChecked(), "wall_type": self.wall_type.currentIndex(), "wall_t": self.wall_t.value(), "wall_from": self.wall_from.value(), "show_steep": self.show_steep.isChecked()}, "mix": {k: [w[0].value(), w[1].value()] for k, w in self.mix.items()}})
         return d
 
     # --- the turning handle (like the one in the house spacing tool): a ring round the selected building or parking area with a round handle to drag
@@ -3218,6 +3335,11 @@ class SdpPage(SitePage):
             pr = sp.rules(d.get("prules"))
             self.r_w.setValue(pr["w"]), self.r_l.setValue(pr["l"]), self.r_aisle.setValue(pr["aisle"]), self.r_bld.setValue(pr["bld"]), self.r_bound.setValue(pr["bound"]), self.r_parl.setValue(pr["par_l"]), self.r_adaw.setValue(pr["ada_w"])
             self.r_lines.setChecked(bool(pr["outside_lines"]))
+            gd = d.get("ground") or {}
+            if gd:
+                self.max_road.setValue(_num(gd.get("max_road"), 12.5)), self.max_bay.setValue(_num(gd.get("max_bay"), 8.0))
+                self.walls_on.setChecked(bool(gd.get("walls_on", True))), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
+                self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
             self.fill_blocks([b for b in (d.get("blocks") or []) if isinstance(b, dict)])
             self.zones = [dict(z) for z in (d.get("zones") or []) if isinstance(z, dict) and z.get("poly")]
             self.bays = [dict(b) for b in (d.get("bays") or []) if isinstance(b, dict) and "x" in b]
