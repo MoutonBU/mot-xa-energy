@@ -4,7 +4,7 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QPolygonF, QImage
-from PySide6.QtWidgets import (QAbstractItemView, QGridLayout, QMenu, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QListWidget, QSlider, QProgressDialog, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QGridLayout, QMenu, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QListWidget, QListWidgetItem, QSlider, QProgressDialog, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -230,6 +230,20 @@ class PlanView(QWidget):
                 p.setPen(QPen(QColor("#7d7d7d") if role == "site" else QColor("#3a7bd5"), 0))
                 p.drawPath(u.path())
             p.restore()
+            if u.image is None and getattr(u, "show_heights", False) and not getattr(self, "_lite_draw", False):
+                f_ = QFont("Arial")
+                f_.setPixelSize(10)
+                p.setFont(f_)
+                p.setPen(QColor(150, 90, 30))
+                n_ = 0
+                for tx, ty, tv in list(u.texts) + [(a, b, c) for a, b, c in u.spots if not any(abs(a - x_) < 1e-6 and abs(b - y_) < 1e-6 for x_, y_, _v in u.texts)]:
+                    q_ = u.to_world((tx, ty))
+                    c_ = to(q_)
+                    if -20 <= c_.x() <= W + 20 and -20 <= c_.y() <= H + 20:
+                        p.drawText(QPointF(c_.x(), c_.y()), "%.2f" % tv)
+                        n_ += 1
+                        if n_ > 700:
+                            break
         if len(verts) < 3:
             if not have_under:
                 p.setPen(QColor("#777777"))
@@ -718,6 +732,35 @@ class SitePage(ToolBase):
             ("Remove the drawing", lambda: self.remove_drawing("site"), "")]))
         self.fade_site = self._fade_slider("site")
         bv.addWidget(self.fade_site)
+        self.layer_box = QWidget()
+        lb = QVBoxLayout(self.layer_box)
+        lb.setContentsMargins(0, 0, 0, 0)
+        lb.setSpacing(3)
+        self.ly_info = QLabel("")
+        self.ly_info.setObjectName("xaSub")
+        self.ly_info.setWordWrap(True)
+        lb.addWidget(self.ly_info)
+        self.ly_cont = QCheckBox("Show the contour lines")
+        self.ly_cont.setToolTip("Hide or show every contour line of the survey (the lines that have a height) in one go.")
+        self.ly_cont.toggled.connect(lambda on: self._ly_change("cont", on))
+        self.ly_nums = QCheckBox("Show the height numbers")
+        self.ly_nums.setToolTip("The heights written on the survey (and spot heights), in small brown figures.")
+        self.ly_nums.toggled.connect(lambda on: self._ly_change("nums", on))
+        self.ly_snap = QCheckBox("Snap to the survey lines")
+        self.ly_snap.setToolTip("Clicks and drags catch the corners of the survey drawing. Off: nothing is pulled to the drawing.")
+        self.ly_snap.toggled.connect(lambda on: self._ly_change("snap", on))
+        self.ly_snapc = QCheckBox("Snap to the contour lines too")
+        self.ly_snapc.setToolTip("Normally off: contour lines have a corner every metre or so and pull roads and parking about.")
+        self.ly_snapc.toggled.connect(lambda on: self._ly_change("snapc", on))
+        for w_ in (self.ly_cont, self.ly_nums, self.ly_snap, self.ly_snapc):
+            lb.addWidget(w_)
+        self.ly_list = QListWidget()
+        self.ly_list.setMaximumHeight(120)
+        self.ly_list.setToolTip("Tick the drawing layers to show. An unticked layer is hidden and nothing snaps to it.")
+        self.ly_list.itemChanged.connect(self._ly_item)
+        lb.addWidget(self.ly_list)
+        self.layer_box.setVisible(False)
+        bv.addWidget(self.layer_box)
         v1.addWidget(bx)
         bx, bv = self.box("The stand")
         row = QHBoxLayout()
@@ -1521,6 +1564,8 @@ class SitePage(ToolBase):
         if st:
             u.k, u.ox, u.oy, u.rot = st.get("k", u.k), st.get("ox", 0.0), st.get("oy", 0.0), st.get("rot", 0.0)
             u.opacity = st.get("opacity", u.opacity)
+            if u.kind == "dxf":
+                u.restore_view(st)
         elif role == "fp":
             v = self.verts()
             if v:
@@ -1559,6 +1604,74 @@ class SitePage(ToolBase):
             sl.slider.blockSignals(True)
             sl.slider.setValue(int(u.opacity * 100))
             sl.slider.blockSignals(False)
+        self._ly_refresh()
+
+    def _ly_change(self, what, on):
+        u = self.under.get("site")
+        if u is None or getattr(self, "_ly_busy", False):
+            return
+        if what == "cont":
+            u.set_contours_shown(on)
+            self._ly_refresh()
+        elif what == "nums":
+            u.show_heights = bool(on)
+        elif what == "snap":
+            u.snap_lines = bool(on)
+            u._snap = None
+            self.ly_snapc.setEnabled(bool(on))
+        elif what == "snapc":
+            u.snap_contours = bool(on)
+            u._snap = None
+        self.plan.update()
+        self.changed()
+
+    def _ly_item(self, it):
+        u = self.under.get("site")
+        if u is None or getattr(self, "_ly_busy", False):
+            return
+        off = set(u.off)
+        name = it.data(Qt.ItemDataRole.UserRole)
+        if it.checkState() == Qt.CheckState.Checked:
+            off.discard(name)
+        else:
+            off.add(name)
+        u.set_layers_off(off)
+        self._ly_refresh(rebuild=False)
+        self.plan.update()
+        self.changed()
+
+    def _ly_refresh(self, rebuild=True):
+        u = self.under.get("site")
+        ok = u is not None and u.kind == "dxf" and bool(u.poly_layer)
+        self.layer_box.setVisible(ok)
+        if not ok:
+            return
+        self._ly_busy = True
+        try:
+            hc = u.has_contours()
+            self.ly_cont.setVisible(hc)
+            self.ly_cont.setChecked(u.contours_shown())
+            self.ly_nums.setChecked(u.show_heights)
+            self.ly_snap.setChecked(u.snap_lines)
+            self.ly_snapc.setChecked(u.snap_contours)
+            self.ly_snapc.setEnabled(u.snap_lines)
+            self.ly_snapc.setVisible(hc)
+            self.ly_nums.setVisible(bool(u.texts or u.spots))
+            nc = sum(1 for z in u.poly_z if z is not None)
+            self.ly_info.setText("%d contour lines, heights %.1f to %.1f m, %d spot heights." % (nc, min(z for z in u.poly_z if z is not None), max(z for z in u.poly_z if z is not None), len(u.spots)) if hc
+                                 else "No heights found in this drawing (no contour elevations or height numbers).")
+            if rebuild:
+                self.ly_list.clear()
+                for name, n, nc_ in u.layer_table():
+                    it = QListWidgetItem("%s  (%d lines%s)" % (name, n, ", contours" if nc_ else ""))
+                    it.setData(Qt.ItemDataRole.UserRole, name)
+                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    self.ly_list.addItem(it)
+            for i in range(self.ly_list.count()):
+                it = self.ly_list.item(i)
+                it.setCheckState(Qt.CheckState.Unchecked if it.data(Qt.ItemDataRole.UserRole) in u.off else Qt.CheckState.Checked)
+        finally:
+            self._ly_busy = False
 
     def _under(self, role):
         u = self.under.get(role)

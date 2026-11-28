@@ -550,3 +550,44 @@ assert sc.math.hypot(pg32.roads[0]["pts"][1][0] - 40, pg32.roads[0]["pts"][1][1]
 assert not any(pg32._bad), [(pg32.bays[i]["x"], pg32.bays[i]["y"], pg32.bays[i].get("zone"), pg32._bad[i]) for i in range(len(pg32._bad)) if pg32._bad[i]][:3]
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok bend radius / no flinging")
+
+# ---- the survey's layers, contours and heights
+import ezdxf as _ez
+import site_import as _si
+_d = _ez.new(); _m = _d.modelspace()
+for _k in range(0, 31, 10):
+    _m.add_lwpolyline([(0, _k), (100, _k)], dxfattribs={"layer": "CONTOURS"})
+    for _x in (20, 50, 80):
+        _m.add_text("%.1f" % (100 + _k * 0.1), dxfattribs={"insert": (_x, _k + 0.5), "layer": "HEIGHTS", "height": 1})
+_m.add_lwpolyline([(0, 0), (100, 0), (100, 30), (0, 30)], close=True, dxfattribs={"layer": "BOUNDARY"})
+_m.add_text("5.00", dxfattribs={"insert": (50, 15), "layer": "DIM", "height": 1})
+_d.saveas("/tmp/_t_sdp.dxf")
+pg33 = sc.SdpPage(W()); pg33.resize(1300, 800)
+u33 = _si.load_dxf("/tmp/_t_sdp.dxf", "m"); u33.role = "site"; pg33.under["site"] = u33; pg33._update_under_labels()
+pg33.q_w.setValue(100), pg33.q_d.setValue(30); pg33.make_rect()
+assert u33.poly_z[:4] == [100.0, 101.0, 102.0, 103.0] and u33.poly_z[4] is None, u33.poly_z      # heights from the numbers beside the lines; the boundary and the dimension are not contours
+assert abs(u33.z_at((50, 5)) - 100.5) < 0.01 and abs(u33.grade_between((50, 5), (50, 25)) - 0.1) < 0.005
+assert len(u33.snap_points()) == 0 or all(u33.snap_points()[:, 1] > -1)             # no contour corners to snap to by default
+n_on = len(u33.snap_points())
+u33.snap_contours = True; u33._snap = None
+assert len(u33.snap_points()) > n_on
+pg33.ly_cont.setChecked(False); assert "CONTOURS" in u33.off and not u33.contours_shown()
+assert u33.state()["off"] == ["CONTOURS"]
+u33.restore_view(u33.state()); assert u33.off == {"CONTOURS"}
+pg33.ly_cont.setChecked(True); assert not u33.off
+pg33.start_road(); pg33.trace_done("trace_road", "", [(5, 5), (50, 8), (95, 5)])        # along the contours: nearly flat
+assert pg33.road_grade_max(pg33.roads[0]) < 0.03, pg33.road_grade_max(pg33.roads[0])
+pg33.start_road(); pg33.trace_done("trace_road", "", [(50, 2), (52, 15), (50, 28)])       # straight up the slope: 10 %
+assert abs(pg33.road_grade_max(pg33.roads[1]) - 0.10) < 0.02
+pg33.max_road.setValue(8); ck = {c[0]: c for c in pg33.sdp()["checks"]}
+assert "Road gradient" in ck and not ck["Road gradient"][3] and "too steep" in pg33.grade_note(1)
+pg33.max_road.setValue(12.5); ck = {c[0]: c for c in pg33.sdp()["checks"]}
+assert ck["Road gradient"][3]
+pg33.max_bay.setValue(5)
+pg33.zones.append({"name": "Parking area 1", "poly": [[20, 5], [45, 5], [45, 25], [20, 25]], "max": 0, "side": 0, "join": False, "type": "Open"})
+pg33._fill([0], quiet=True)
+assert any("too steep" in x for pr in pg33._bad for x in pr), "bays on 10 % ground flagged at a 5 % limit"
+pg33.max_bay.setValue(0); pg33.refresh_parking()
+assert not any("too steep" in x for pr in pg33._bad for x in pr)
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok survey layers / heights / road gradient")

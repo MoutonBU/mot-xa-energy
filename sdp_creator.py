@@ -569,6 +569,18 @@ class SdpPage(SitePage):
         self.bend_cb.setToolTip("Click a bend point of a road on the plan (it turns orange), then pick the bend radius here.")
         self.bend_cb.activated.connect(lambda ix: self.sel_corner is not None and self.sel_corner[0] == "road" and self.set_road_radius(self.sel_corner[1], self.sel_corner[2], (0, 3, 4, 5, 6)[ix]))
         fl.addWidget(self._pair("Bend radius at selected point", self.bend_cb))
+        self.max_road = sl.spin(0, 30, 12.5, 1, " %")
+        self.max_road.setToolTip("The steepest a road may be, from the heights on the survey (contour lines, the numbers written on them, spot heights). 12.5 % is 1 in 8, a usual limit for residential streets: set your municipality's own. 0 = no limit.")
+        self.max_road.valueChanged.connect(lambda _v: (None if self._pbusy else (self.refresh_parking(user=True), self.plan.update())))
+        self.max_bay = sl.spin(0, 30, 8.0, 1, " %")
+        self.max_bay.setToolTip("The steepest ground a parking bay may stand on. 0 = no limit.")
+        self.max_bay.valueChanged.connect(lambda _v: (None if self._pbusy else self.refresh_parking(user=True)))
+        self.show_steep = QCheckBox("Shade the ground that is too steep")
+        self.show_steep.setToolTip("Red = steeper than the road limit, amber = within 2 % of it. Needs heights in the survey drawing.")
+        self.show_steep.toggled.connect(lambda _v: self.plan.update())
+        fl.addWidget(self._pair("Steepest road", self.max_road))
+        fl.addWidget(self._pair("Steepest bay ground", self.max_bay))
+        fl.addWidget(self.show_steep)
         self.corner_r = sl.spin(0, 3, 2, 1, " m")
         self.corner_r.setToolTip("The rounded (driving) corner where a road meets another road: 2 m, 3 m at most. 0 = sharp corner.")
         self.corner_r.valueChanged.connect(lambda _v: (None if self._pbusy else (self.refresh_parking(user=True), self.changed())))
@@ -924,6 +936,8 @@ class SdpPage(SitePage):
             return
         site, r = self.site_obj(), self.rules_now()
         self._bad = [sp.problems(b, r, site, self.bays[:i] + self.bays[i + 1:]) for i, b in enumerate(self.bays)]
+        for i_, g_ in self.bay_slopes().items():
+            self._bad[i_].append("ground too steep (%.1f %%, limit %.1f %%)" % (g_ * 100, self.max_bay.value()))
         keep_sel = self.sel_zone
         self._pbusy = True
         try:
@@ -1037,6 +1051,93 @@ class SdpPage(SitePage):
         if any(r) or "rad" in rd:
             rd["rad"] = r
         return r
+
+    # --- the ground (from the heights on the survey)
+    def ground_u(self):
+        u = self.under.get("site") if getattr(self, "under", None) else None
+        return u if (u is not None and u.kind == "dxf" and u.has_ground()) else None
+
+    def road_grades(self, rd):
+        """the fall along a road, over stretches of about 6 m: [(from point, to point, grade as a fraction)]. Empty without heights"""
+        u = self.ground_u()
+        if u is None or len(rd["pts"]) < 2:
+            return []
+        c = sp.spline(self.rpts(rd), 2.0, (rd.get("segs") or rd.get("smooth", True)))
+        if len(c) < 2:
+            return []
+        z = u.z_many(c)
+        out, k = [], 3
+        for i in range(0, len(c) - 1, 1):
+            j = min(len(c) - 1, i + k)
+            d = math.hypot(c[j][0] - c[i][0], c[j][1] - c[i][1])
+            if d < 1.0 or z[i] != z[i] or z[j] != z[j]:
+                continue
+            out.append((c[i], c[j], float((z[j] - z[i]) / d)))
+        return out
+
+    def road_grade_max(self, rd):
+        g = self.road_grades(rd)
+        return max((abs(x[2]) for x in g), default=None)
+
+    def grade_note(self, i):
+        """a short sentence on how steep road i is, or ''"""
+        if not (0 <= i < len(self.roads)):
+            return ""
+        m = self.road_grade_max(self.roads[i])
+        if m is None:
+            return ""
+        lim = self.max_road.value() / 100.0
+        if lim and m > lim + 1e-6:
+            return " The ground along it is up to %.1f %% (1 in %.0f): too steep, the limit is %.1f %% (red on the plan). Move the bends to follow the contours." % (m * 100, 1 / m, lim * 100)
+        return " The ground along it is at most %.1f %% (1 in %.0f)." % (m * 100, 1 / m) if m > 0.005 else " The ground along it is nearly flat."
+
+    def steep_cells(self):
+        """the stand in squares of 3 m with the ground's fall in each: [(x, y, size, grade)] (cached)"""
+        u = self.ground_u()
+        v = self.verts()
+        if u is None or len(v) < 3:
+            return []
+        key = (id(u), tuple(map(tuple, v)), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5))
+        if getattr(self, "_steep_key", None) == key:
+            return self._steep_val
+        import numpy as np
+        xs, ys = [q[0] for q in v], [q[1] for q in v]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        h = max(3.0, max(x1 - x0, y1 - y0) / 90.0)
+        gx = np.arange(x0 - h, x1 + 2 * h, h)
+        gy = np.arange(y0 - h, y1 + 2 * h, h)
+        X, Y = np.meshgrid(gx, gy)
+        Z = u.z_many(np.column_stack((X.ravel(), Y.ravel()))).reshape(X.shape)
+        dzy, dzx = np.gradient(Z, h)
+        G = np.hypot(dzx, dzy)
+        out = []
+        for j in range(len(gy)):
+            for i in range(len(gx)):
+                g = G[j, i]
+                if g == g and g > 0.02 and sp.pip((gx[i] + h / 2, gy[j] + h / 2), [tuple(q) for q in v]):
+                    out.append((float(gx[i]), float(gy[j]), float(h), float(g)))
+        self._steep_key, self._steep_val = key, out
+        return out
+
+    def bay_slopes(self):
+        """the ground's fall across each bay ({index: grade}); only the bays on steep ground matter"""
+        u = self.ground_u()
+        lim = self.max_bay.value() / 100.0
+        if u is None or not lim or not self.bays:
+            return {}
+        import numpy as np
+        pts = []
+        for b in self.bays:
+            pts += [(b["x"], b["y"]), (b["x"] + 1.0, b["y"]), (b["x"], b["y"] + 1.0)]
+        z = u.z_many(pts).reshape(len(self.bays), 3)
+        out = {}
+        for i in range(len(self.bays)):
+            if np.isnan(z[i]).any():
+                continue
+            g = float(math.hypot(z[i][1] - z[i][0], z[i][2] - z[i][0]))      # how steeply the ground falls where the bay stands
+            if g > lim + 1e-9:
+                out[i] = g
+        return out
 
     def road_geom(self, rd):
         return sp.road_quads(self.rpts(rd), rd["w"], (rd.get("segs") or rd.get("smooth", True)), self.road_span(rd), self.road_wide(rd))
@@ -1191,6 +1292,7 @@ class SdpPage(SitePage):
             i = self.road_cb.currentIndex() if sel is None else sel
             self.road_cb.clear()
             self.road_cb.addItems(["%s %d  (%.1f m wide%s, %.0f m long)" % ("Pathway" if r.get("path") else "Road", k + 1, r["w"], "" if not self.road_span(r) else ", %.1f with bays" % self.road_wide(r), sp.road_length(self.rpts(r), (r.get("segs") or r.get("smooth", True))))
+                                   + ("" if self.road_grade_max(r) is None else "  [max %.1f %%]" % (self.road_grade_max(r) * 100))
                                    for k, r in enumerate(self.roads)])
             if self.roads:
                 i = max(0, min(i, len(self.roads) - 1))
@@ -1349,7 +1451,8 @@ class SdpPage(SitePage):
         self._show_roads()
         self.changed()
         self._after_edit(True)
-        self.set_hint("Corner moved. Drag any corner of the stand, a parking area or a keep-clear area.")
+        h_ = self.sel_corner
+        self.set_hint("Corner moved. Drag any corner of the stand, a parking area or a keep-clear area." + (self.grade_note(h_[1]) if (h_ and h_[0] == "road") else ""))
 
     def start_excl(self):
         if len(self.verts()) < 3:
@@ -1376,7 +1479,7 @@ class SdpPage(SitePage):
             self.settle_roads()
             self._show_roads(len(self.roads) - 1)
             self.refresh_parking(user=True)
-            self.set_hint("Pathway drawn. Drag the white squares to bend it, set its width above." if pth else "Road drawn. Now say where the bays go: set 'Bays on the left / right' for it (or press 'Park along the roads'). Drag the white squares to bend it.")
+            self.set_hint(("Pathway drawn. Drag the white squares to bend it, set its width above." if pth else "Road drawn. Now say where the bays go: set 'Bays on the left / right' for it (or press 'Park along the roads'). Drag the white squares to bend it.") + ("" if pth else self.grade_note(len(self.roads) - 1)))
             return
         if self._tracing_excl:
             self._tracing_excl = False
@@ -2372,6 +2475,15 @@ class SdpPage(SitePage):
         to = lambda q: self.plan._sc(q, v, W, H)
         r = self.rules_now()
         from PySide6.QtCore import QRectF
+        if not snapshot and self.show_steep.isChecked():            # the ground that is too steep for a road (a working aid, not in the printed plan)
+            lim = self.max_road.value() / 100.0
+            if lim:
+                p.setPen(Qt.PenStyle.NoPen)
+                for x_, y_, h_, g_ in self.steep_cells():
+                    if g_ >= lim - 0.02:
+                        a_, b_ = to((x_, y_)), to((x_ + h_, y_ + h_))
+                        p.setBrush(QColor(224, 36, 58, 70) if g_ > lim else QColor(240, 170, 20, 60))
+                        p.drawRect(QRectF(min(a_.x(), b_.x()), min(a_.y(), b_.y()), abs(b_.x() - a_.x()) + 1.5, abs(b_.y() - a_.y()) + 1.5))
         # 0.5 m round every building: the clear zone
         if r["bld"] > 0:
             for b in self.buildings():
@@ -2446,6 +2558,15 @@ class SdpPage(SitePage):
             p.setPen(QPen(QColor(128, 130, 138), 1.0))
             p.setBrush(QColor(128, 130, 138))
             p.drawPolygon(QPolygonF([to(q) for q in sp.aisle_poly(b, r)]))
+        if not snapshot and self.max_road.value():
+            lim_ = self.max_road.value() / 100.0
+            p.setPen(QPen(QColor(224, 36, 58, 230), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for rd_ in self.roads:
+                if rd_.get("path"):
+                    continue
+                for a_, b_, g_ in self.road_grades(rd_):
+                    if abs(g_) > lim_:
+                        p.drawLine(to(a_), to(b_))
         big = W >= 900
         for i, b in enumerate(self.bays):
             bad = i < len(self._bad) and bool(self._bad[i])
@@ -2753,8 +2874,16 @@ class SdpPage(SitePage):
         res = SitePage.result(self)
         bl = self.blocks()
         good = sum(1 for i, pr in enumerate(self._bad) if not pr and self.bays[i].get("type", "Open") != "Tandem") if self._bad else 0
-        return analyse(self.site(), bl, res["area"], cov_area=res["cov_area"] if res["buildings"] else None, plan_bays=good or None,
-                       max_cov=self.max_cov.value(), max_far=self.max_far.value())
+        a = analyse(self.site(), bl, res["area"], cov_area=res["cov_area"] if res["buildings"] else None, plan_bays=good or None,
+                    max_cov=self.max_cov.value(), max_far=self.max_far.value())
+        if self.ground_u() is not None and self.roads and self.max_road.value():
+            ms = [self.road_grade_max(r_) for r_ in self.roads if not r_.get("path")]
+            ms = [m for m in ms if m is not None]
+            if ms:
+                ok = max(ms) <= self.max_road.value() / 100.0 + 1e-6
+                a["checks"].append(("Road gradient", "%.1f %% steepest" % (max(ms) * 100), "%.1f %% at most" % self.max_road.value(), ok))
+                a["ok"] = a["ok"] and ok
+        return a
 
     def current_floor_area(self):
         tot = sum(b["floor"] for b in self.blocks()) if getattr(self, "t", None) is not None else 0.0
