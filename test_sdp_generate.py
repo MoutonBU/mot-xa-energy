@@ -731,3 +731,27 @@ assert bt and all(_P3(g["poly"]).distance(rq3) < 0.35 for g in bt[:1]), "the hat
 pg37.walls_on.setChecked(True)
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok terrace walls and hugging cut and fill")
+
+# ---- snap road points to the contours
+import ezdxf as _ez2, math
+_d39 = _ez2.new("R2010"); _d39.layers.add("CONTOURS"); _m39 = _d39.modelspace()
+for _k in range(1, 12):                                                   # a round hill, 1 m contours 5 m apart (20 % slopes)
+    _r = 5.0 * _k
+    _m39.add_lwpolyline([(50 + _r * math.cos(a_ * math.pi / 18), 15 + _r * math.sin(a_ * math.pi / 18)) for a_ in range(36)], close=True, dxfattribs={"layer": "CONTOURS", "elevation": 120.0 - _k})
+_d39.saveas("/tmp/_t_hill.dxf")
+pg39 = sc.SdpPage(W()); pg39.resize(1300, 800); pg39.q_w.setValue(100), pg39.q_d.setValue(30); pg39.make_rect()
+u39 = _si.load_dxf("/tmp/_t_hill.dxf", "m"); u39.role = "site"; u39.ox, u39.oy = -5.0, -40.0   # (the drawing is moved to start at 0, 0)
+
+pg39.under["site"] = u39; pg39._update_under_labels()
+assert u39.has_ground() and len(u39.contour_heights()) == 11, u39.contour_heights()
+pg39.start_road(); pg39.trace_done("trace_road", "", [(5, 10), (30, 12), (55, 10), (80, 12), (95, 10)])
+e_before = (lambda d: d["cut"] + d["fill"])(pg39.terrain(plan=True)); p_before = [tuple(q) for q in pg39.roads[0]["pts"]]
+pg39.snap_roads(True)
+e_after = (lambda d: d["cut"] + d["fill"])(pg39.terrain(plan=True)); p_after = [tuple(q) for q in pg39.roads[0]["pts"]]
+print("snap", round(e_before), "->", round(e_after), p_before[1:4], "->", p_after[1:4])
+assert p_after[0] == p_before[0] and p_after[-1] == p_before[-1], "the ends stay"
+assert e_after < e_before and p_after != p_before, "snapping to contours lowers the earthwork"
+assert all(abs(_np2.hypot(a[0] - b[0], a[1] - b[1])) <= pg39.snap_reach.value() + 0.5 for a, b in zip(p_before, p_after))
+pg39.plan.snapshot(900, 500).save("/tmp/snap.png")
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok snap to contours")

@@ -152,6 +152,151 @@ def design_profile(arc, zt, glim, mode="auto", h=None, zc=None):
     return z
 
 
+def snap_points(under, pts, half, reach=15.0, gmax=0.125, ratio=2.0, inside=None, keep=0.25, rad=None, poly=None, curve_grade=0.10):
+    """Move the bend points of a road onto contour lines so that the road follows the ground and the cut and fill is least.
+    Every middle point may move to the nearest place on any contour line within `reach` metres (or stay); the best set of places is found for the whole road
+    at once, counting the earthwork along each stretch (road at its straight-line level between the points), a penalty for climbing steeper than gmax,
+    for sharp turns and for wandering far. The two ends stay where they are. Returns (new points, old earthwork, new earthwork) in m3 (rough)."""
+    import numpy as np
+    n = len(pts)
+    S = under.contour_samples()
+    if n < 3 or not len(S):
+        return [tuple(p) for p in pts], 0.0, 0.0
+    P = np.array(pts, float)
+    K = 10
+    cands = []
+    for i in range(n):
+        if i in (0, n - 1):
+            cands.append(np.array([[P[i, 0], P[i, 1]]]))
+            continue
+        d = np.hypot(S[:, 0] - P[i, 0], S[:, 1] - P[i, 1])
+        m = np.where(d <= reach)[0]
+        cs = [(0.0, P[i, 0], P[i, 1])]
+        if len(m):
+            hz = np.round(S[m, 2], 2)
+            for h in np.unique(hz):
+                mm = m[hz == h]
+                j = mm[np.argmin(d[mm])]
+                if inside is None or inside((float(S[j, 0]), float(S[j, 1]))):
+                    cs.append((float(d[j]), float(S[j, 0]), float(S[j, 1])))
+        cs.sort()
+        cands.append(np.array([[c[1], c[2]] for c in cs[:K]]))
+    zc = [under.z_many(c) for c in cands]
+    hw = float(half)
+
+    def seg_cost(A, za, B, zb):
+        L = math.hypot(B[0] - A[0], B[1] - A[1])
+        if L < 0.5 or not (np.isfinite(za) and np.isfinite(zb)):
+            return 1e6
+        t = np.linspace(0, 1, 8)
+        C = A[None, :] + (B - A)[None, :] * t[:, None]
+        T = (B - A) / L
+        Nn = np.array([-T[1], T[0]])
+        lev = za + (zb - za) * t
+        zz = under.z_many(np.vstack((C, C + Nn * hw, C - Nn * hw)))
+        zc_, zl_, zr_ = zz[:8], zz[8:16], zz[16:]
+        dc, dl, dr = zc_ - lev, zl_ - lev, zr_ - lev
+        per = 2 * hw * np.abs(dc) + 0.5 * ratio * (dl ** 2 + dr ** 2)
+        e = float(np.nansum(per) / 8.0 * L)
+        g = abs(zb - za) / L
+        if g > gmax:
+            e += 800.0 * (g - gmax) * L
+        return e
+
+    # best set of places for the middle points (dynamic programming along the road)
+    best = [np.zeros(len(cands[0]))]
+    back = [None]
+    for i in range(1, n):
+        cur = np.full(len(cands[i]), np.inf)
+        bk = np.zeros(len(cands[i]), int)
+        for b, B in enumerate(cands[i]):
+            dev = 0.0
+            if 0 < i < n - 1:
+                dev = keep * (math.hypot(B[0] - P[i, 0], B[1] - P[i, 1]) ** 2)
+                v1, v2 = (B[0] - P[i - 1, 0], B[1] - P[i - 1, 1]), (P[i + 1, 0] - B[0], P[i + 1, 1] - B[1])
+                th = abs(math.degrees(math.atan2(v1[0] * v2[1] - v1[1] * v2[0], v1[0] * v2[0] + v1[1] * v2[1])))
+                o1, o2 = (P[i, 0] - P[i - 1, 0], P[i, 1] - P[i - 1, 1]), (P[i + 1, 0] - P[i, 0], P[i + 1, 1] - P[i, 1])
+                th0 = abs(math.degrees(math.atan2(o1[0] * o2[1] - o1[1] * o2[0], o1[0] * o2[0] + o1[1] * o2[1])))
+                lim = max(40.0, th0 + 10.0)
+                if th > lim:
+                    dev += 4.0 * (th - lim) ** 2
+            for a, A in enumerate(cands[i - 1]):
+                c = best[i - 1][a] + seg_cost(A, zc[i - 1][a], B, zc[i][b]) + dev
+                if c < cur[b]:
+                    cur[b], bk[b] = c, a
+        # a sharp turn at the previous point is not wanted: judged against the original neighbours so the search stays simple
+        best.append(cur)
+        back.append(bk)
+    if poly is not None and len(poly) >= 3:
+        return _refine(under, poly, P, cands, half, gmax, ratio, keep, curve_grade, best, back, n)
+    k = int(np.argmin(best[-1]))
+    sel = [0] * n
+    sel[-1] = k
+    for i in range(n - 1, 0, -1):
+        sel[i - 1] = int(back[i][sel[i]])
+    new = [tuple(map(float, cands[i][sel[i]])) for i in range(n)]
+    old_e = sum(seg_cost(P[i], zc[i][0], P[i + 1], zc[i + 1][0]) for i in range(n - 1))      # (index 0 of each candidate list is the original place)
+    new_e = sum(seg_cost(np.array(new[i]), zc[i][sel[i]], np.array(new[i + 1]), zc[i + 1][sel[i + 1]]) for i in range(n - 1))
+    return new, old_e, new_e
+
+
+def _refine(under, poly, P, cands, half, gmax, ratio, keep, curve_grade, best, back, n):
+    """judge the candidate places by the real earthwork of the designed road (its own level, ramps, cut and fill) and settle on the best, point by point"""
+    import numpy as np
+    xs, ys = [q[0] for q in poly], [q[1] for q in poly]
+    ext = max(max(xs) - min(xs), max(ys) - min(ys))
+    step = max(1.6, ext / 70.0)
+
+    def pen(Q):
+        e = 0.0
+        for i in range(1, n - 1):
+            e += keep * ((Q[i][0] - P[i, 0]) ** 2 + (Q[i][1] - P[i, 1]) ** 2)
+            v1, v2 = (Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]), (Q[i + 1][0] - Q[i][0], Q[i + 1][1] - Q[i][1])
+            th = abs(math.degrees(math.atan2(v1[0] * v2[1] - v1[1] * v2[0], v1[0] * v2[0] + v1[1] * v2[1])))
+            o1, o2 = (P[i, 0] - P[i - 1, 0], P[i, 1] - P[i - 1, 1]), (P[i + 1, 0] - P[i, 0], P[i + 1, 1] - P[i, 1])
+            th0 = abs(math.degrees(math.atan2(o1[0] * o2[1] - o1[1] * o2[0], o1[0] * o2[0] + o1[1] * o2[1])))
+            lim = max(40.0, th0 + 10.0)
+            if th > lim:
+                e += 4.0 * (th - lim) ** 2
+        return e
+
+    def work(Q):
+        c = sp.spline([tuple(q) for q in Q], 2.0, True)
+        r = build_design(under, poly, [(c, float(half))], [], ratio, gmax, step=step, walls=False, want_mesh=False, curve_grade=curve_grade)
+        return r["cut"] + r["fill"] + pen(Q)
+    cur = [tuple(map(float, q)) for q in P]
+    j0 = work(cur)
+    k = int(np.argmin(best[-1]))
+    sel = [0] * n
+    sel[-1] = k
+    for i in range(n - 1, 0, -1):
+        sel[i - 1] = int(back[i][sel[i]])
+    dp = [tuple(map(float, cands[i][sel[i]])) for i in range(n)]
+    jd = work(dp)
+    if jd < j0:
+        cur, jc = dp, jd
+    else:
+        jc = j0
+    for _pass in range(2):
+        changed = False
+        for i in range(1, n - 1):
+            bestc, bj = cur[i], jc
+            for c in cands[i]:
+                q = (float(c[0]), float(c[1]))
+                if abs(q[0] - cur[i][0]) + abs(q[1] - cur[i][1]) < 0.05:
+                    continue
+                Q = list(cur)
+                Q[i] = q
+                j = work(Q)
+                if j < bj - 0.002 * abs(bj):
+                    bestc, bj = q, j
+            if bestc != cur[i]:
+                cur[i], jc, changed = bestc, bj, True
+        if not changed:
+            break
+    return cur, j0, jc
+
+
 def find_ramps(C, arc, z, min_grade=0.05, min_len=6.0):
     """the stretches of a road where it climbs or falls steadily: [{"pts": [...], "grade": signed fall as a fraction (negative = climbing), "len": m, "z0", "z1"}]"""
     import numpy as np

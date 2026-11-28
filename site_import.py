@@ -143,6 +143,32 @@ class Underlay:
                 self._gmodel = False
         return self._gmodel or None
 
+    def contour_samples(self, spacing=1.5):
+        """points along the contour lines, in world metres: an array of (x, y, height), one every `spacing` metres"""
+        import numpy as np
+        key = (round(self.ox, 2), round(self.oy, 2), round(self.rot, 4), round(self.k, 5), len(self.polys), len(self.ground_lines), spacing)
+        if getattr(self, "_cs_key", None) == key:
+            return self._cs_val
+        out = []
+        lines = [(pl, z) for pl, z in self.ground_lines]
+        lines += [(pl, self.poly_z[i]) for i, pl in enumerate(self.polys) if i < len(self.poly_z) and self.poly_z[i] is not None]
+        for pl, z in lines:
+            for a, b in zip(pl, pl[1:]):
+                L = math.hypot(b[0] - a[0], b[1] - a[1]) * self.k
+                n = max(1, int(L / spacing))
+                for t in range(n):
+                    f = t / float(n)
+                    out.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, z))
+        if not out:
+            res = np.zeros((0, 3))
+        else:
+            a = np.array(out, float)
+            c, sn = math.cos(self.rot), math.sin(self.rot)
+            x, y = a[:, 0] * self.k, a[:, 1] * self.k
+            res = np.column_stack((x * c - y * sn + self.ox, x * sn + y * c + self.oy, a[:, 2]))
+        self._cs_key, self._cs_val = key, res
+        return res
+
     def contour_heights(self):
         """the heights of the contour lines in the drawing, lowest first"""
         zs = {round(float(z), 3) for _p, z in self.ground_lines}

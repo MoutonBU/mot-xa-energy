@@ -575,6 +575,13 @@ class SdpPage(SitePage):
         self.lvl_h = QComboBox()
         self.lvl_h.setEditable(True)
         self.lvl_h.setToolTip("The contour height the road is held at (pick one from the survey or type it).")
+        self.snap_reach = sl.spin(2, 40, 15.0, 1, " m")
+        self.snap_reach.setToolTip("How far a bend point of a road may move to reach a contour line.")
+        self.snap_btn = QPushButton("Snap this road's points to the contours")
+        self.snap_btn.setToolTip("Moves the bend points of the selected road onto contour lines so that the road follows the ground: the cut and fill is least and the ramps stay within the gradient limits. The two ends stay where they are. You can undo it.")
+        self.snap_btn.clicked.connect(lambda _=False: self.snap_roads(True))
+        self.snap_all_btn = QPushButton("Snap all roads")
+        self.snap_all_btn.clicked.connect(lambda _=False: self.snap_roads(False))
         self.lvl_best = QPushButton("Best contour for this road")
         self.lvl_best.setToolTip("Picks the survey contour closest to the middle height of the ground this road runs over, and snaps the road to it.")
         self.pad_apron = sl.spin(0, 8, 2.0, 1, " m")
@@ -625,6 +632,9 @@ class SdpPage(SitePage):
         fl.addWidget(self._pair("Road level", self.lvl_cb))
         fl.addWidget(self._pair("Contour height", self.lvl_h))
         fl.addWidget(self.lvl_best)
+        fl.addWidget(self.snap_btn)
+        fl.addWidget(self.snap_all_btn)
+        fl.addWidget(self._pair("Points may move up to", self.snap_reach))
         fl.addWidget(self._pair("Steepest road / ramp", self.max_road))
         fl.addWidget(self._pair("Steepest on tight bends", self.curve_max))
         fl.addWidget(self._pair("Steepest bay ground", self.max_bay))
@@ -1448,6 +1458,49 @@ class SdpPage(SitePage):
         self.plan.update()
         self.update_metrics()
         self.changed()
+
+    def snap_roads(self, selected=True):
+        """put the bend points of the road(s) on contour lines for the least cut and fill (see sdp_terrain.snap_points); a road is only changed if that really lowers the earthwork"""
+        import sdp_terrain as tr
+        u = self.ground_u()
+        if u is None or not self.roads or not u.contour_heights():
+            self.set_hint("Import a survey that shows contour lines first.")
+            return
+        idx = [self.road_cb.currentIndex()] if selected else list(range(len(self.roads)))
+        v = [tuple(q) for q in self.verts()]
+        inside = (lambda q: sp.pip(q, v)) if len(v) >= 3 else None
+        before = self.terrain(plan=True)
+        e0 = before["cut"] + before["fill"]
+        moved, done = 0, []
+        for i in idx:
+            if not (0 <= i < len(self.roads)) or len(self.roads[i]["pts"]) < 3:
+                continue
+            rd = self.roads[i]
+            old = [list(q) for q in rd["pts"]]
+            old_base = [list(q) for q in (rd.get("base") or rd["pts"])]
+            old_rad = list(rd.get("rad") or [])
+            half = (self.road_wide(rd) if self.road_span(rd) else rd["w"]) / 2.0
+            new, e_old, e_new = tr.snap_points(u, old, half, self.snap_reach.value(), self.max_road.value() / 100.0, self.batter.value(), inside, poly=v, curve_grade=self.curve_max.value() / 100.0)
+            if e_new >= e_old - 1.0:
+                continue
+            rd["pts"] = [list(q) for q in new]
+            rd["base"] = [list(q) for q in new]                      # (the road is worked out from its base points, so they move too)
+            rd["lvl_mode"] = "auto"
+            self._rq = (None, [], [], [])
+            after = self.terrain(plan=True)
+            if after["cut"] + after["fill"] > e0 * 0.995 and len(idx) == 1:
+                rd["pts"], rd["base"] = old, old_base                # not really better as built: put it back
+                continue
+            e0 = after["cut"] + after["fill"]
+            moved += sum(1 for a, b in zip(old, new) if abs(a[0] - b[0]) + abs(a[1] - b[1]) > 0.05)
+            done.append(i)
+        if not done:
+            self.set_hint("The roads already follow the contours about as well as they can: nothing was moved.")
+            return
+        self.connect_roads()
+        self._roads_changed()
+        a = self.terrain(plan=True)
+        self.set_hint("Snapped %d bend point(s) of %d road(s) to the contours: earthwork now %.0f m3 (was %.0f m3)." % (moved, len(done), a["cut"] + a["fill"], before["cut"] + before["fill"]))
 
     def best_contour(self):
         """snap the selected road to the contour nearest the middle height of the ground it runs over"""
