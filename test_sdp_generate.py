@@ -617,3 +617,17 @@ assert n_ >= 2 and st1 not in pg34.bays and st2 not in pg34.bays, n_
 assert not any(pg34._bad) and len(pg34.bays) == len(good)
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok pathway crossing / stray bays")
+
+# ---- no hole in the lane below the area's edge where the pathway meets the pushback
+pg35 = sc.SdpPage(W()); pg35.resize(1300, 800); pg35.q_w.setValue(120), pg35.q_d.setValue(80); pg35.make_rect()
+pg35._new_zone([(20, 15), (95, 15), (95, 24), (20, 24)]); pg35.zones[0]["angle"] = 0.0
+xs35 = [21.25 + 2.5 * k for k in range(30) if not 56.0 < 21.25 + 2.5 * k < 66.0]                  # a row with the gap a pathway cut
+pg35.bays = [{"x": x_, "y": 17.5, "a": 90.0, "auto": True, "zone": "Parking area 1", "type": "Open"} for x_ in xs35]
+rr35 = pg35.rules_now()
+from shapely.geometry import Point as _Pt, Polygon as _Pg
+from shapely.ops import unary_union as _uu
+U = _uu([_Pg(g) for g in pg35.aisle_bridge(rr35)] + [_Pg(sc.sp.aisle_poly(b, rr35)) for b in pg35.bays])
+for yy in (21.0, 23.0, 25.0, 26.5):          # past the purple edge (y 24) the lane is still there across the gap
+    assert U.contains(_Pt(61.0, yy)), "hole in the lane at y=%s" % yy
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok no hole at the pathway")

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.415
+Current version: 1.86.416
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **SDP Creator: no hole where a pathway meets the pushback (1.86.416).** The grey drive lane that carries on across a pathway's gap was cut off at the purple area's edge, leaving a white hole where the 7 m pushback reaches past it. The lane is now kept inside the stand, not the area, so it is continuous.
 - **SDP Creator: pathways across parking, no stray bays (1.86.415).** Drawing a pathway (or road) now at once takes out the bays it crosses and parks the areas again round it. Where it cuts a row, the drive lane carries on across the gap in road grey, with the pathway crossing on top. A bay the program put in another bay's aisle (which made the bays beside it red and stuck out of the area), and a lone bay left in the gap beside a pathway, are now removed automatically.
 - **SDP Creator: survey layers, contours and the lie of the land (1.86.414).** Under the survey there is now a layer list: tick or untick each drawing layer, hide all the contour lines in one go, and show the height numbers. Snapping to the survey is off for contour lines by default (they pulled roads and bays about); 'Snap to the survey lines' and 'Snap to the contour lines too' are switches. The program reads heights from contour elevations, from the numbers written beside the lines, and from spot heights, and uses them: roads show their steepest gradient (red where steeper than the limit, default 12.5 %, set your own), the Check list gets a 'Road gradient' line, bays on ground steeper than the bay limit go red, and 'Shade the ground that is too steep' paints the stand. The layer switches are saved with the plan.
 - **SDP Creator: bend radius on road points, no more flinging of points (1.86.412).** Click a bend point of a road (it turns orange) and pick a 3, 4, 5 or 6 m bend in the road panel (or right-click the point); the road is drawn as a true round bend of that radius and the bays follow it. Fixed: dragging one road point near the blocks used to throw the neighbouring points far away and wreck the parking; neighbours now stay put (the push is damped and limited), and a road end only snaps onto another road within 6 m (pathways 2.5 m).

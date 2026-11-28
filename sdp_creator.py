@@ -1948,8 +1948,9 @@ class SdpPage(SitePage):
                 gap = r["aisle"] * 0.9
                 closed = u.buffer(gap, join_style=2).buffer(-gap, join_style=2)
                 add = closed.difference(u.buffer(0.02))
-                zone = unary_union([Polygon(z["poly"]).buffer(0) for z in self.zones if len(z["poly"]) >= 3])
-                add = add.intersection(zone)
+                v_ = self.verts()
+                if len(v_) >= 3:
+                    add = add.intersection(Polygon(v_).buffer(0))      # (an aisle may reach past the purple edge, so the lane is kept inside the stand, not the area)
                 bodies = unary_union([Polygon(sp.bay_poly(b, r)) for b in self.bays]).buffer(0.01)
                 for bl in self.buildings():
                     bodies = bodies.union(Polygon(bpoly(bl)).buffer(r["bld"]))
