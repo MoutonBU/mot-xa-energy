@@ -579,10 +579,10 @@ class SdpPage(SitePage):
         self.show_steep.setToolTip("Red = steeper than the road limit, amber = within 2 % of it. Needs heights in the survey drawing.")
         self.show_steep.toggled.connect(lambda _v: self.plan.update())
         self.walls_on = QCheckBox("Retaining walls where the ground needs them")
-        self.walls_on.setChecked(False)
-        self.walls_on.setToolTip("Where the ground beside a road is higher (a cutting) or lower (a fill) than the road by more than the figure below, the road needs a retaining wall. It is worked out from the survey heights and drawn along that stretch of the road.")
+        self.walls_on.setChecked(True)
+        self.walls_on.setToolTip("Where the ground beside a road or a building pad is higher (a cut) or lower (a fill) than it by more than the figure below, a retaining wall holds it: a solid brick or stone wall in a cut, a 70 degree Loffelstein wall in a fill. Worked out from the survey heights.")
         self.wall_type = QComboBox()
-        self.wall_type.addItems(["Automatic (Loffelstein up to 1.2 m, solid above)", "Solid brick or stone wall", "70 degree Loffelstein wall"])
+        self.wall_type.addItems(["Automatic (solid in a cut, Loffelstein in a fill)", "Solid brick or stone wall everywhere", "70 degree Loffelstein wall everywhere"])
         self.wall_type.setToolTip("A solid face-brick or stone wall, or a 70 degree Loffelstein (interlocking planter block) wall.")
         self.wall_t = sl.spin(0.30, 0.40, 0.35, 2, " m")
         self.wall_t.setSingleStep(0.05)
@@ -597,8 +597,11 @@ class SdpPage(SitePage):
         for w_ in (self.walls_on, self.wall_type, self.wall_t, self.wall_from, self.cutfill_on, self.batter):
             sig = w_.toggled if isinstance(w_, QCheckBox) else (w_.currentIndexChanged if isinstance(w_, QComboBox) else w_.valueChanged)
             sig.connect(lambda *_a: (None if self._pbusy else (self.plan.update(), self.update_metrics(), self.changed())))
-        self.walls_on.setVisible(False)          # no retaining walls or Loffelstein: the ground beside a road is shown as cut (orange) and fill (blue) only
         fl.addWidget(self.cutfill_on)
+        fl.addWidget(self.walls_on)
+        fl.addWidget(self._pair("Retaining wall type", self.wall_type))
+        fl.addWidget(self._pair("Wall thickness", self.wall_t))
+        fl.addWidget(self._pair("Wall from a drop of", self.wall_from))
         fl.addWidget(self._pair("Cut and fill slope", self.batter))
         fl.addWidget(self._pair("Steepest road", self.max_road))
         fl.addWidget(self._pair("Steepest bay ground", self.max_bay))
@@ -1113,17 +1116,51 @@ class SdpPage(SitePage):
             return " The ground along it is up to %.1f %% (1 in %.0f): too steep, the limit is %.1f %% (red on the plan). Move the bends to follow the contours." % (m * 100, 1 / m, lim * 100)
         return " The ground along it is at most %.1f %% (1 in %.0f)." % (m * 100, 1 / m) if m > 0.005 else " The ground along it is nearly flat."
 
-    def road_walls(self):
-        """retaining walls are not used any more (the ground is shown as cut and fill only)"""
-        return []
+    def road_walls(self, quick=False):
+        """the retaining walls (solid in a cut, Loffelstein in a fill) along the roads and around the building pads, from the designed ground"""
+        if not self.walls_on.isChecked() or self.ground_u() is None:
+            return []
+        return self.plan_design(quick).get("walls", [])
 
-    def road_works(self):
-        """the cut and fill of the designed ground: {"polys": [...], "cut": m3, "fill": m3, "pads": [levels], "pad_at": [(x, y, level)]}.
-        The same model as the 3D terrain: roads at their own level, a flat pad under each building, batters sloped back to the natural ground (from the survey heights)."""
+    def plan_design(self, quick=False):
+        """the designed ground for the plan (a coarser grid than the 3D view, and recalculated at most every 0.4 s while things are being moved)"""
+        u = self.ground_u()
+        if u is None:
+            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": [], "walls": []}
+        key = self._terr_key_now(u, 0)
+        if getattr(self, "_plan_key", None) == key:
+            return self._plan_val
+        now = time.time()
+        if quick and getattr(self, "_plan_val", None) is not None and now - getattr(self, "_plan_t", 0.0) < 0.4:
+            if not getattr(self, "_plan_pending", False):
+                self._plan_pending = True
+                QTimer.singleShot(450, self._plan_refresh)
+            return self._plan_val
+        return self._plan_compute(u, key)
+
+    def _plan_compute(self, u, key):
+        t0 = time.time()
+        r = self.terrain(plan=True)
+        self._plan_key, self._plan_val, self._plan_t = key, r, time.time()
+        return r
+
+    def _plan_refresh(self):
+        self._plan_pending = False
+        u = self.ground_u()
+        if u is not None:
+            self._plan_compute(u, self._terr_key_now(u, 0))
+            self.plan.update()
+            try:
+                self.update_metrics()
+            except Exception:
+                pass
+
+    def road_works(self, quick=False):
+        """the cut and fill of the designed ground: {"polys": [...], "cut": m3, "fill": m3, "pads": [levels], "pad_at": [(x, y, level)], "walls": [...]}.
+        The same model as the 3D terrain: roads at their own level, a flat pad under each building, retaining walls or batters back to the natural ground."""
         if not self.cutfill_on.isChecked() or self.ground_u() is None:
-            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": []}
-        d = self.terrain()
-        return d
+            return {"polys": [], "cut": 0.0, "fill": 0.0, "pads": [], "pad_at": [], "walls": []}
+        return self.plan_design(quick)
 
     def wall_summary(self):
         w = self.road_walls()
@@ -2341,15 +2378,20 @@ class SdpPage(SitePage):
             csv.writer(f).writerows(rows)
         self.set_hint("Numbers saved to " + path)
 
-    def terrain(self):
-        """the designed ground: roads at their own level, a flat pad under every building, cut and fill batters (see sdp_terrain.build_design)"""
+    def _terr_key_now(self, u, plan):
+        return (plan, round(self.batter.value(), 2), round(self.max_road.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), self.r_aisle.value(),
+                self.walls_on.isChecked(), self.wall_type.currentIndex(), round(self.wall_t.value(), 3), round(self.wall_from.value(), 2),
+                repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path"))) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
+
+    def terrain(self, plan=False):
+        """the designed ground: roads at their own level, a flat pad under every building, walls or cut and fill batters (see sdp_terrain.build_design).
+        plan=True gives the quicker, coarser version the plan uses; the 3D view and the exports use the fine one."""
         import sdp_terrain as tr
         u = self.ground_u()
         if u is None:
-            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": []}
-        key = (round(self.batter.value(), 2), round(self.max_road.value(), 2), id(u), round(u.ox, 2), round(u.oy, 2), round(u.rot, 4), round(u.k, 5), self.r_aisle.value(),
-               repr([(r["pts"], r.get("rad"), r["w"], r.get("segs"), bool(r.get("path"))) for r in self.roads]), repr(self.verts()), repr([bpoly(b) for b in self.buildings()]))
-        if getattr(self, "_terr_key", None) == key:
+            return {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": [], "walls": []}
+        key = self._terr_key_now(u, plan)
+        if not plan and getattr(self, "_terr_key", None) == key:
             return self._terr_val
         roads = []
         for rd in self.roads:
@@ -2366,8 +2408,12 @@ class SdpPage(SitePage):
             roads.append((c, [self._half_at(rd, x) for x in arc]))
         st = {b["block"]: b["storeys"] for b in self.blocks()}
         pads = [(bpoly(b), st.get(b["name"], 3)) for b in self.buildings()]
-        r = tr.build_design(u, self.verts(), roads, pads, self.batter.value(), self.max_road.value() / 100.0)
-        self._terr_key, self._terr_val = key, r
+        v = self.verts()
+        ext = max(max(q[0] for q in v) - min(q[0] for q in v), max(q[1] for q in v) - min(q[1] for q in v)) if v else 100.0
+        r = tr.build_design(u, v, roads, pads, self.batter.value(), self.max_road.value() / 100.0, step=(max(1.2, ext / 110.0) if plan else None),
+                            walls=self.walls_on.isChecked(), wall_from=self.wall_from.value(), wall_t=self.wall_t.value(), wall_type=self.wall_type.currentIndex(), want_mesh=not plan)
+        if not plan:
+            self._terr_key, self._terr_val = key, r
         return r
 
     def _terrain_lines(self, u, V):
@@ -2778,7 +2824,7 @@ class SdpPage(SitePage):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor(206, 196, 176))
                     p.drawPolygon(QPolygonF([to(c_) for c_ in q_]))
-        wk_ = self.road_works()
+        wk_ = self.road_works(True)               # (while things are moved the shapes may lag a moment, never the drawing)
         if self.cutfill_on.isChecked() and wk_["polys"]:           # cut (orange) and fill (blue) beside the roads, sloped back
             for g_ in wk_["polys"]:
                 cut_ = g_["kind"] == "cut"
@@ -2798,7 +2844,7 @@ class SdpPage(SitePage):
                 c_ = to((x_, y_))
                 p.setPen(QPen(QColor(120, 60, 0), 1))
                 p.drawText(QPointF(c_.x() - 28, c_.y() + 18), "Pad %.2f" % lv_)
-        for w_ in self.road_walls():                              # retaining walls along the roads: drawn as real walls, clear at any zoom
+        for w_ in (self.road_walls(True) if self.walls_on.isChecked() else []):                              # retaining walls along the roads and pads: drawn as real walls, clear at any zoom
             solid_ = w_["type"] == "solid"
             col_ = QColor(140, 84, 48) if solid_ else QColor(84, 124, 56)
             wpx = max(5.0, w_["t"] * s)
@@ -2814,7 +2860,7 @@ class SdpPage(SitePage):
             jp.setDashPattern([0.45, 1.6] if solid_ else [1.0, 1.0])  # brick joints on a solid wall, the blocks of a Loffelstein wall
             p.setPen(jp)
             p.drawPolyline(poly_)
-            if s > 3 and w_["len"] > 4:
+            if s > 3 and w_["len"] > 14:
                 m_ = to(w_["pts"][len(w_["pts"]) // 2])
                 f_ = QFont("Arial")
                 f_.setPixelSize(11 if W < 900 else 13)
@@ -3396,7 +3442,7 @@ class SdpPage(SitePage):
             gd = d.get("ground") or {}
             if gd:
                 self.max_road.setValue(_num(gd.get("max_road"), 12.5)), self.max_bay.setValue(_num(gd.get("max_bay"), 8.0))
-                self.walls_on.setChecked(False), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
+                self.walls_on.setChecked(bool(gd.get("walls_on", True))), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
                 self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
             self.fill_blocks([b for b in (d.get("blocks") or []) if isinstance(b, dict)])
             self.zones = [dict(z) for z in (d.get("zones") or []) if isinstance(z, dict) and z.get("poly")]

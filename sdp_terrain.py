@@ -1,6 +1,7 @@
 """The ground of a survey as a 3D mesh: built from the contour heights and spot heights, shown in a turnable preview and saved as OBJ or DXF 3DFACEs."""
 import math
 
+import shapely.geometry
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -31,14 +32,51 @@ def _smooth_level(arc, z, grade):
     return z
 
 
-def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, step=None, margin=12.0, reach=14.0):
+def _chaikin(pts, n=2):
+    """round the corners of a closed outline"""
+    for _ in range(n):
+        out = []
+        for i, a in enumerate(pts):
+            b = pts[(i + 1) % len(pts)]
+            out += [(0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]), (0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1])]
+        pts = out
+    return pts
+
+
+def _smooth_outline(g, step):
+    """a smooth outline for the stair-stepped union of grid cells: close small gaps, drop the stair teeth, round the corners"""
+    g = g.buffer(step * 0.8, join_style=1).buffer(-step * 0.8, join_style=1).simplify(step * 0.55)
+    return g
+
+
+def _runs(mask, sign, closed=False, minlen=3):
+    """runs of consecutive stations that need a wall: [(first, last, sign)]"""
+    n = len(mask)
+    out, i = [], 0
+    while i < n:
+        if mask[i]:
+            j = i
+            while j + 1 < n and mask[j + 1] and sign[j + 1] == sign[i]:
+                j += 1
+            if j - i + 1 >= minlen:
+                out.append((i, j, int(sign[i])))
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, step=None, margin=12.0, reach=14.0,
+                 walls=False, wall_from=0.5, wall_t=0.35, wall_type=0, want_mesh=True):
     """The ground as designed: roads at their own smooth level, flat pads for the buildings, and cut and fill batters sloped back to the natural ground.
+    Where the ground beside a road or pad is higher or lower by more than wall_from and walls is on, a retaining wall holds it instead (solid in a cut,
+    70 degree Loffelstein in a fill) and there is no batter there.
     roads: [(centre line points, half width)] (half width may be a list); pads: [(footprint polygon, storeys)].
-    Returns {"V", "F", "C" (class of each face: 0 ground, 1 road, 2 pad, 3 cut, 4 fill), "solids": [(polygon, z0, z1)], "cut", "fill" (m3), "pads": [levels]}"""
+    Returns {"V", "F", "C" (class of each face: 0 ground, 1 road, 2 pad, 3 cut, 4 fill), "solids", "cut", "fill" (m3), "pads", "polys" (the cut and fill on the plan), "walls"}"""
     import numpy as np
     import shapely.geometry
     from shapely.geometry import LineString, Polygon
-    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": []}
+    res = {"V": [], "F": [], "C": [], "solids": [], "cut": 0.0, "fill": 0.0, "pads": [], "polys": [], "pad_at": [], "walls": []}
     if under is None or not under.has_ground() or len(poly) < 3:
         return res
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
@@ -48,14 +86,38 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
     nx, ny = int((x1 - x0) / step) + 1, int((y1 - y0) / step) + 1
     gx, gy = x0 + np.arange(nx) * step, y0 + np.arange(ny) * step
     X, Y = np.meshgrid(gx, gy)
-    P = shapely.points(X.ravel(), Y.ravel())
-    Zn = under.z_many(np.column_stack([X.ravel(), Y.ravel()]))
+    Xr, Yr = X.ravel(), Y.ravel()
+    Zn = under.z_many(np.column_stack([Xr, Yr]))
     Z, cls = Zn.copy(), np.zeros(len(Zn), int)
     flat = np.zeros(len(Zn), bool)
+    wall_zone = np.zeros(len(Zn), bool)
+    wlist = []
 
-    def batter(dist, level, lim):
-        """slope back from a flat level over the cells at distance `dist` (nan where outside the reach)"""
-        near = (dist > 0) & (dist <= lim) & np.isfinite(Zn) & ~flat
+    def zn_at(pts):
+        return under.z_many(np.asarray(pts, float).reshape(-1, 2))
+
+    def add_walls(pts, d, kind_closed=False):
+        """walls along a run of edge stations; d = natural ground minus the level just outside the edge (positive cut, negative fill)"""
+        d = np.where(np.isfinite(d), d, 0.0)
+        if len(d) >= 3:
+            d = np.convolve(np.pad(d, 1, mode="edge"), np.ones(3) / 3.0, mode="valid")
+        m = np.abs(d) >= wall_from
+        sg = np.where(d > 0, 1, -1)
+        out = np.zeros(len(d), bool)
+        for i, j, sgn in _runs(m, sg):
+            h = float(np.abs(d[i:j + 1]).max())
+            ln_ = float(sum(math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]) for k in range(i, j)))
+            ty = "solid" if sgn > 0 else "loffelstein"
+            if wall_type == 1:
+                ty = "solid"
+            elif wall_type == 2:
+                ty = "loffelstein"
+            wlist.append({"pts": [tuple(map(float, q)) for q in pts[i:j + 1]], "h": h, "kind": "cut" if sgn > 0 else "fill", "type": ty, "t": wall_t, "len": ln_})
+            out[i:j + 1] = True
+        return out
+
+    def batter(dist, level, lim, nowall):
+        near = (dist > 0) & (dist <= lim) & np.isfinite(Zn) & ~flat & ~nowall
         if not near.any():
             return
         lv = level[near]
@@ -63,56 +125,133 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
         zb = np.where(cut, np.minimum(Zn[near], lv + dist[near] / ratio), np.maximum(Zn[near], lv - dist[near] / ratio))
         idx = np.where(near)[0]
         chg = np.abs(zb - Zn[near]) > 0.02
-        # keep the steeper work where two batters meet
         take = chg & (np.abs(zb - Zn[idx]) >= np.abs(Z[idx] - Zn[idx]) - 1e-9)
         Z[idx[take]] = zb[take]
         cls[idx[take]] = np.where(cut[take], 3, 4)
 
-    items = []
+    items, roadgeo = [], []
+    N_ = len(Zn)
     for C, hw in roads:
         C = np.array(C, float)
         if len(C) < 2:
             continue
         arc = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(C, axis=0).T))))
-        zl = _smooth_level(arc, under.z_many(C), max_grade)
+        zl = _smooth_level(arc, zn_at(C), max_grade)
         if zl is None:
             continue
         half = np.full(len(C), float(hw)) if np.isscalar(hw) else np.array(hw, float)
+        T = np.gradient(C, axis=0)
+        Ln = np.hypot(T[:, 0], T[:, 1])
+        Ln[Ln < 1e-9] = 1.0
+        T = T / Ln[:, None]
+        Nn = np.column_stack((-T[:, 1], T[:, 0]))
+        rmax = float(half.max()) + reach
+        cand = np.where((Xr >= C[:, 0].min() - rmax) & (Xr <= C[:, 0].max() + rmax) & (Yr >= C[:, 1].min() - rmax) & (Yr <= C[:, 1].max() + rmax))[0]
+        rel = np.full(N_, np.inf)
+        level = np.full(N_, np.nan)
+        inside = np.zeros(N_, bool)
+        nowall = np.zeros(N_, bool)
         ln = LineString(C)
-        dist = shapely.distance(ln, P)
-        sloc = shapely.line_locate_point(ln, P)
-        level = np.interp(sloc, arc, zl)
+        Pc = shapely.points(Xr[cand], Yr[cand])
+        dist = shapely.distance(ln, Pc)
+        sloc = shapely.line_locate_point(ln, Pc)
+        lev = np.interp(sloc, arc, zl)
         hh = np.interp(sloc, arc, half)
-        items.append((dist - hh, level, dist <= hh))
+        rel[cand], level[cand], inside[cand] = dist - hh, lev, dist <= hh
+        roadgeo.append((ln, float(half.max())))
+        if walls:
+            ws = {}
+            for side in (1.0, -1.0):
+                E = C + Nn * (side * (half + 0.4))[:, None]
+                d = zn_at(E) - zl
+                ws[side] = add_walls(C + Nn * (side * half)[:, None], d)
+            kk = np.clip(np.searchsorted(arc, sloc), 0, len(arc) - 1)
+            cx = Xr[cand] - C[kk, 0]
+            cy = Yr[cand] - C[kk, 1]
+            sd = np.where(cx * Nn[kk, 0] + cy * Nn[kk, 1] >= 0, 1.0, -1.0)
+            nowall[cand] = np.where(sd > 0, ws[1.0][kk], ws[-1.0][kk])
+        items.append((rel, level, inside, 1, nowall))
     for fp, storeys in pads:
         pg = Polygon(fp)
         if not pg.is_valid or pg.area < 1:
             continue
-        inside = shapely.contains_xy(pg, X.ravel(), Y.ravel())
-        zin = Zn[inside & np.isfinite(Zn)]
+        inside_ = shapely.contains_xy(pg, Xr, Yr)
+        zin = Zn[inside_ & np.isfinite(Zn)]
         if len(zin) < 3:
-            zin = under.z_many(list(fp) + [pg.centroid.coords[0]])
+            zin = zn_at(list(fp) + [pg.centroid.coords[0]])
             zin = zin[np.isfinite(zin)]
         if not len(zin):
             continue
         lv = float(np.mean(zin))
-        grown = pg.buffer(0.6)
-        dist = np.where(shapely.contains(grown, P), 0.0, shapely.distance(grown, P)) - 1e-9
+        grown = pg.buffer(0.6, join_style=2)
         res["pads"].append(lv)
         res["pad_at"].append((pg.centroid.x, pg.centroid.y, lv))
         res["solids"].append((list(fp), lv, lv + 3.0 * max(1, int(storeys or 1))))
-        items.append((np.where(dist <= 0, -1.0, dist), np.full(len(Zn), lv), dist <= 0, 2))
-    for it in items:
-        rel, level, inside = it[0], it[1], it[2]
-        kind = it[3] if len(it) > 3 else 1
+        rmax = reach + 1.0
+        bx = grown.bounds
+        cand = np.where((Xr >= bx[0] - rmax) & (Xr <= bx[2] + rmax) & (Yr >= bx[1] - rmax) & (Yr <= bx[3] + rmax))[0]
+        rel = np.full(N_, np.inf)
+        inside = np.zeros(N_, bool)
+        nowall = np.zeros(N_, bool)
+        Pc = shapely.points(Xr[cand], Yr[cand])
+        ins = shapely.contains(grown, Pc)
+        dd = np.where(ins, 0.0, shapely.distance(grown, Pc))
+        rel[cand] = np.where(ins, -1.0, dd)
+        inside[cand] = ins
+        if walls and grown.geom_type == "Polygon":
+            ring = LineString(grown.exterior.coords)
+            L = ring.length
+            n = max(8, int(L / 1.5))
+            ss = np.linspace(0, L, n, endpoint=False)
+            R = np.array([ring.interpolate(float(v)).coords[0] for v in ss])
+            Tg = np.roll(R, -1, axis=0) - np.roll(R, 1, axis=0)
+            Tl = np.hypot(Tg[:, 0], Tg[:, 1])
+            Tl[Tl < 1e-9] = 1.0
+            Nr = np.column_stack((-Tg[:, 1], Tg[:, 0])) / Tl[:, None]
+            outp = R + Nr * 0.5
+            isin = shapely.contains(grown, shapely.points(outp[:, 0], outp[:, 1]))
+            Nr = np.where(isin[:, None], -Nr, Nr)
+            d = zn_at(R + Nr * 0.5) - lv
+            wz = add_walls(np.vstack((R, R[:1])), np.append(d, d[0]))[:-1]
+            kk = np.clip(np.rint(shapely.line_locate_point(ring, Pc) / (L / n)).astype(int), 0, n - 1)
+            nowall[cand] = wz[kk]
+        items.append((rel, np.full(N_, lv), inside, 2, nowall))
+    for rel, level, inside, kind, _nw in items:
         ok = inside & np.isfinite(Zn)
         Z[ok], cls[ok], flat[ok] = level[ok], kind, True
-    for it in items:                                           # batters after every flat is placed, so they never cut into a road or a pad
-        rel, level = it[0], it[1]
+    for rel, level, inside, kind, nw in items:
         d = np.where(rel > 0, rel, 0.0)
-        batter(d, level, reach)
+        wall_zone |= nw
+        batter(d, level, reach, nw)
     Zg, cg = Z.reshape(ny, nx), cls.reshape(ny, nx)
     okg = np.isfinite(Zg)
+    res["walls"] = wlist
+    dz = (Zg - Zn.reshape(ny, nx))
+    dzf = dz[np.isfinite(dz)]
+    res["fill"] = float(dzf[dzf > 0].sum() * step * step)
+    res["cut"] = float(-dzf[dzf < 0].sum() * step * step)
+    # the same earthwork as smooth shapes for the plan: pads and batters (not the road surface itself), cut where the natural ground is above the finished level
+    try:
+        from shapely.ops import unary_union
+        d_all = (Z - Zn)
+        h = step / 2.0
+        rp = unary_union([ln.buffer(hw_, cap_style=2) for ln, hw_ in roadgeo]) if roadgeo else None
+        for kind, mask in (("cut", (d_all < -0.03)), ("fill", (d_all > 0.03))):
+            m = mask & np.isin(cls, (2, 3, 4)) & np.isfinite(Zn)
+            idx = np.where(m)[0]
+            if not len(idx):
+                continue
+            boxes = shapely.box(Xr[idx] - h, Yr[idx] - h, Xr[idx] + h, Yr[idx] + h)
+            u_ = _smooth_outline(shapely.union_all(boxes), step)
+            if rp is not None:
+                u_ = u_.difference(rp)
+            for g in (list(u_.geoms) if hasattr(u_, "geoms") else [u_]):
+                if g.geom_type == "Polygon" and g.area >= 2.0:
+                    res["polys"].append({"poly": _chaikin([tuple(map(float, c)) for c in list(g.exterior.coords)[:-1]], 2), "kind": kind, "h": float(np.abs(d_all[idx]).max())})
+    except Exception:
+        pass
+    if not want_mesh:
+        return res
     try:
         big = Polygon(poly).buffer(margin)
         ring = list(big.exterior.coords) if big.geom_type == "Polygon" else list(poly)
@@ -138,26 +277,6 @@ def build_design(under, poly, roads=(), pads=(), ratio=2.0, max_grade=0.125, ste
             F += [(a_, b_, c_), (a_, c_, d_)]
             C_ += [k, k]
     res.update(V=V, F=F, C=C_)
-    dz = (Zg - Zn.reshape(ny, nx))
-    dz = dz[np.isfinite(dz)]
-    res["fill"] = float(dz[dz > 0].sum() * step * step)
-    res["cut"] = float(-dz[dz < 0].sum() * step * step)
-    # the same earthwork as shapes for the plan: pads and batters (not the road surface itself), cut where the natural ground is above the design, fill where below
-    try:
-        d_all = (Z - Zn)
-        h = step / 2.0
-        for kind, mask in (("cut", (d_all < -0.03)), ("fill", (d_all > 0.03))):
-            m = mask & np.isin(cls, (2, 3, 4)) & np.isfinite(Zn)
-            idx = np.where(m)[0]
-            if not len(idx):
-                continue
-            boxes = shapely.box(X.ravel()[idx] - h, Y.ravel()[idx] - h, X.ravel()[idx] + h, Y.ravel()[idx] + h)
-            u_ = shapely.union_all(boxes).simplify(step * 0.3)
-            for g in (list(u_.geoms) if hasattr(u_, "geoms") else [u_]):
-                if g.geom_type == "Polygon" and g.area >= 2.0:
-                    res["polys"].append({"poly": [tuple(map(float, c)) for c in list(g.exterior.coords)[:-1]], "kind": kind, "h": float(np.abs(d_all[idx]).max())})
-    except Exception:
-        pass
     return res
 
 

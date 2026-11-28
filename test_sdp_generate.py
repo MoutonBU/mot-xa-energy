@@ -638,7 +638,7 @@ u37 = _si.load_dxf("/tmp/_t_sdp.dxf", "m"); u37.role = "site"; pg37.under["site"
 pg37.start_road(); pg37.trace_done("trace_road", "", [(5, 12), (50, 14), (95, 12)])
 pg37.add_building({"name": "H1", "x": 30, "y": 2, "w": 16, "d": 10})
 wk = pg37.road_works()                                                  # 0.4 m drop each side, under the 0.5 m wall limit: slopes, no walls
-assert pg37.road_walls() == [] and {g["kind"] for g in wk["polys"]} == {"cut", "fill"}, (pg37.road_walls(), wk["polys"][:1])
+assert {g["kind"] for g in wk["polys"]} <= {"cut", "fill"} and wk["polys"], wk["polys"][:1]
 assert wk["cut"] > 5 and wk["fill"] > 5, wk
 import numpy as _np                                                     # the pad is at the natural ground level under the building, and the hatch follows the contours
 assert len(wk["pads"]) == 1, wk["pads"]
@@ -654,7 +654,10 @@ assert any(g_["kind"] == "cut" for g_ in wk["polys"]) and any(g_["kind"] == "fil
 assert any(_Pg(g_["poly"]).distance(_Pg([(30, 2), (46, 2), (46, 12), (30, 12)])) < 3 for g_ in wk["polys"]), "earthwork around the building pad"
 ck37 = {c[0]: c for c in pg37.sdp()["checks"]}; assert "Cut and fill (roads and pads)" in ck37
 pg37.batter.setValue(3.0); assert pg37.road_works()["cut"] + pg37.road_works()["fill"] > (wk["cut"] + wk["fill"]) * 1.1            # flatter slopes move more earth
-assert pg37.road_walls() == [] and not pg37.walls_on.isChecked() and not pg37.walls_on.isVisible()      # no retaining walls or Loffelstein: cut and fill hatch only
+ww37 = pg37.road_walls()                                                   # retaining walls: solid where the ground is cut, Loffelstein where it is filled, 300-400 mm
+assert pg37.walls_on.isChecked() and all(0.3 <= w["t"] <= 0.4 and w["h"] >= pg37.wall_from.value() - 1e-6 for w in ww37), ww37[:1]
+assert all((w["type"] == "solid") == (w["kind"] == "cut") for w in ww37), [(w["kind"], w["type"]) for w in ww37]
+pg37.walls_on.setChecked(False); assert pg37.road_walls() == []; pg37.walls_on.setChecked(True)
 pg37.cutfill_on.setChecked(False); assert pg37.road_works()["polys"] == []
 pg37.cutfill_on.setChecked(True); pg37.batter.setValue(2.0)
 pg37.plan.snapshot(900, 500).save("/tmp/cutfill.png")
