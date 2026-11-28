@@ -591,3 +591,29 @@ pg33.max_bay.setValue(0); pg33.refresh_parking()
 assert not any("too steep" in x for pr in pg33._bad for x in pr)
 os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
 print("ok survey layers / heights / road gradient")
+
+# ---- a pathway across a parking area: the bays it crosses go, the lane stays grey, no stray bays
+pg34 = sc.SdpPage(W()); pg34.resize(1300, 800); pg34.q_w.setValue(120), pg34.q_d.setValue(80); pg34.make_rect()
+pg34.add_building({"name": "Building 1", "x": 40, "y": 45, "w": 40, "d": 20})
+pg34._new_zone([(20, 15), (95, 15), (95, 35), (20, 35)]); pg34.zones[0]["angle"] = 0.0
+pg34._fill([0], quiet=True)
+n0_ = len(pg34.bays)
+pg34.start_path(); pg34.trace_done("trace_road", "", [(60, 44), (61, 28), (61, 14)])
+assert len(pg34.bays) < n0_, "the bays under the new pathway were taken out at once"
+rr = pg34.rules_now()
+pq = [q for q, k in zip(pg34.road_quads_all(), pg34._rq[3]) if k]
+assert pq and not any(sc.sp.overlap(sc.sp.bay_poly(b, rr), q, 0.05) for b in pg34.bays for q in pq)
+assert not any(pg34._bad)
+assert pg34.aisle_bridge(rr), "the lane is carried across the gap in road grey"
+# a lone bay in the aisle, and a lone bay beside the pathway, are taken out; the bays whose aisle it blocked stay and are not red
+good = [dict(b) for b in pg34.bays]
+gx = sorted(b["x"] for b in pg34.bays if abs(b["y"] - 17.5) < 0.2)
+gap = max(zip(gx, gx[1:]), key=lambda t: t[1] - t[0])                 # the gap the pathway cut in the row
+st1 = {"x": 35.0, "y": 23.5, "a": 0.0, "auto": True, "zone": "Parking area 1", "type": "Open"}                  # in the aisle, nose along it
+st2 = {"x": (gap[0] + gap[1]) / 2, "y": 17.5, "a": 90.0, "auto": True, "zone": "Parking area 1", "type": "Open"}   # alone in the gap beside the pathway
+pg34.bays += [st1, st2]
+n_ = pg34.prune_auto(); pg34.refresh_parking()
+assert n_ >= 2 and st1 not in pg34.bays and st2 not in pg34.bays, n_
+assert not any(pg34._bad) and len(pg34.bays) == len(good)
+os.system("rm -f ~/MCP_XA_Energy/tools/sdp.json")
+print("ok pathway crossing / stray bays")

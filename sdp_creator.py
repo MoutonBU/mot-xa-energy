@@ -1478,7 +1478,11 @@ class SdpPage(SitePage):
                 self.roads[-1]["path"] = True
             self.settle_roads()
             self._show_roads(len(self.roads) - 1)
-            self.refresh_parking(user=True)
+            if self.zones:                                      # a new road or pathway always clears the bays it crosses and parks the areas again round it
+                self.park_roads()
+                self._fill(list(range(len(self.zones))), quiet=True)
+            else:
+                self.refresh_parking(user=True)
             self.set_hint(("Pathway drawn. Drag the white squares to bend it, set its width above." if pth else "Road drawn. Now say where the bays go: set 'Bays on the left / right' for it (or press 'Park along the roads'). Drag the white squares to bend it.") + ("" if pth else self.grade_note(len(self.roads) - 1)))
             return
         if self._tracing_excl:
@@ -1902,9 +1906,13 @@ class SdpPage(SitePage):
         zp = {z["name"]: [tuple(q) for q in z["poly"]] for z in self.zones if len(z["poly"]) >= 3}
         kept = [b for b in self.bays if not b.get("auto")]
         out, n = [], 0
-        for b in self.bays:
+        strays = self.stray_bays(r)
+        for bi, b in enumerate(self.bays):
             if not b.get("auto"):
                 out.append(b)
+                continue
+            if bi in strays:
+                n += 1
                 continue
             poly = zp.get(b.get("zone"))
             ok = not sp.problems(b, r, site, kept)
@@ -1921,6 +1929,88 @@ class SdpPage(SitePage):
                 n += 1
         self.bays = out
         return n
+
+    def aisle_bridge(self, r):
+        """the drive lane between two stretches of aisle that a pathway (or a bay taken out) split: shapes in road grey, inside the parking areas (cached)"""
+        if not self.bays or not self.zones:
+            return []
+        key = (len(self.bays), round(sum(b["x"] * 1.7 + b["y"] for b in self.bays), 2), round(sum(b["a"] for b in self.bays), 1), repr([z["poly"] for z in self.zones]), r["aisle"], r["l"])
+        if getattr(self, "_br_key", None) == key:
+            return self._br_val
+        out = []
+        try:
+            from shapely.geometry import Polygon
+            from shapely.ops import unary_union
+            ais = [Polygon(sp.aisle_poly(b, r)) for b in self.bays if not b.get("rid") or True]
+            ais = [a for a in ais if a.is_valid and a.area > 0.1]
+            if ais:
+                u = unary_union(ais)
+                gap = r["aisle"] * 0.9
+                closed = u.buffer(gap, join_style=2).buffer(-gap, join_style=2)
+                add = closed.difference(u.buffer(0.02))
+                zone = unary_union([Polygon(z["poly"]).buffer(0) for z in self.zones if len(z["poly"]) >= 3])
+                add = add.intersection(zone)
+                bodies = unary_union([Polygon(sp.bay_poly(b, r)) for b in self.bays]).buffer(0.01)
+                for bl in self.buildings():
+                    bodies = bodies.union(Polygon(bpoly(bl)).buffer(r["bld"]))
+                add = add.difference(bodies)
+                geoms = list(add.geoms) if hasattr(add, "geoms") else [add]
+                for g in geoms:
+                    if g.is_empty or g.geom_type != "Polygon" or g.area < 1.0:
+                        continue
+                    out.append([tuple(q) for q in g.exterior.coords][:-1])
+        except Exception:
+            out = []
+        self._br_key, self._br_val = key, out
+        return out
+
+    def stray_bays(self, r):
+        """indexes of bays the program placed that do not belong: one standing in another bay's aisle (it makes that bay red and sticks out of the area),
+        and a bay left alone beside a pathway (the gap the pathway cut in a row stays clear: it is aisle, in road grey)"""
+        bays = self.bays
+        L = r["l"] + r["aisle"] + 2.0
+        A = {}
+        P = {}
+        def poly_of(i):
+            if i not in P:
+                P[i] = sp.bay_poly(bays[i], r)
+            return P[i]
+        def aisle_of(i):
+            if i not in A:
+                A[i] = sp.aisle_poly(bays[i], r)
+            return A[i]
+        out = set()
+        order = sorted(range(len(bays)), key=lambda i: (bays[i]["x"], bays[i]["y"]))
+        for ii, i in enumerate(order):
+            bi = bays[i]
+            for j in order[ii + 1:]:
+                bj = bays[j]
+                if bj["x"] - bi["x"] > L:
+                    break
+                if abs(bj["y"] - bi["y"]) > L:
+                    continue
+                for a, b_ in ((i, j), (j, i)):                         # b_ stands in the aisle of a
+                    if bays[b_].get("auto") and sp._near(sp.bbox(poly_of(b_)), sp.bbox(aisle_of(a)), 0.0) and sp.overlap(poly_of(b_), aisle_of(a)):
+                        mutual = bays[a].get("auto") and sp.overlap(poly_of(a), aisle_of(b_))
+                        if not mutual or b_ > a:
+                            out.add(b_)
+        paths = [self.rpts(rd) for rd in self.roads if rd.get("path")]
+        if paths:
+            lines = [sp.spline(pt, 2.0, self.road_flags(rd)) for pt, rd in zip(paths, [x for x in self.roads if x.get("path")])]
+            for i, b in enumerate(bays):
+                if not b.get("auto") or i in out:
+                    continue
+                near_path = any(sp.seg_pt((b["x"], b["y"]), c[k], c[k + 1]) < 7.0 for c in lines for k in range(len(c) - 1))
+                if not near_path:
+                    continue
+                alone = True
+                for j, o in enumerate(bays):
+                    if j != i and math.hypot(o["x"] - b["x"], o["y"] - b["y"]) < 5.3 and j not in out:
+                        alone = False
+                        break
+                if alone:
+                    out.add(i)
+        return out
 
     def zone_hugs_road(self, z):
         """the whole parking area lies within reach of a road (a strip beside it)"""
@@ -2558,6 +2648,16 @@ class SdpPage(SitePage):
             p.setPen(QPen(QColor(128, 130, 138), 1.0))
             p.setBrush(QColor(128, 130, 138))
             p.drawPolygon(QPolygonF([to(q) for q in sp.aisle_poly(b, r)]))
+        p.setPen(QPen(QColor(128, 130, 138), 1.0))
+        p.setBrush(QColor(128, 130, 138))
+        for g_ in self.aisle_bridge(r):                            # where a pathway cut a row, the drive lane carries on in road grey
+            p.drawPolygon(QPolygonF([to(q) for q in g_]))
+        if self.roads:                                             # the pathways cross the lane on top of it
+            for q_, k_ in zip(self.road_quads_all(), self._rq[3] if len(self._rq) > 3 else []):
+                if k_:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(206, 196, 176))
+                    p.drawPolygon(QPolygonF([to(c_) for c_ in q_]))
         if not snapshot and self.max_road.value():
             lim_ = self.max_road.value() / 100.0
             p.setPen(QPen(QColor(224, 36, 58, 230), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
