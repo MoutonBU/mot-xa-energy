@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.419
+Current version: 1.86.420
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **SDP Creator: no retaining walls, continuous cut and fill (1.86.420).** The retaining wall / Loffelstein option is switched off and hidden: the ground beside a road is shown only as cut (orange hatch) and fill (blue hatch). The bands now run the whole length of the road on both sides without gaps (a minimum visible width, and each band runs on into the next so cut meets fill end to end).
 - **SDP Creator: retaining walls drawn as real walls on the plan (1.86.419).** Each wall is now a clear, dark-edged band along the road (brown with brick joints for solid brick or stone, green with block marks for 70 degree Loffelstein) with a boxed label giving the type, height and thickness. It is part of the printed plan, not only a working aid.
 - **SDP Creator: cut and fill beside the roads (1.86.418).** From the survey heights, the ground beside each road is shaded where it is cut (orange hatch, the ground is higher than the road) or filled (blue hatch, the ground is lower), sloped back at the batter you set (default 1 in 2). Where a retaining wall holds the ground there is no slope. The Check list gets 'Cut and fill beside roads' with the cut and fill volumes (m3, outside the walls). Switch it off or change the slope in the road panel; saved with the plan.
 - **SDP Creator: retaining walls along roads (1.86.417).** From the survey heights, where the ground beside a road is higher (a cutting) or lower (a fill) than the road by the set drop (default 0.5 m), a retaining wall is added along that stretch, 300 to 400 mm thick: a solid brick or stone wall, or a 70 degree Loffelstein wall (Automatic = Loffelstein up to 1.2 m, solid above). It is drawn on the plan with its height, listed in the Check list (length, height, Loffelstein and solid metres) and exported to the DXF on a RETAINING_WALLS layer. No wall is drawn across a junction. The settings are saved with the plan.

@@ -579,7 +579,7 @@ class SdpPage(SitePage):
         self.show_steep.setToolTip("Red = steeper than the road limit, amber = within 2 % of it. Needs heights in the survey drawing.")
         self.show_steep.toggled.connect(lambda _v: self.plan.update())
         self.walls_on = QCheckBox("Retaining walls where the ground needs them")
-        self.walls_on.setChecked(True)
+        self.walls_on.setChecked(False)
         self.walls_on.setToolTip("Where the ground beside a road is higher (a cutting) or lower (a fill) than the road by more than the figure below, the road needs a retaining wall. It is worked out from the survey heights and drawn along that stretch of the road.")
         self.wall_type = QComboBox()
         self.wall_type.addItems(["Automatic (Loffelstein up to 1.2 m, solid above)", "Solid brick or stone wall", "70 degree Loffelstein wall"])
@@ -597,10 +597,7 @@ class SdpPage(SitePage):
         for w_ in (self.walls_on, self.wall_type, self.wall_t, self.wall_from, self.cutfill_on, self.batter):
             sig = w_.toggled if isinstance(w_, QCheckBox) else (w_.currentIndexChanged if isinstance(w_, QComboBox) else w_.valueChanged)
             sig.connect(lambda *_a: (None if self._pbusy else (self.plan.update(), self.update_metrics(), self.changed())))
-        fl.addWidget(self.walls_on)
-        fl.addWidget(self._pair("Retaining wall type", self.wall_type))
-        fl.addWidget(self._pair("Wall thickness", self.wall_t))
-        fl.addWidget(self._pair("Wall from a drop of", self.wall_from))
+        self.walls_on.setVisible(False)          # no retaining walls or Loffelstein: the ground beside a road is shown as cut (orange) and fill (blue) only
         fl.addWidget(self.cutfill_on)
         fl.addWidget(self._pair("Cut and fill slope", self.batter))
         fl.addWidget(self._pair("Steepest road", self.max_road))
@@ -1188,20 +1185,20 @@ class SdpPage(SitePage):
                 if self.cutfill_on.isChecked():                       # the slopes of cut and fill where there is no wall
                     i = 0
                     while i < len(d):
-                        if ok[i] and not inwall[i] and abs(d[i]) >= 0.08:
+                        if ok[i] and not inwall[i]:
                             sg = 1 if d[i] > 0 else -1
                             j = i
-                            while j + 1 < len(d) and ok[j + 1] and not inwall[j + 1] and abs(d[j + 1]) >= 0.08 and (1 if d[j + 1] > 0 else -1) == sg:
+                            while j + 1 < len(d) and ok[j + 1] and not inwall[j + 1] and (1 if d[j + 1] > 0 else -1) == sg:
                                 j += 1
-                            if j > i:
-                                inner = C[i:j + 1] + N[i:j + 1] * (side * half[i:j + 1])[:, None]
-                                bw = np.minimum(np.abs(d[i:j + 1]) * ratio, 15.0)
-                                outer = inner + N[i:j + 1] * (side * bw)[:, None]
+                            jj = j + 1 if (j + 1 < len(d) and ok[j + 1]) else j          # run on to the next station so the bands meet end to end, no gap
+                            if jj > i:
+                                inner = C[i:jj + 1] + N[i:jj + 1] * (side * half[i:jj + 1])[:, None]
+                                bw = np.clip(np.abs(d[i:jj + 1]) * ratio, 1.0, 15.0)         # always a visible band
+                                outer = inner + N[i:jj + 1] * (side * bw)[:, None]
                                 poly = [tuple(map(float, q)) for q in inner] + [tuple(map(float, q)) for q in outer[::-1]]
                                 self._works["polys"].append({"poly": poly, "kind": "cut" if sg > 0 else "fill", "h": float(np.abs(d[i:j + 1]).max())})
                                 for k_ in range(i, j + 1):
-                                    ds = 2.0
-                                    self._works["cut" if sg > 0 else "fill"] += 0.5 * abs(d[k_]) * float(bw[k_ - i]) * ds
+                                    self._works["cut" if sg > 0 else "fill"] += 0.5 * abs(d[k_]) * min(abs(d[k_]) * ratio, 15.0) * 2.0
                             i = j + 1
                         else:
                             i += 1
@@ -3410,7 +3407,7 @@ class SdpPage(SitePage):
             gd = d.get("ground") or {}
             if gd:
                 self.max_road.setValue(_num(gd.get("max_road"), 12.5)), self.max_bay.setValue(_num(gd.get("max_bay"), 8.0))
-                self.walls_on.setChecked(bool(gd.get("walls_on", True))), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
+                self.walls_on.setChecked(False), self.wall_type.setCurrentIndex(int(_num(gd.get("wall_type"), 0)))
                 self.wall_t.setValue(_num(gd.get("wall_t"), 0.35)), self.wall_from.setValue(_num(gd.get("wall_from"), 0.5)), self.cutfill_on.setChecked(bool(gd.get("cutfill_on", True))), self.batter.setValue(_num(gd.get("batter"), 2.0)), self.show_steep.setChecked(bool(gd.get("show_steep", False)))
             self.fill_blocks([b for b in (d.get("blocks") or []) if isinstance(b, dict)])
             self.zones = [dict(z) for z in (d.get("zones") or []) if isinstance(z, dict) and z.get("poly")]
