@@ -2812,20 +2812,35 @@ class SdpPage(SitePage):
                 p.setPen(QPen(col_.darker(115), 1.2))
                 p.setBrush(QBrush(QColor(col_.red(), col_.green(), col_.blue(), 220), Qt.BrushStyle.BDiagPattern if cut_ else Qt.BrushStyle.FDiagPattern))
                 p.drawPolygon(pg_)
-        for w_ in self.road_walls():                              # retaining walls along the roads
-            col_ = QColor(150, 98, 60) if w_["type"] == "solid" else QColor(92, 128, 64)
-            pen_ = QPen(col_, max(2.5, w_["t"] * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
-            p.setPen(pen_)
+        for w_ in self.road_walls():                              # retaining walls along the roads: drawn as real walls, clear at any zoom
+            solid_ = w_["type"] == "solid"
+            col_ = QColor(140, 84, 48) if solid_ else QColor(84, 124, 56)
+            wpx = max(5.0, w_["t"] * s)
+            poly_ = QPolygonF([to(q) for q in w_["pts"]])
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPolyline(QPolygonF([to(q) for q in w_["pts"]]))
-            if s > 5 and w_["len"] > 6:
+            p.setPen(QPen(QColor(255, 255, 255, 200), wpx + 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPolyline(poly_)                                   # a light halo so the wall stands out from the road and the ground
+            p.setPen(QPen(col_.darker(170), wpx + 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPolyline(poly_)                                   # the dark edges
+            p.setPen(QPen(col_, wpx, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPolyline(poly_)
+            jp = QPen(QColor(255, 235, 200, 230) if solid_ else QColor(200, 235, 170, 230), max(1.0, wpx * 0.5), Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.FlatCap)
+            jp.setDashPattern([0.45, 1.6] if solid_ else [1.0, 1.0])  # brick joints on a solid wall, the blocks of a Loffelstein wall
+            p.setPen(jp)
+            p.drawPolyline(poly_)
+            if s > 3 and w_["len"] > 4:
                 m_ = to(w_["pts"][len(w_["pts"]) // 2])
                 f_ = QFont("Arial")
                 f_.setPixelSize(11 if W < 900 else 13)
                 f_.setBold(True)
                 p.setFont(f_)
-                p.setPen(col_.darker(150))
-                p.drawText(QPointF(m_.x() + 4, m_.y() - 4), "%s %.1f m" % ("Loffelstein" if w_["type"] == "loffelstein" else "Retaining wall", w_["h"]))
+                txt_ = "%s, H %.1f m, %.0f mm" % ("70 deg Loffelstein wall" if not solid_ else "Retaining wall (brick / stone)", w_["h"], w_["t"] * 1000)
+                fm_ = p.fontMetrics()
+                r_ = QRectF(m_.x() + 6, m_.y() - fm_.height() - 6, fm_.horizontalAdvance(txt_) + 8, fm_.height() + 2)
+                p.setPen(QPen(col_.darker(150), 1))
+                p.setBrush(QColor(255, 255, 255, 225))
+                p.drawRect(r_)
+                p.drawText(r_, int(Qt.AlignmentFlag.AlignCenter), txt_)
         if not snapshot and self.max_road.value():
             lim_ = self.max_road.value() / 100.0
             p.setPen(QPen(QColor(224, 36, 58, 230), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
