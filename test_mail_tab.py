@@ -155,6 +155,36 @@ assert sorted(k for k in got if k != "_done") == ["image001.png@01dc", "image002
 mo.gmail_call = _old
 print("ok3")
 
+# an old forward names pictures (ii_...) that only sit in an EARLIER email of the same conversation: they are taken from there with no search
+_h1 = '<p>first</p><img src="cid:ii_aaa111"><img src="cid:ii_bbb222">'
+_h2 = '<p>forwarded</p><div class="gmail_quote"><img src="cid:ii_aaa111"><img src="cid:ii_bbb222"></div>'
+thf = {"id": "tf", "messages": [
+    {"id": "f1", "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
+        {"mimeType": "text/html", "body": {"data": _b.urlsafe_b64encode(_h1.encode()).decode()}},
+        {"mimeType": "image/png", "filename": "image.png", "headers": [{"name": "Content-ID", "value": "<ii_aaa111>"}], "body": {"attachmentId": "FA1", "size": 900}},
+        {"mimeType": "image/png", "filename": "image2.png", "headers": [{"name": "Content-ID", "value": "<ii_bbb222>"}], "body": {"attachmentId": "FA2", "size": 900}}]}},
+    {"id": "f2", "payload": {"mimeType": "text/html", "headers": [], "body": {"data": _b.urlsafe_b64encode(_h2.encode()).decode()}}}]}
+_calls_f = []
+_oldf = mo.gmail_call
+def _gf(S, method, path, params=None, body=None, timeout=60):
+    _calls_f.append(path)
+    if path == "threads/tf":
+        return thf
+    if "attachments" in path:
+        return {"data": _b.urlsafe_b64encode(b"PNGDATA").decode()}
+    raise AssertionError("no search should be needed: " + path)
+mo.gmail_call = _gf
+mo.gmail_bytes = lambda S, p, t=45: b"PNGDATA"
+_r = mp._fetch_thread("tf"); mp._thread_images("tf")
+gotf = _r[1][1][4]
+for _mid_, _job_ in mp._tlazy.get("tf", []):                      # the quoted pictures are fetched when the quoted text is opened
+    if _job_[0] is gotf:
+        gotf[_job_[1]] = _job_[2]()
+assert gotf.get("ii_aaa111") == b"PNGDATA" and gotf.get("ii_bbb222") == b"PNGDATA", gotf
+assert not any(c.startswith("messages/f2") for c in _calls_f), _calls_f
+mo.gmail_call = _oldf
+print("ok3b")
+
 # pictures either show or vanish, never the grey missing-picture box
 from PySide6.QtGui import QImage, QTextDocument as _TD
 from PySide6.QtCore import QBuffer, QByteArray
@@ -726,6 +756,48 @@ S["mail_accounts"] = []; S.pop("mail_main_photo", None); S.pop("mail_main_color"
 mp._rebuild_acc_bar(True)
 M.save_settings = _save0
 print("ok37")
+
+# dropping an email on another account's square puts it into that mailbox and only then trashes the original here
+_save0 = M.save_settings; M.save_settings = lambda *a, **k: None
+S["mail_accounts"] = [{"address": "b@x.com", "refresh": "rB", "modify": True, "read": True, "hid": "", "color": "#e2a93f"}]
+mp._rebuild_acc_bar(True)
+_tl = [mp.acc_lay.itemAt(i).widget() for i in range(mp.acc_lay.count()) if isinstance(mp.acc_lay.itemAt(i).widget(), U._AccTile)]
+assert _tl[0]._drop is None and callable(_tl[1]._drop) and _tl[1].acceptDrops() and not _tl[0].acceptDrops()
+_mv = []
+_prev3 = mo.gmail_call
+def _mvfake(S_, method, path, params=None, body=None, timeout=60):
+    _mv.append((S_.get("google_refresh"), method, path, body))
+    if path == "threads/t1" and (params or {}).get("format") == "minimal":
+        return {"id": "t1", "messages": [{"id": "g1", "labelIds": ["INBOX", "UNREAD"]}, {"id": "g2", "labelIds": ["SENT"]}, {"id": "g3", "labelIds": ["DRAFT"]}]}
+    if path.startswith("messages/g") and (params or {}).get("format") == "raw":
+        return {"raw": "UkFX" + path[-1]}
+    if path == "messages/import":
+        return {"id": "new"}
+    return _prev3(S_, method, path, params, body, timeout)
+mo.gmail_call = _mvfake
+_mv.clear()
+mp._move_to_account(mp._by_addr("b@x.com"), ["t1"])
+assert wait(lambda: any(c[2] == "threads/t1/trash" for c in _mv), 6), _mv
+_imp = [c for c in _mv if c[2] == "messages/import"]
+assert len(_imp) == 2 and all(c[0] == "rB" for c in _imp), _imp                       # both real messages went to the other account (the draft stayed)
+assert _imp[0][3]["labelIds"] == ["INBOX", "UNREAD"] and _imp[1][3]["labelIds"] == ["INBOX"], _imp
+assert _mv.index([c for c in _mv if c[2] == "threads/t1/trash"][0]) > _mv.index(_imp[-1])  # trashed after everything arrived
+# a failure on the other side deletes nothing here
+_mv.clear()
+def _mvfail(S_, method, path, params=None, body=None, timeout=60):
+    if path == "messages/import":
+        raise RuntimeError("quota")
+    return _mvfake(S_, method, path, params, body, timeout)
+mo.gmail_call = _mvfail
+mp._move_to_account(mp._by_addr("b@x.com"), ["t2"] if False else ["t1"])
+assert wait(lambda: not mp._busy, 4)
+time.sleep(0.3); app.processEvents()
+assert not any(c[2].endswith("/trash") for c in _mv), _mv
+mo.gmail_call = _prev3
+S["mail_accounts"] = []
+mp._rebuild_acc_bar(True)
+M.save_settings = _save0
+print("ok37b")
 
 # Refresh always asks Gmail again; a stuck busy flag cannot freeze live updates; new mail appears on its own
 _save0 = M.save_settings; M.save_settings = lambda *a, **k: None

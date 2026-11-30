@@ -4368,9 +4368,11 @@ class ImapAccountDialog(_QD):
 class _AccTile(_QF):
     """One Gmail account as a square like the ones on the home screen: a coloured initial, the address and what is waiting; click to switch, right-click for more."""
 
-    def __init__(self, letter, line1, line2, col, active, pal, click, menu=None, photo=None):
+    def __init__(self, letter, line1, line2, col, active, pal, click, menu=None, photo=None, drop=None):
         super().__init__()
-        self._click, self._menu = click, menu
+        self._click, self._menu, self._drop, self._glow_col = click, menu, drop, col
+        if drop:
+            self.setAcceptDrops(True)                                 # an email dropped on this account moves there
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(54)
         self.setMinimumWidth(170)
@@ -4410,6 +4412,37 @@ class _AccTile(_QF):
         bg = _as._mix(pal["rail"], col, 0.16) if active else pal["rail"]
         self.setStyleSheet("QFrame#acctile{background:%s;border:%s;border-radius:12px;} QFrame#acctile:hover{background:%s;}" % (
             bg, ("2px solid " + col) if active else ("1px solid " + pal["line"]), _as._mix(pal["hover"], col, 0.12)))
+        self._base_ss = self.styleSheet()
+
+    def _glow(self, on):
+        c = QColor(self._glow_col)
+        c.setAlpha(60)
+        self.setStyleSheet(self._base_ss + ("QFrame#acctile{background:rgba(%d,%d,%d,60);border:2px dashed %s;}" % (c.red(), c.green(), c.blue(), self._glow_col) if on else ""))
+
+    def dragEnterEvent(self, e):
+        if self._drop and e.mimeData().hasFormat(MAIL_DRAG):
+            self._glow(True)
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        if self._drop and e.mimeData().hasFormat(MAIL_DRAG):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragLeaveEvent(self, e):
+        self._glow(False)
+
+    def dropEvent(self, e):
+        self._glow(False)
+        if not (self._drop and e.mimeData().hasFormat(MAIL_DRAG)):
+            e.ignore()
+            return
+        ids = [t for t in bytes(e.mimeData().data(MAIL_DRAG)).decode("utf-8").split(",") if t]
+        e.acceptProposedAction()
+        self._drop(ids)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.RightButton and self._menu:
@@ -5169,13 +5202,61 @@ class MailPage(_QW):
                 bits.append("%s unread" % unread)
             col = a.get("color") or MAIL_ACC_COLS[i % len(MAIL_ACC_COLS)]
             t = _AccTile(addr[:1].upper() or "?", addr, "  \u00b7  ".join(bits) or "inbox", col, active, pal,
-                         lambda a=a: self._switch_account(a.get("address")), lambda pos, a=a: self._tile_menu(a, pos), self._acc_photo(a))
-            t.setToolTip("%s\nClick to switch to this account; right-click for photo, colour and default" % addr)
+                         lambda a=a: self._switch_account(a.get("address")), lambda pos, a=a: self._tile_menu(a, pos), self._acc_photo(a),
+                         None if active else (lambda ids, a=a: self._move_to_account(a, ids)))
+            t.setToolTip("%s\nClick to switch to this account; drop an email here to move it; right-click for photo, colour and default" % addr)
             self.acc_lay.addWidget(t)
         add = _AccTile("+", "Add account", "Gmail or other email", "#8a9099", False, pal, self._add_menu)
         add.setMinimumWidth(150)
         self.acc_lay.addWidget(add)
         self.acc_lay.addStretch(1)
+
+    def _move_to_account(self, a, ids):
+        """An email (or several) dropped on another account's square: every message of the conversation is put into that mailbox's Inbox, and only when
+        all of it arrived are the originals moved to the Trash here (they stay there for 30 days)."""
+        ids = [t for t in dict.fromkeys(ids) if t]
+        if not ids or a is self._act:
+            return
+        T = MailAcct(self.G, a)
+        src = self.S
+        if src.get("imap_host") or T.get("imap_host"):
+            self.say("Moving between accounts works for Gmail accounts so far.", True)
+            return
+        if not self._acc_ready(a):
+            self.say("%s is not signed in yet: open it once and allow Gmail." % a.get("address"), True)
+            return
+        if self._need_modify():
+            return
+        self.say("Moving %d conversation%s to %s..." % (len(ids), "" if len(ids) == 1 else "s", a.get("address")))
+
+        def work():
+            done, fresh = [], 0
+            for t in ids:
+                th = self.mo.gmail_call(src, "GET", "threads/" + t, {"format": "minimal"})
+                for mm in th.get("messages", []) or []:
+                    lab = mm.get("labelIds") or []
+                    if "DRAFT" in lab:
+                        continue
+                    raw = self.mo.gmail_call(src, "GET", "messages/%s" % mm["id"], {"format": "raw"}, timeout=90).get("raw", "")
+                    if not raw:
+                        raise RuntimeError("an email could not be read")
+                    self.mo.gmail_call(T, "POST", "messages/import", {"internalDateSource": "dateHeader"},
+                                       {"raw": raw, "labelIds": ["INBOX"] + (["UNREAD"] if "UNREAD" in lab else [])}, timeout=120)
+                    fresh += 1 if "UNREAD" in lab else 0
+                done.append(t)
+            return done, fresh
+
+        def fin(res, err):
+            if res:
+                done, fresh = res
+                if fresh:
+                    a["unread"] = int(a.get("unread") or 0) + fresh
+                self.modify(done, trash=True, cb=lambda: self._drop_removed(done))
+                self._rebuild_acc_bar(True)
+                self.say("Moved %d conversation%s to %s. The originals are in the Trash here for 30 days." % (len(done), "" if len(done) == 1 else "s", a.get("address")))
+            if err:
+                self.say("Not everything could be moved to %s (%s). Nothing was deleted here." % (a.get("address"), err), True)
+        self.run(work, fin)
 
     def _tile_menu(self, a, pos):
         from PySide6.QtWidgets import QMenu
@@ -6880,9 +6961,12 @@ class MailPage(_QW):
         res = []
         todo = []
         lazy = []
+        parsed_ = []
+        for m_ in th.get("messages", []) or []:
+            self._big_text(m_)
+            parsed_.append(mail_parts(m_.get("payload")))             # every email's parts are known before the first is drawn: a picture a later email names may sit in an earlier one
         for mi_, m in enumerate(th.get("messages", []) or []):
-            self._big_text(m)
-            html, plain, atts = mail_parts(m.get("payload"))
+            html, plain, atts = parsed_[mi_]
             head_ = mail_split_quote(html)[0] if (mi_ > 0 and html) else html                # what is on screen: the oldest email whole, a reply without its quoted text
             vis_ = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", head_ or "")}
             ntodo0 = len(todo)
@@ -6903,12 +6987,35 @@ class MailPage(_QW):
                         if a["data"]:
                             inline[k_] = mail_b64(a["data"])
                     if not a["data"] and a["id"]:
-                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:], sk=self._dupkey(keys[0], a["size"]): self._fetch_att_keys(p, inline, ks, sk)))
+                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:], sk=self._dupkey(keys[0], a["size"]), inl=inline: self._fetch_att_keys(p, inl, ks, sk)))
             for u in mail_web_images(html)[:8]:
                 if self.S.get("mail_images") or mail_trusted_image(u):
                     todo.append((inline, "url:" + u, lambda u=u: self._pcache("url|" + u, lambda: _web_picture(u))))
             got_ = {k for ks in keysof for k in ks}
             miss_ = [r for r in dict.fromkeys(x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")) if r not in got_]
+            poolkeys_ = set()
+            if miss_:                                                  # a forward or reply names pictures that sit in an EARLIER email of the same conversation: they are taken from there, no search needed
+                want_ = set(miss_)
+                for mj_, (_h2, _p2, at2) in enumerate(parsed_):
+                    if mj_ == mi_ or not want_:
+                        continue
+                    for a2 in at2:
+                        ks2 = [k for k in mail_cid_keys(a2, want_) if k in want_]
+                        if not ks2 or a2["size"] >= 12000000:
+                            continue
+                        mid2 = th["messages"][mj_]["id"]
+                        if a2["data"]:
+                            for k_ in ks2:
+                                inline[k_] = mail_b64(a2["data"])
+                        elif a2["id"]:
+                            todo.append((inline, ks2[0], lambda p="messages/%s/attachments/%s" % (mid2, a2["id"]), ks=ks2[1:], sk=self._dupkey(ks2[0], a2["size"]), inl=inline: self._fetch_att_keys(p, inl, ks, sk)))
+                        else:
+                            continue
+                        poolkeys_.update(ks2)
+                        want_.difference_update(ks2)
+                if poolkeys_:
+                    self._diag("Mail pictures of message %s taken from earlier emails of the same conversation: %d" % (m.get("id"), len(poolkeys_)))
+                miss_ = [r for r in miss_ if r in want_]
             if miss_ and not self.S.get("imap_host"):
                 self._diag("Mail picture not matched: message %s references %s; the email's parts are: %s" % (
                     m.get("id"), miss_, [(a_["mime"], a_["name"], a_["cid"], a_.get("xid", ""), a_["size"], bool(a_["id"]), bool(a_["data"])) for a_ in atts]))
@@ -6920,6 +7027,8 @@ class MailPage(_QW):
             for a_ in atts:
                 for k_ in a_.get("_keys") or ():
                     keyvis[k_] = bool(set(a_["_keys"]) & vis_)
+            for k_ in poolkeys_:
+                keyvis[k_] = k_ in vis_
             for j_ in range(len(todo) - 1, ntodo0 - 1, -1):                           # the pictures that sit only in the hidden quoted text are fetched when it is opened, not now: a long chain carries every earlier picture again
                 if keyvis.get(todo[j_][1]) is False or (todo[j_][1].startswith("_raw:") and not rawvis):
                     lazy.append((m.get("id"), todo.pop(j_)))
@@ -7017,6 +7126,9 @@ class MailPage(_QW):
         file name or, failing that, in order."""
         import email as _em
         import email.policy as _ep
+        mk_ = self.__dict__.setdefault("_rawmiss", {})
+        if _time.time() - mk_.get(mid, 0) < 1200:                   # searched a moment ago and nothing was there: not asked of Gmail again on every open
+            return True
         j = self.mo.gmail_call(self.S, "GET", "messages/%s" % mid, {"format": "raw"}, timeout=60)
         raw = mail_b64(j.get("raw", ""))
         msg = _em.message_from_bytes(raw, policy=_ep.default)
@@ -7056,6 +7168,8 @@ class MailPage(_QW):
                     raise
                 self._diag("Mail related lookup failed: %s" % e)
         self._diag("Mail picture fallback for message %s: %d references, %d picture(s) in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics), len([r for r in refs if r not in inline])))
+        if [r for r in refs if r not in inline]:
+            mk_[mid] = _time.time()
         return True
 
     def _big_text(self, m):
