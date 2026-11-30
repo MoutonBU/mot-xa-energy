@@ -393,3 +393,16 @@ mp._clear_thread(); mp._render_thread()
 alltxt = "".join(b.document().toPlainText() + b.document().toHtml() for b in mp.thread_host.findChildren(U._AutoBrowser))
 assert "no new text" not in alltxt and "mimg" in alltxt, alltxt[:300]
 print("ok picture-only email")
+# the real case: a reply that is only a picture embedded in the email itself (data: picture), then the quote
+DI = '<div dir="ltr"><img src="data:image/png;base64,%s" alt="image.png" width="562" height="157"><br><br></div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Mon, Nov 30, 2026 at 3:14 PM X wrote:<br></div><blockquote class="gmail_quote"><p>tewtw</p></blockquote></div>' % base64.b64encode(png).decode()
+mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: {"id": "TD", "messages": [
+    {"id": "D0", "labelIds": [], "payload": {"mimeType": "text/html", "headers": [], "body": {"data": base64.urlsafe_b64encode(b"<p>first</p>").decode()}}},
+    {"id": "D1", "labelIds": [], "payload": {"mimeType": "text/html", "headers": [], "body": {"data": base64.urlsafe_b64encode(DI.encode()).decode()}}}]}
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}; mp._tlazy = {}
+r4 = mp._fetch_thread2("TD")
+mp.cur = "TD"; mp._topen["TD"] = (time.time(), r4); mp.thread_view, mp.msgs = r4
+mp._clear_thread(); mp._render_thread()
+txt = "".join(b.document().toPlainText() for b in mp.thread_host.findChildren(U._AutoBrowser))
+htm = "".join(b.document().toHtml() for b in mp.thread_host.findChildren(U._AutoBrowser))
+assert "no new text" not in txt and "mimg" in htm, txt[:200]
+print("ok picture embedded in the email")
