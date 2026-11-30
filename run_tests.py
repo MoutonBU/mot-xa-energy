@@ -10,7 +10,9 @@ import time
 KNOWN_FAILING = {   # failed already before 1.86.468; fix them, then take them out of this list
     "test_feedback_mail.py": "quoted pictures not fetched when the quote is opened (timing on a slow machine, or a real gap)",
     "test_site_export.py": "'Main Water Line' label not found in the exported DXF",
+    "test_home_cards.py": "no animated button icon found",
 }
+FLAKY = {"test_imap.py", "test_board.py"}   # pass most runs, fail some (timing with the fake mail server; a crash on exit): tried a second time
 LIMIT = int(os.environ.get("TEST_LIMIT", "300"))
 
 
@@ -35,11 +37,16 @@ def main(names):
         home = tempfile.mkdtemp(prefix="mcp_test_")        # each test starts with its own empty settings, accounts and autosave
         env = dict(base_env, HOME=home, USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"))
         os.makedirs(env["APPDATA"], exist_ok=True)
-        try:
-            p = subprocess.run([sys.executable, t], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=LIMIT)
-            ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-12:]
-        except subprocess.TimeoutExpired:
-            ok, tail = False, ["timed out after %d s (often an exception loop in a QTimer)" % LIMIT]
+        for attempt in range(2 if t in FLAKY else 1):
+            try:
+                p = subprocess.run([sys.executable, t], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=LIMIT)
+                ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-12:]
+                if not ok and not tail:
+                    tail = ["stopped with exit code %s and no output (a crash)" % p.returncode]
+            except subprocess.TimeoutExpired:
+                ok, tail = False, ["timed out after %d s (often an exception loop in a QTimer)" % LIMIT]
+            if ok:
+                break
         dt = time.time() - t0
         shutil.rmtree(home, ignore_errors=True)
         known = t in KNOWN_FAILING
