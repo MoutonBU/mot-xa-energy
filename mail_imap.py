@@ -96,6 +96,86 @@ class _Use:
         return False
 
 
+_WATCH = {}
+
+
+def watch(S, event):
+    """Push for a non-Gmail account: a connection of its own sits in IMAP IDLE on the inbox, and the moment the server says something changed
+    (new mail, a deletion, a flag) `event` is set, so the page asks at once instead of waiting for its next poll. Without IDLE the polling carries on."""
+    k = _key(S)
+    cur = _WATCH.get(k)
+    if cur and cur["t"].is_alive():
+        cur["ev"] = event
+        return
+    st = {"ev": event, "stop": False}
+
+    def loop():
+        fails = 0
+        while not st["stop"] and _WATCH.get(k) is st:
+            c = None
+            tm = None
+            try:
+                c = connect(S.get("imap_host"), S.get("imap_port") or 993, S.get("imap_security") or "SSL",
+                            S.get("imap_user") or S.get("mail_address"), S.get("imap_pass") or "", timeout=30)
+                if "IDLE" not in [str(x).upper() for x in getattr(c, "capabilities", ())]:
+                    st["stop"] = True
+                    return
+                c._sel = None
+                roles, _ = folders(S, c)
+                c.select('"%s"' % roles["INBOX"], True)
+                fails = 0
+                while not st["stop"] and _WATCH.get(k) is st:
+                    tag = c._new_tag()
+                    c.send(tag + b" IDLE\r\n")
+                    c.sock.settimeout(None)
+                    tm = threading.Timer(1500, lambda cc=c: _idle_done(cc))
+                    tm.daemon = True
+                    tm.start()
+                    line = c.readline()
+                    if not line.startswith(b"+"):
+                        raise RuntimeError("idle refused")
+                    changed = False
+                    while True:
+                        line = c.readline()
+                        if not line:
+                            raise EOFError("closed")
+                        if line.startswith(tag):
+                            break
+                        if re.search(rb"^\* \d+ (EXISTS|EXPUNGE|FETCH|RECENT)", line):
+                            if not changed:
+                                changed = True
+                                st["ev"].set()
+                                _idle_done(c)                       # leave IDLE so the next one starts clean; the page is already on its way
+                    tm.cancel()
+            except Exception:
+                fails += 1
+                time.sleep(min(60, 5 * fails))
+            finally:
+                try:
+                    if tm:
+                        tm.cancel()
+                    if c:
+                        c.shutdown()
+                except Exception:
+                    pass
+    st["t"] = threading.Thread(target=loop, daemon=True)
+    _WATCH[k] = st
+    st["t"].start()
+
+
+def _idle_done(c):
+    try:
+        c.send(b"DONE\r\n")
+    except Exception:
+        pass
+
+
+def unwatch(S):
+    st = _WATCH.pop(_key(S), None)
+    if st:
+        st["stop"] = True
+
+
 def _run(S, fn):
     """Run fn(connection); one retry on a dropped (old) pooled connection."""
     last = None
@@ -602,12 +682,32 @@ def call(S, method, path, params=None, body=None, timeout=60):
 
 
 def batch(S, paths, timeout=60):
-    out = []
-    for p in paths:
+    out = [None] * len(paths)
+
+    def one(i):
         try:
-            out.append(call(S, "GET", p))
+            out[i] = call(S, "GET", paths[i])
         except Exception:
-            out.append(None)
+            out[i] = None
+    if len(paths) < 2:
+        for i in range(len(paths)):
+            one(i)
+        return out
+    q = list(range(len(paths)))                                       # the connections are pooled (up to four), so several emails come at once
+    ql = threading.Lock()
+
+    def worker():
+        while True:
+            with ql:
+                if not q:
+                    return
+                i = q.pop(0)
+            one(i)
+    ws = [threading.Thread(target=worker, daemon=True) for _ in range(min(4, len(paths)))]
+    for w in ws:
+        w.start()
+    for w in ws:
+        w.join()
     return out
 
 
@@ -620,14 +720,23 @@ def bytes_(S, path, timeout=120):
 
     def go(c):
         folder, uid = dec(mid)
-        _select(c, folder, True)
-        typ, d = c.uid("FETCH", str(uid), "(BODY.PEEK[])")
-        ms = [x for x in _parse_fetch(d) if x["lits"]]
-        if not ms:
-            raise RuntimeError("that email is no longer on the mail server")
-        msg = email.message_from_bytes(ms[0]["lits"][0], policy=email.policy.default)
+        ck = (_key(S), mid)
+        msg = _RAWMSG.get(ck)
+        if msg is None:                                       # downloaded once; the other pictures and attachments of this email come from memory
+            _select(c, folder, True)
+            typ, d = c.uid("FETCH", str(uid), "(BODY.PEEK[])")
+            ms = [x for x in _parse_fetch(d) if x["lits"]]
+            if not ms:
+                raise RuntimeError("that email is no longer on the mail server")
+            msg = email.message_from_bytes(ms[0]["lits"][0], policy=email.policy.default)
+            if len(_RAWMSG) > 12:
+                _RAWMSG.pop(next(iter(_RAWMSG)), None)
+            _RAWMSG[ck] = msg
         return _part_bytes(msg, aid)
     return _run(S, go)
+
+
+_RAWMSG = {}
 
 
 _NS = {}

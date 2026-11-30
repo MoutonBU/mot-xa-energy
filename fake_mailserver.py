@@ -34,6 +34,7 @@ class Store:
             u = self.next[folder]
             self.next[folder] += 1
             self.f[folder].append({"uid": u, "flags": set(flags), "raw": raw, "date": "02-Mar-2026 10:00:00 +0000"})
+            self.ver = getattr(self, "ver", 0) + 1
             return u
 
 
@@ -60,8 +61,22 @@ class ImapH(socketserver.StreamRequestHandler):
                 continue
             tag, cmd, rest = m.group(1), m.group(2).upper(), m.group(3)
             try:
-                if cmd == "CAPABILITY":
-                    self.send("* CAPABILITY IMAP4rev1 UIDPLUS\r\n%s OK done\r\n" % tag)
+                if cmd == "IDLE":
+                    select = __import__("select")
+                    v0 = getattr(st, "ver", 0)
+                    self.send("+ idling\r\n")
+                    while True:
+                        if getattr(st, "ver", 0) != v0:
+                            n = len(st.f.get(self.sel or "INBOX", []))
+                            self.send("* %d EXISTS\r\n" % n)
+                            v0 = getattr(st, "ver", 0)
+                        if select.select([self.request], [], [], 0.05)[0]:
+                            l2 = self.rfile.readline()
+                            if not l2 or l2.strip().upper() == b"DONE":
+                                break
+                    self.send("%s OK idle done\r\n" % tag)
+                elif cmd == "CAPABILITY":
+                    self.send("* CAPABILITY IMAP4rev1 UIDPLUS IDLE\r\n%s OK done\r\n" % tag)
                 elif cmd == "LOGIN":
                     a = re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', rest)
                     u, p = [x[0] or x[1] for x in a][:2]

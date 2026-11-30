@@ -2733,7 +2733,7 @@ def mail_web_images(html):
 def _web_picture(url):
     import urllib.request as _ur
     req = _ur.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/png,image/jpeg,image/gif,image/*;q=0.5"})
-    with _ur.urlopen(req, timeout=6) as r:
+    with _ur.urlopen(req, timeout=4) as r:
         d = r.read(1500000)
     return d if len(d) > 200 else b""
 
@@ -4686,6 +4686,7 @@ class MailPage(_QW):
         self._swept_now = False
         self._tlock = {}
         self._tpend = {}
+        self._tprog = {}
         self._qopen = set()                                       # messages whose quoted text is shown
         self._lcache = {}
         self._tbusy = set()
@@ -4738,6 +4739,10 @@ class MailPage(_QW):
         self._hid = None
         self._busy = False
         self._last_full = 0.0
+        self._push = _th.Event()                                 # set by the IDLE watcher of a non-Gmail account the moment the server reports a change
+        self._ptimer = QTimer(self)
+        self._ptimer.timeout.connect(self._push_tick)
+        self._ptimer.start(120)
         self._disk_load()
         self._fill_side()
         self._refresh_state()
@@ -5461,6 +5466,20 @@ class MailPage(_QW):
             if row.get("acct") and str(row["acct"]).lower() != str(self.S.get("mail_address", "")).lower():
                 self._switch_account(row["acct"])                   # the mail came in on another account: open that one
             self.open_thread(row.get("tid", ""), row.get("subject", ""))
+        except Exception:
+            pass
+
+    def _push_tick(self):
+        try:
+            if self.S.get("imap_host") and self.ready():
+                import mail_imap as _mi
+                _mi.watch(self.S, self._push)
+            if self._push.is_set():
+                self._push.clear()
+                self._pause = 0
+                self._busy = False if _time.time() - getattr(self, "_busy_t", 0) > 3 else self._busy
+                self._tick()
+                self._notify_tick()
         except Exception:
             pass
 
@@ -6499,6 +6518,11 @@ class MailPage(_QW):
                         v = t[2]()
                         if v:
                             t[0][t[1]] = v
+                            try:
+                                mail_warm({t[1]: v})                  # decoded now, so showing it later costs nothing
+                            except Exception:
+                                pass
+                            self._tprog[tid] = self._tprog.get(tid, 0) + 1
                         break
                     except Exception as e:
                         if k:
@@ -6623,7 +6647,34 @@ class MailPage(_QW):
             self._clear_thread()
             self._render_thread()
             QTimer.singleShot(0, lambda: sb.setValue(pos))
-        self.run(lambda: self._thread_images(tid), done)
+        if not hasattr(self, "_tprog"):
+            self._tprog = {}
+        seen = [self._tprog.get(tid, 0)]
+        tm = QTimer(self)
+        tm.setInterval(300)
+
+        def step():                                                  # each picture is shown as it arrives, not when the slowest one is in
+            if tid != self.cur or self.stack.currentIndex() != 1:
+                tm.stop()
+                return
+            n = self._tprog.get(tid, 0)
+            if n != seen[0]:
+                seen[0] = n
+                hit = self._topen.get(tid)
+                if hit:
+                    sb = self.sa.verticalScrollBar()
+                    pos = sb.value()
+                    self.thread_view, self.msgs = hit[1]
+                    self._clear_thread()
+                    self._render_thread()
+                    QTimer.singleShot(0, lambda: sb.setValue(pos))
+        tm.timeout.connect(step)
+        tm.start()
+
+        def done2(res, err):
+            tm.stop()
+            done(res, err)
+        self.run(lambda: self._thread_images(tid), done2)
 
     def open_thread(self, tid, subject=""):
         if tid != self.cur:
