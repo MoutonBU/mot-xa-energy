@@ -2454,6 +2454,7 @@ def mail_fix_images(body, doc, inline, remote_ok, maxw=700):
 
 _RD_OPEN = re.compile(r"""(?is)<(td|table|div|span)\b[^>]*?border-radius[^>]*>""")
 _RD_RES = {}
+_RD_N = [0]
 
 
 def _css(style, name):
@@ -2475,8 +2476,11 @@ def _rd_color(v):
 
 def _rd_corner(doc, r, fill, line, bw, pos):
     """One rounded corner as a picture: fill colour inside, line colour as the border, transparent outside."""
-    key = "mrc:///%s_%d_%s_%s_%d_%s" % (fill.name(QColor.NameFormat.HexArgb) if fill else "n", r, line.name() if line else "n", pos, bw, id(doc))
+    key = "mrc:///%s_%d_%s_%s_%d" % (fill.name(QColor.NameFormat.HexArgb) if fill else "n", r, line.name() if line else "n", pos, bw)
+    if len(_RD_RES) > 300:
+        _RD_RES.clear()
     if key in _RD_RES:
+        doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(key), _RD_RES[key])      # every document gets it (a new document can sit where a closed one was: remembering "already added" left it without)
         return key
     k = max(2, int(math.ceil(_dpr())))
     im = QPixmap(2 * r * k, 2 * r * k)
@@ -2498,7 +2502,7 @@ def _rd_corner(doc, r, fill, line, bw, pos):
     oy = 0 if pos[0] == "t" else r * k
     q = im.copy(ox, oy, r * k, r * k)
     doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(key), q)
-    _RD_RES[key] = 1
+    _RD_RES[key] = q
     return key
 
 
@@ -2601,8 +2605,8 @@ def mail_round(body, doc):
             pp.setPen(_rd_color(_css(style, "color")) or QColor("#ffffff"))
             pp.drawText(0, 0, w * k, h * k, int(Qt.AlignmentFlag.AlignCenter), txt)
             pp.end()
-            key = "mrc:///pill%d%s" % (len(_RD_RES), id(doc))
-            _RD_RES[key] = 1
+            _RD_N[0] += 1
+            key = "mrc:///pill%d_%d" % (_RD_N[0], id(doc))
             doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(key), im)
             body = body[:m.start()] + '<img src="%s" width="%d" height="%d">' % (key, w, h) + body[end[1]:]
             continue
@@ -5019,6 +5023,8 @@ class MailPage(_QW):
         self.thread_lay = _VB(self.thread_host)
         self.thread_lay.setContentsMargins(0, 0, 8, 0)
         self.sa.setWidget(self.thread_host)
+        self._sa_vp = self.sa.viewport()
+        self.sa.viewport().installEventFilter(self)
         rv.addWidget(self.sa, 1)
         self.stack.addWidget(rp)
         root.addWidget(self.main, 1)
@@ -5935,6 +5941,13 @@ class MailPage(_QW):
         self.update_bulk()
 
     def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Resize and obj is getattr(self, "_sa_vp", None) and getattr(self, "msgs", None) and self.stack.currentIndex() == 1:
+            t_ = self.__dict__.get("_vrt")
+            if t_ is None:
+                t_ = self._vrt = QTimer(self)
+                t_.setSingleShot(True)
+                t_.timeout.connect(self._settle_check)
+            t_.start(60)                                         # the page got its real width: if the email was drawn for another one, it is drawn again
         if obj is self.side.viewport() and ev.type() == QEvent.Type.MouseButtonPress and ev.button() == Qt.MouseButton.LeftButton:
             it = self.side.itemAt(ev.position().toPoint())
             info = it.data(Qt.ItemDataRole.UserRole + 3) if it else None
@@ -7267,10 +7280,10 @@ class MailPage(_QW):
 
         def work():
             out = self._fetch_thread(tid)
-            if len(self._tpend.get(tid) or ()) <= 6:                 # a few pictures (a logo): given a moment to come with the text, so the email is drawn once and does not jump
+            if len(self._tpend.get(tid) or ()) <= 40:                # the pictures of an ordinary email (a signature, a pasted picture): given a moment to come with the text, so it is drawn once, finished
                 _w = _th.Thread(target=lambda: self._thread_images(tid), daemon=True)
                 _w.start()
-                _w.join(0.7)                                         # slower than that: the text goes first and the pictures follow
+                _w.join(1.3)                                         # slower than that: the text goes first and the pictures follow
             return out
 
         _t_open = _time.time()
@@ -7305,6 +7318,20 @@ class MailPage(_QW):
         finally:
             self.thread_host.setUpdatesEnabled(True)
             QTimer.singleShot(0, self._refit_all)
+            for ms_ in (30, 250):
+                QTimer.singleShot(ms_, self._settle_check)
+
+    def _settle_check(self):
+        """The first time a conversation is opened the page may not have its real width yet when the email is drawn (it is laid out a moment later), and the email,
+        its pictures and the signature are then made for the wrong width. Once the width is known they are drawn again for it."""
+        if self.stack.currentIndex() != 1 or not getattr(self, "msgs", None):
+            return
+        if abs(self.sa.viewport().width() - getattr(self, "_rw", 0)) > 16:
+            sb = self.sa.verticalScrollBar()
+            pos = sb.value()
+            self._clear_thread()
+            self._render_thread()
+            QTimer.singleShot(0, lambda: sb.setValue(pos))
 
     def _show_quote(self, mid):
         self._qopen.add(mid)

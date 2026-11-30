@@ -339,3 +339,10 @@ inl = {}
 mp._raw_fill("MX", inl, ["ii_a", "ii_b", "ii_c", "ii_d", "ii_e"], "", "", ["mcpsig0", "ii_a", "ii_b", "ii_c", "ii_d", "ii_e"])
 assert "ii_d" not in inl and "ii_e" not in inl and not any(v == b"\x89PNGsig" for v in inl.values()), inl.keys()      # fewer pictures than references: nothing is guessed
 print("ok quote pictures with changed names")
+# a document that sits where a closed one was still gets the rounded corners
+from PySide6.QtGui import QTextDocument as _TD
+from PySide6.QtCore import QUrl as _QU
+d1 = _TD(); k1 = U._rd_corner(d1, 8, U.QColor("#ff0000"), None, 0, "tl")
+d2 = _TD(); k2 = U._rd_corner(d2, 8, U.QColor("#ff0000"), None, 0, "tl")
+assert k1 == k2 and not d2.resource(_TD.ResourceType.ImageResource, _QU(k2)).isNull(), "corner missing in the second document"
+print("ok rounded corners in every document")
