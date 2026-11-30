@@ -6681,7 +6681,7 @@ class MailPage(_QW):
             left = [r for r in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "") if r.lower() not in {k for ks in keysof for k in ks}]
             left = list(dict.fromkeys(x.lower() for x in left))
             for i_, a in enumerate(atts):                              # a reference nothing answers to by name: the pictures the page does not name take it, in order
-                if left and not keysof[i_] and (a["mime"].startswith("image/") or self._is_pic(a)):
+                if left and not keysof[i_] and not a["cid"] and not a.get("xid") and (a["mime"].startswith("image/") or self._is_pic(a)):
                     keysof[i_] = [left.pop(0)]
             for a, keys in zip(atts, keysof):                         # the name the page uses for it, even when the sender wrote it differently
                 if keys:
@@ -6777,8 +6777,10 @@ class MailPage(_QW):
             else:
                 left.append(r)
         for r in left:
-            if pics:
-                inline[r] = pics.pop(0)[2]
+            nid = next((x for x in pics if not x[0]), None)         # only a picture with no Content-ID of its own can stand in for a reference nothing answers to
+            if nid:
+                pics.remove(nid)
+                inline[r] = nid[2]
         self._diag("Mail picture fallback for message %s: %d references, %d picture(s) found in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics) + len(refs) - len(left) + len(left), len([r for r in refs if r not in inline])))
         return True
 
@@ -6933,24 +6935,16 @@ class MailPage(_QW):
                     t_[0].pop("_done", None)
                     again.append(t_)
             if not again or not hit_:
+                rs = getattr(self, "_rstate", None)                # the pictures may have come in between the drawing and this check: then draw again
+                if rs and rs[0] == tid and (rs[1] != self._tprog.get(tid, 0) or rs[2]):
+                    self._redraw_images(tid)
                 return
             self._tpend[tid] = again
 
         def done(res, err):
-            if err or not res or tid != self.cur or self.stack.currentIndex() != 1:
-                return
-            hit = self._topen.get(tid)
-            if not hit:
-                return
-            sb = self.sa.verticalScrollBar()
-            pos = sb.value()
-            self.thread_view, self.msgs = hit[1]
-            self._clear_thread()
-            self._render_thread()
-            QTimer.singleShot(0, lambda: sb.setValue(pos))
-        if not hasattr(self, "_tprog"):
-            self._tprog = {}
-        seen = [self._tprog.get(tid, 0)]
+            self._redraw_images(tid)                                 # whatever came back, the screen is drawn once more with what is there now
+        rs0 = getattr(self, "_rstate", None)
+        seen = [rs0[1] if rs0 and rs0[0] == tid else -1]
         tm = QTimer(self)
         tm.setInterval(300)
 
@@ -6961,14 +6955,7 @@ class MailPage(_QW):
             n = self._tprog.get(tid, 0)
             if n != seen[0]:
                 seen[0] = n
-                hit = self._topen.get(tid)
-                if hit:
-                    sb = self.sa.verticalScrollBar()
-                    pos = sb.value()
-                    self.thread_view, self.msgs = hit[1]
-                    self._clear_thread()
-                    self._render_thread()
-                    QTimer.singleShot(0, lambda: sb.setValue(pos))
+                self._redraw_images(tid)
         tm.timeout.connect(step)
         tm.start()
 
@@ -7047,7 +7034,23 @@ class MailPage(_QW):
         for b in self.thread_host.findChildren(_AutoBrowser):
             b._fit()
 
+    def _redraw_images(self, tid):
+        """Draw the open email again (same place in the page) with the pictures that have arrived since it was drawn."""
+        if tid != self.cur or self.stack.currentIndex() != 1:
+            return
+        hit = self._topen.get(tid)
+        if not hit:
+            return
+        sb = self.sa.verticalScrollBar()
+        pos = sb.value()
+        self.thread_view, self.msgs = hit[1]
+        self._clear_thread()
+        self._render_thread()
+        QTimer.singleShot(0, lambda: sb.setValue(pos))
+
     def _render_thread2(self):
+        lk_ = self._tlock.get("img:" + str(self.cur))
+        self._rstate = (self.cur, self._tprog.get(self.cur, 0), bool(self._tpend.get(self.cur)) or bool(lk_ and lk_.locked()))     # what the screen is drawn with
         self._rw = self.sa.viewport().width()
         bg, fg, mute, line = self.colors()
         n = len(self.msgs)
@@ -7486,6 +7489,18 @@ class MailPage(_QW):
 
     def _reply(self, kind):
         if not getattr(self, "msgs", None):
+            return
+        lk_ = self._tlock.get("img:" + str(self.cur))
+        if (self._tpend.get(self.cur) or (lk_ and lk_.locked())) and not getattr(self, "_reply_wait", False):
+            self._reply_wait = True                                  # the quoted pictures must be in before the reply is made, or they would be missing from what is sent
+            self.say("Getting the pictures of this email first...")
+            tid_ = self.cur
+
+            def again(res, err):
+                self._reply_wait = False
+                self.say("")
+                self._reply(kind)
+            self.run(lambda: self._thread_images(tid_), again)
             return
         m, html, plain, atts, inline = self.msgs[-1]
         subj = mail_header(m, "Subject")

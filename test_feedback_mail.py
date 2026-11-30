@@ -164,3 +164,23 @@ t = body._image_cursor(QPoint(r.left() + 20, r.top() + 10))
 t.removeSelectedText()
 assert "￼" not in body.toPlainText() and 'src="pasted1.png"' not in body.toHtml()
 print("ok compose picture")
+# the real log's case: a picture with its own id is not given to a reference nothing answers to
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
+PARTS = [{"mimeType": "image/jpeg", "filename": "signature0.jpg", "headers": [{"name": "Content-ID", "value": "<mcpsig0>"}], "body": {"attachmentId": "S0", "size": 500}},
+         {"mimeType": "image/png", "filename": "mcppaste-pasted1.png", "headers": [{"name": "Content-ID", "value": "<mcppaste-pasted1>"}], "body": {"attachmentId": "P1", "size": 500}}]
+mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: thread(PARTS, '<img src="cid:mcppaste-pasted1"><div class="gmail_quote"><img src="cid:ii_gone"></div>') if not (params and params.get("format") == "raw") else {"raw": base64.urlsafe_b64encode(b"Subject: x\r\n\r\nhi").decode()}
+mo2.gmail_bytes = lambda S_, path, timeout=60: png if path.endswith("P1") else b"SIG"
+r = mp._fetch_thread2("TS"); mp._thread_images("TS")
+inl = r[1][0][4]
+assert inl.get("mcppaste-pasted1") == png and "ii_gone" not in inl and inl.get("_done"), inl.keys()
+# the screen is drawn again when pictures arrived after it was drawn (the race)
+mp._topen["TS"] = (time.time(), r); mp.cur = "TS"; mp.stack.setCurrentIndex(1)
+mp.thread_view, mp.msgs = r; mp._clear_thread(); mp._render_thread()
+mp._rstate = ("TS", -5, True)
+drawn = []
+orig_redraw = mp._redraw_images
+mp._redraw_images = lambda tid: drawn.append(tid)
+mp._later_images("TS")
+assert drawn == ["TS"], drawn
+mp._redraw_images = orig_redraw
+print("ok race + sig")
