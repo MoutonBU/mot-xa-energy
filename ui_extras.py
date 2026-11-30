@@ -4294,7 +4294,15 @@ class MailCompose(_QD):
             self.status.setText("")
 
     def _attach(self):
-        fs, _ = _QFD.getOpenFileNames(self, "Attach files")
+        start = ""
+        try:                                                        # starts in the open project's documents, when it has them
+            import project_docs as _pd
+            h_ = self.page.host
+            r_ = _pd.root_for(h_, self.page.get_M().SETTINGS) if getattr(h_, "current_file", None) else ""
+            start = r_ if r_ and os.path.isdir(r_) else ""
+        except Exception:
+            start = ""
+        fs, _ = _QFD.getOpenFileNames(self, "Attach files", start)
         if fs:
             self.files += fs
             self.att_lbl.setText("Attached: " + ", ".join(os.path.basename(f) for f in self.files))
@@ -8443,6 +8451,8 @@ class MailPage(_QW):
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def _save_all(self, mid, files):
+        if self._proj_save(mid, files):
+            return
         start = self.S.get("mail_save_dir") or os.path.join(os.path.expanduser("~"), "Downloads")
         dest = _QFD.getExistingDirectory(self, "Save all attachments to", start)
         if not dest:
@@ -8492,7 +8502,57 @@ class MailPage(_QW):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(dest))
         self.run(work, done)
 
+    def _proj_save(self, mid, files):
+        """When a project is open: save the attachment(s) into one of its document folders. True when handled (saved or menu closed)."""
+        try:
+            import project_docs as _pd
+            r = _pd.pick_folder(self.host, self.get_M(), self, files[0]["name"], len(files))
+        except Exception:
+            return False
+        if r is None or r == "other":
+            return False
+        if r is False:
+            return True
+        root, folder, date_on = r
+        self.say("Saving into the project documents...")
+
+        def work():
+            saved, errs = [], []
+            for a in files:
+                try:
+                    saved.append(_pd.write_bytes(root, folder, a["name"], self._att_bytes(mid, a), date_on))
+                except Exception as e:
+                    errs.append("%s: %s" % (a["name"], e))
+            return saved, errs
+
+        def done(res, err):
+            if err:
+                self.say(err, True)
+                return
+            saved, errs = res
+            self.say("Saved %d file%s into %s%s" % (len(saved), "" if len(saved) == 1 else "s", folder, ("  (" + errs[0] + ")") if errs else ""), bool(errs))
+            if saved:
+                try:
+                    self.host.toast("Saved into the project documents: " + folder, "Show",
+                                    lambda d=os.path.dirname(saved[0]): QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
+                except Exception:
+                    pass
+        self.run(work, done)
+        return True
+
+    def compose_with(self, paths):
+        """A new email with these files attached (from Project documents)."""
+        d = MailCompose(self)
+        d.files += list(paths)
+        try:
+            d.att_lbl.setText("Attached: " + ", ".join(os.path.basename(f) for f in d.files))
+        except Exception:
+            pass
+        d.exec()
+
     def _save_attachment(self, mid, a):
+        if self._proj_save(mid, [a]):
+            return
         dest, _ = _QFD.getSaveFileName(self, "Save attachment", os.path.join(os.path.expanduser("~"), "Downloads", a["name"]))
         if not dest:
             return

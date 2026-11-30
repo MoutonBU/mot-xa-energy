@@ -10070,6 +10070,11 @@ class MainWindow(QMainWindow):
             undo_delete.install(self, sys.modules[__name__])
         except Exception:
             pass
+        for _mod in ("project_docs", "feel"):                       # Project documents (File menu, Ctrl+Shift+D); calmer notes and a window that remembers its place
+            try:
+                __import__(_mod).install(self, sys.modules[__name__])
+            except Exception:
+                pass
         try:
             for a_ in self.menuBar().actions():
                 if a_.text() == "File":
@@ -11854,6 +11859,7 @@ class MainWindow(QMainWindow):
         self.simple_act = add(vm, "Simple view: hide technical settings" + ("   \u2713" if SETTINGS.get("simple_view", True) else ""), self.toggle_simple_view)
         add(vm, "Colours - make it yours..." + ("   \u2713" if _UT.ACTIVE[0] is not None else ""), self.colours_dialog)
         add(vm, "Text and screen size...", lambda: __import__("text_size").open_dialog(self))
+        _fa = add(vm, __import__("feel").menu_text(sys.modules[__name__]), lambda: __import__("feel").toggle_toasts(self, sys.modules[__name__], _fa))
         m.addSeparator()
         add(m, "Release notes...", self.show_release_notes)
         add(m, "Report a bug or request a feature...", self.send_feedback)
@@ -23774,6 +23780,12 @@ def main():
     except Exception:
         win.resize(1280, 780)
     av = sys.argv[1:]
+    if "--geom" not in av:
+        try:
+            import feel
+            feel.restore_geometry(win, SETTINGS)                      # the same place and size as last time
+        except Exception:
+            pass
     restoring = "--restore" in av or "--after-update" in av
     if "--ready" in av:
         win.setWindowOpacity(0.0)            # a reload: stay invisible until the window is fully built and in place

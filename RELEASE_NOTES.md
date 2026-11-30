@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.476
+Current version: 1.86.477
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Project documents, and a calmer program (1.86.477).** (1) File > Project documents (Ctrl+Shift+D): every file of the job in one place: title deed and SG diagram, survey, drawings, council, engineers, client letters, photos, quotes, orders and invoices. Drag files onto it and they are copied in (it suggests the right folder); search, open, rename, move, email or remove them (with Undo). It is a normal Windows folder next to the project file, or point it at your existing job folder. In Mail, saving an attachment while a project is open offers that project's folders, and Attach starts there. (2) Short notes such as 'Pick one floor first' now appear at the bottom of the window and go away by themselves, instead of a pop-up to click away (warnings and questions stay pop-ups; switch it off under Appearance). (3) The window opens where you left it, at the same size.
 - **Faster updates (1.86.476).** Behind the scenes only: the update builder was comparing every version against a very old installer, so it asked for a full installer each time (about 5 minutes) instead of a quick code update (about 1 minute). It now compares against the latest installer (1.86.475).
 - **Projects: hours per project (1.86.475).** Open a project on the board: under its to-dos you can now log the time you spent (date, hours, what you did) or press 'Start timer' and stop it when you are done (the timer keeps running if the program closes; an orange button on the toolbar shows it and stops it; a timer left running for more than 10 hours asks how long it really was). Each card shows the total time, the project window shows who spent how long, and the new 'Hours' button on the toolbar totals every project per person for this week, last week, this month, last month, this year or everything, and saves it for Excel. Once for the whole office: in a project window press 'Copy the set-up SQL', paste it in Supabase > SQL editor and press Run (until then the program says so).
 - **Tidy-up (1.86.474).** Behind the scenes only, nothing changes on screen: about 150 lines of program code that were never used are gone (8 unused functions, a duplicate helper, 25 unused imports).
