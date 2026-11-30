@@ -43,6 +43,32 @@ def start_dictation():
     return True
 
 
+class Fold(QWidget):
+    """A heading you click to open or close what is under it, so the drawing below gets the room."""
+
+    def __init__(self, title, body, open_=True):
+        super().__init__()
+        self.title = title
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        self.head = QPushButton()
+        self.head.setFlat(True)
+        self.head.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.head.setStyleSheet("QPushButton{text-align:left;font-weight:700;padding:4px 2px;border:none;background:transparent;}QPushButton:hover{text-decoration:underline;}")
+        self.head.clicked.connect(lambda: self.set_open(not self.body.isVisibleTo(self)))
+        self.body = body
+        v.addWidget(self.head)
+        v.addWidget(body)
+        self.set_open(open_)
+
+    def set_open(self, on, title=None):
+        if title:
+            self.title = title
+        self.body.setVisible(on)
+        self.head.setText(("\u25be " if on else "\u25b8 ") + self.title)
+
+
 class GeneratorPage(QWidget):
     """Request box on top, and below it the whole Detail notes workspace (same tools, catalog, templates, auto note, outputs):
     the generated detail is opened in it with Claude's notes already in the list."""
@@ -57,25 +83,35 @@ class GeneratorPage(QWidget):
         top = QWidget()
         tl = QVBoxLayout(top)
         tl.setContentsMargins(18, 6, 18, 0)
-        tl.setSpacing(6)
+        tl.setSpacing(4)
+        req_body = QWidget()
+        rl = QVBoxLayout(req_body)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(6)
         head = QLabel("Describe the detail you need. Claude draws it below and writes its notes; then use the same tools as in Detail notes "
                       "(click a part to change its spec, the catalog, templates, auto note, outputs).")
         head.setWordWrap(True)
-        tl.addWidget(head)
+        rl.addWidget(head)
         self.box = QPlainTextEdit()
         self.box.setPlaceholderText(HINT)
         self.box.setFixedHeight(84)
-        tl.addWidget(self.box)
+        rl.addWidget(self.box)
         row = FlowLayout(None, 8, 6)
         self.b_dict = QPushButton("Dictate (voice)")
         self.b_dict.setToolTip("Opens Windows voice typing. Speak, and the words appear in the box above.")
-        self.b_go = QPushButton("Draw this detail")
+        self.b_go = QPushButton("Draw with notes")
         self.b_go.setObjectName("accent")
+        self.b_go.setToolTip("Draws the detail and writes its notes as well.")
+        self.b_plain = QPushButton("Draw detail only")
+        self.b_plain.setToolTip("Draws just the detail, without notes. Click a part afterwards to choose what to note, or press 'Add the notes' / 'Auto note everything'.")
+        self.b_notes = QPushButton("Add the notes")
+        self.b_notes.setToolTip("Puts the notes that were written for this detail onto the drawing you have now.")
+        self.b_notes.setEnabled(False)
         self.b_sample = QPushButton("Show a sample")
         self.b_sample.setToolTip("A cavity wall on a strip footing, drawn without the internet or a key.")
-        for b in (self.b_dict, self.b_go, self.b_sample):
+        for b in (self.b_dict, self.b_go, self.b_plain, self.b_notes, self.b_sample):
             row.addWidget(b)
-        tl.addLayout(row)
+        rl.addLayout(row)
         row2 = FlowLayout(None, 8, 6)                       # the designer's own details: saved ones teach the generator their style
         self.mine = QComboBox()
         self.mine.setMinimumWidth(240)
@@ -86,19 +122,29 @@ class GeneratorPage(QWidget):
         self.b_del = QPushButton("Delete it")
         for w in (self.b_save, QLabel("My details"), self.mine, self.b_open, self.b_del):
             row2.addWidget(w)
-        tl.addLayout(row2)
-        from ui_extras import EmptyCard
-        self.mine_card = EmptyCard("No saved details yet", "Draw a detail you like, press \"Save as my detail\", and the generator learns to draw like you.")
-        tl.addWidget(self.mine_card)
+        mine_body = QWidget()
+        ml = QVBoxLayout(mine_body)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.addLayout(row2)
+        self.mine_hint = QLabel("Nothing saved yet. Draw a detail you like and press \"Save as my detail\": the generator then learns to draw like you.")
+        self.mine_hint.setWordWrap(True)
+        ml.addWidget(self.mine_hint)
+        self.fold_mine = Fold("My saved details", mine_body, False)
         self._last = None
         self.refresh_mine()
+        self.fold_req = Fold("Describe the detail (click to close or open)", req_body, True)
+        tl.addWidget(self.fold_req)
+        tl.addWidget(self.fold_mine)
         self.status = QLabel("")
         self.status.setWordWrap(True)
+        self.status.setMaximumHeight(46)
         tl.addWidget(self.status)
         v.addWidget(top)
         v.addWidget(notes_win, 1)
         self.b_dict.clicked.connect(self.dictate)
-        self.b_go.clicked.connect(self.draw)
+        self.b_go.clicked.connect(lambda: self.draw(True))
+        self.b_plain.clicked.connect(lambda: self.draw(False))
+        self.b_notes.clicked.connect(self.add_notes)
         self.b_sample.clicked.connect(self.sample)
         self.b_save.clicked.connect(self.save_mine)
         self.b_open.clicked.connect(self.open_mine)
@@ -114,8 +160,9 @@ class GeneratorPage(QWidget):
             i = self.mine.findText(pick)
             if i >= 0:
                 self.mine.setCurrentIndex(i)
-        if hasattr(self, "mine_card"):
-            self.mine_card.setVisible(not lib)
+        if hasattr(self, "mine_hint"):
+            self.mine_hint.setVisible(not lib)
+            self.fold_mine.set_open(self.fold_mine.body.isVisibleTo(self), "My saved details (%d)" % len(lib))
         self.b_open.setEnabled(bool(lib))
         self.b_del.setEnabled(bool(lib))
         return lib
@@ -154,7 +201,7 @@ class GeneratorPage(QWidget):
     def say(self, t):
         self.status.setText(t)
 
-    def draw(self):
+    def draw(self, notes=True):
         txt = self.box.toPlainText().strip()
         if not txt:
             self.say("Type or dictate what you want drawn first.")
@@ -169,25 +216,28 @@ class GeneratorPage(QWidget):
             return
         model = gen.api_model()
         self.b_go.setEnabled(False)
+        self.b_plain.setEnabled(False)
         self.say("Drawing...")
         self._job = _Job(lambda: gen.generate(txt, key, model))
-        self._job.done.connect(lambda res, t=txt: self._drawn(res, t))
+        self._job.done.connect(lambda res, t=txt, n=notes: self._drawn(res, t, n))
         self._job.fail.connect(self._failed)
         self._job.start()
 
     def sample(self):
-        self._drawn(gen.clean_spec(gen.SAMPLE_SPEC))
+        self._drawn(gen.clean_spec(gen.SAMPLE_SPEC), "", True)
 
     def _failed(self, msg):
         self.b_go.setEnabled(True)
+        self.b_plain.setEnabled(True)
         self.say(msg)
 
-    def _drawn(self, res, request=""):
+    def _drawn(self, res, request="", notes=True):
         import re
         import time
         import json
         import mot_detail_notes_app as dn
         self.b_go.setEnabled(True)
+        self.b_plain.setEnabled(True)
         spec, problems = res
         self._last = (request, spec)
         self.b_save.setEnabled(True)
@@ -197,15 +247,34 @@ class GeneratorPage(QWidget):
             dn.OUT_DIR.mkdir(parents=True, exist_ok=True)
             specs = gen.geometry_for_notes(spec, str(dxf))
             self.win.src = dxf
-            Path(self.win.edits_path()).write_text(json.dumps({"elements": [], "overrides": {}, "specs": specs}), encoding="utf-8")
+            self._held = (str(dxf), specs)
+            Path(self.win.edits_path()).write_text(json.dumps({"elements": [], "overrides": {}, "specs": specs if notes else {}}), encoding="utf-8")
             self.win.open_file(str(dxf))
+            self.b_notes.setEnabled(not notes and bool(specs))
         except Exception as ex:
             self.say("The drawing could not be made: %s" % ex)
             return
-        msg = "%s: %d shapes, %d notes (open in the workspace below)." % (spec["title"], len(spec["shapes"]), len(specs))
+        msg = "%s: %d shapes, %s (open in the workspace below)." % (spec["title"], len(spec["shapes"]), ("%d notes" % len(specs)) if notes else "drawn without notes. Click a part to choose what to note, or press 'Add the notes'")
         if spec["assumptions"]:
             msg += "  Assumed: " + " ".join(spec["assumptions"])
         if problems:
             msg += "  Left out: " + "; ".join(problems)
         msg += "  Check every size and note against SANS and your Engineer before issuing."
         self.say(msg)
+        self.status.setToolTip(msg)
+        self.fold_req.set_open(False, "Describe the detail (closed to give the drawing room: click to open)")
+
+    def add_notes(self):
+        """The notes written for the detail drawn without notes: put them on the drawing now open."""
+        import json
+        held = getattr(self, "_held", None)
+        if not held:
+            return
+        dxf, specs = held
+        try:
+            Path(self.win.edits_path()).write_text(json.dumps({"elements": [], "overrides": {}, "specs": specs}), encoding="utf-8")
+            self.win.open_file(dxf)
+            self.b_notes.setEnabled(False)
+            self.say("Notes added (%d). Click any part to change its spec, or press 'Auto note everything' for the rest." % len(specs))
+        except Exception as ex:
+            self.say("The notes could not be added: %s" % ex)

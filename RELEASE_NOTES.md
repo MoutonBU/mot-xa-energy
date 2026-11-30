@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.463
+Current version: 1.86.464
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Detail generator: room to work, and draw with or without notes (1.86.464).** The request box and 'My saved details' are now folds you click to open or close (the big 'No saved details yet' card is gone; the saved ones sit in a closed fold with their count). After a detail is drawn the request folds away so the drawing and its tools below get the whole screen; click the heading to bring it back. Three ways to draw: 'Draw with notes', 'Draw detail only' (just the shapes: then click any part and choose its spec, or press 'Auto note everything') and 'Add the notes' (puts the notes that were written for it on the drawing you have). Typing or 'Dictate (voice)' work as before.
 - **Quick start for Coverage & FAR (1.86.463).** On the first step there is a '✚ Quick start' button: the size of the stand, the two limits and one building (footprint and storeys). While you type it says the coverage and FAR and whether you are inside the limits, and 'Use these' fills the tool in.
 - **Quick add for Light & ventilation, clearer tour and ribbon (1.86.462).** New '✚ Quick add' button: choose a room, window or door, fill in two or three boxes (room type and size, or a standard window or door size and how many) and the program sets glazing, openable area and the rest. The Quick tour no longer talks about 'four squares' and points to the guide and right-click help. Ribbon buttons are never cut short any more (no more 'Ad…').
 - **Recommended settings (1.86.461).** Open 'More settings' in any simplified section and there is now '↺ Use the recommended settings': one click puts every technical setting of that section back to the value the program recommends. A new user never has to touch them, and nobody can get lost in them.
