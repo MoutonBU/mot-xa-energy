@@ -31,10 +31,38 @@ FIX_SYSTEM = ("You are a careful proof-reader for business emails written by a S
               "Never change names, numbers, addresses, dates or technical terms. Reply with the corrected text only, nothing else.")
 
 
-def fix_text(text):
-    out = _mod().ai_request(text, max_tokens=2000, system=FIX_SYSTEM, model=_fast_model()).strip()
+_KEEP = "Keep names, numbers, addresses, dates and technical terms exactly. Keep the line breaks. Reply with the resulting text only, nothing else."
+MODES = {
+    "fix": ("Fix spelling and grammar", FIX_SYSTEM),
+    "af": ("Translate to Afrikaans", "Translate this business email into natural, everyday South African Afrikaans (not stiff or word for word). " + _KEEP),
+    "en": ("Translate to English", "Translate this business email into natural, plain South African English. " + _KEEP),
+    "human": ("Sound less like AI", "Rewrite this email so it sounds like a real, busy person wrote it: plain words, short sentences, no filler or stock phrases, no long dashes, no "
+              "'I hope this finds you well', no 'delve', 'leverage' or 'seamless', no lists unless needed. Keep the meaning and the language it is written in. " + _KEEP),
+    "short": ("Make it shorter", "Make this email shorter and to the point without losing any request, date or number. Keep the language and tone. " + _KEEP),
+    "formal": ("More formal", "Make this email more formal and professional. Keep the language. " + _KEEP),
+    "friendly": ("Friendlier", "Make this email warmer and friendlier but still professional. Keep the language. " + _KEEP),
+}
+OFFLINE = ("af", "en", "human")                  # what works without the internet
+
+
+def run(mode, text):
+    out = _mod().ai_request(text, max_tokens=2500, system=MODES[mode][1], model=_fast_model()).strip()
     out = re.sub(r"^```\w*\n|\n```$", "", out).strip()
     return out or text
+
+
+def fix_text(text):
+    return run("fix", text)
+
+
+def run_offline(mode, text):
+    """(text, note) without the internet: stock phrases out for 'human'; standard email wording for the translations."""
+    import help_write as HW
+    if mode == "human":
+        return HW.humanize(text), "Offline clean-up: AI-sounding phrases, long dashes and stacked exclamation marks were taken out. Turn Online on for a full rewrite."
+    out, left, total = HW.translate(text, mode)
+    note = "Offline translation covers standard email wording only. %d of %d sentences were translated; the other %d are left as you wrote them. Turn Online on and Claude translates everything." % (total - left, total, left)
+    return out, note
 
 
 def diff_html(a, b, esc=lambda s: s):

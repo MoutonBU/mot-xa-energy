@@ -3113,9 +3113,21 @@ def online_rooms(images, known_tags=None):
 
 load_settings()
 try:
+    _n_boots = int(SETTINGS.get("ui_theme_boots") or 0)
+    if SETTINGS.get("ui_theme") and _n_boots >= 4:       # the program did not stay open 30 seconds four starts in a row with a chosen look: go back to the original, never lock anyone out
+        SETTINGS.pop("ui_theme", None)
+        SETTINGS["ui_theme_notice"] = True
+        _n_boots = 0
+    if SETTINGS.get("ui_theme"):
+        SETTINGS["ui_theme_boots"] = _n_boots + 1
+        save_settings()
     _UT.activate(SETTINGS)                              # the chosen colours (the original black, white and red unless the person changed them)
 except Exception:
-    pass
+    try:
+        SETTINGS.pop("ui_theme", None)
+        _UT.activate(SETTINGS)
+    except Exception:
+        pass
 
 from PySide6 import QtWidgets as _QtW
 
@@ -4387,6 +4399,7 @@ YELLOW = QColor(255, 190, 80, 70)   # soft amber glass tint for cells to double-
 # Vector icon set (24 x 24 line icons). Drawn from SVG, so they stay sharp at any size.
 # ---------------------------------------------------------------------------
 ICON_SVG = {
+    "chat": '<path d="M4 4.5h16a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5h-8.2L7 20.5V17H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5z"/><path d="M7.5 9.5h9M7.5 12.5h5.5"/>',
     "home": '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5.5h4V20"/>',
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>',
     "sunset": '<path d="M3 18h18"/><path d="M7 18a5 5 0 0 1 10 0"/><path d="M12 6.5V10M4.9 11l1.8 1.8M19.1 11l-1.8 1.8M2.5 15.5h2M19.5 15.5h2"/><path d="m10 4.5 2 2 2-2"/><path d="M8 21.5h8"/>',
@@ -4450,6 +4463,9 @@ ICON_SVG = {
 
 
 def icon_svg(name, color="#eceef0", stroke=1.8):
+    if _UT.ACTIVE[0] is not None:                       # the icons the person swapped or made finer or bolder (Appearance > Colours > Icons)
+        name = _UT.ICON_ALIAS.get(name, name)
+        stroke = stroke * _UT.ICON_WEIGHT[0]
     if color == "#eceef0" and light():
         color = "#2a2e34"
     body = ICON_SVG.get(name, ICON_SVG["info"]).replace("currentColor", color)
@@ -13535,6 +13551,7 @@ class MainWindow(QMainWindow):
         """Choose the accent colour, the warmth of the background and the colour of each tool; the original MCP look is locked and one click away."""
         d = _UT.ThemeDialog(self, SETTINGS, None)
         if d.exec() and d.save():
+            SETTINGS["ui_theme_boots"] = 0
             save_settings()
             self.restart_app(seamless=True)
 
@@ -13637,6 +13654,15 @@ class MainWindow(QMainWindow):
     def _add_help_bubble(self):
         """The little ? guide in the corner (can be hidden in Settings: help_bubble off)."""
         try:
+            def _stable():
+                if SETTINGS.get("ui_theme_boots"):
+                    SETTINGS["ui_theme_boots"] = 0
+                    save_settings()
+            QTimer.singleShot(30000, _stable)
+            if SETTINGS.pop("ui_theme_notice", None):
+                save_settings()
+                QMessageBox.information(self, APP_NAME, "The program closed unexpectedly several times while your chosen colours were on, so it went back to the original MCP look. "
+                                                       "You can try again from Appearance > Colours.")
             if SETTINGS.get("help_bubble", True):
                 import help_chat
                 self._help = help_chat.HelpBubble(self)
@@ -22624,7 +22650,7 @@ class GlassBackground(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
         if studio():
-            p.fillRect(self.rect(), QColor("#f1f2f4" if light() else "#16171a"))
+            p.fillRect(self.rect(), QColor("#f1f2f4" if light() else _UT.paint("#16171a")))
             return
         g = QLinearGradient(0, 0, w, h)
         g.setColorAt(0.0, QColor(10, 10, 13))
@@ -22660,8 +22686,8 @@ class GlassCard(QFrame):
             r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
             path = QPainterPath()
             path.addRoundedRect(r, 14, 14)
-            p.fillPath(path, QColor("#ffffff" if light() else "#1f2125"))
-            p.setPen(QPen(QColor("#d0d4da" if light() else "#34383e"), 1.2))
+            p.fillPath(path, QColor("#ffffff" if light() else _UT.paint("#1f2125")))
+            p.setPen(QPen(QColor("#d0d4da" if light() else _UT.paint("#34383e")), 1.2))
             p.drawPath(path)
             return
         r = QRectF(self.rect()).adjusted(3, 3, -3, -3)

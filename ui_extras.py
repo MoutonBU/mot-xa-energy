@@ -4034,9 +4034,9 @@ class MailCompose(_QD):
         self.sig.toggled.connect(self.sig_pick.setEnabled)
         bar.addWidget(self.sig_pick)
         bar.addWidget(self.sig_edit)
-        self.ai_btn = _QPB("Improve with Claude")
-        self.ai_btn.setToolTip("Claude proof-reads what you typed (spelling and grammar only). You see every change and accept or cancel. Needs Online and your key in Settings.")
-        self.ai_btn.clicked.connect(self._ai_fix)
+        self.ai_btn = _QPB("Writing  \u25be")
+        self.ai_btn.setToolTip("Fix spelling and grammar, translate to Afrikaans or English, make it sound less like AI, shorter, more formal or friendlier. You see every change before it is used.")
+        self.ai_btn.clicked.connect(self._ai_menu)
         self._ai_done.connect(self._ai_finish)
         bar.addWidget(self.ai_btn)
         bar.addStretch(1)
@@ -4184,18 +4184,35 @@ class MailCompose(_QD):
             self._attach()
         return b.clickedButton() is anyway
 
-    def _ai_fix(self):
+    def _ai_menu(self):
         import ai_helper as _AH
-        if not _AH.available():
-            self.status.setText("Turn Online on and add your key in Settings first: this uses your own Claude (or OpenAI) key.")
-            return
+        m = _QMenu(self)
+        on = _AH.available()
+        for k, (label, _s) in _AH.MODES.items():
+            offline = k in _AH.OFFLINE
+            a = m.addAction(label + ("" if on else ("   (works offline, standard wording)" if k in ("af", "en") else "   (works offline)" if offline else "   (needs Online)")))
+            a.setEnabled(on or offline)
+            a.triggered.connect(lambda _=False, k=k: self._ai_fix(k))
+        m.exec(self.ai_btn.mapToGlobal(self.ai_btn.rect().bottomLeft()))
+
+    def _ai_fix(self, mode="fix"):
+        import ai_helper as _AH
         text = self.body.toPlainText().strip()
         if not text:
             self.status.setText("Type something first.")
             return
+        self._ai_mode, self._ai_note = mode, ""
+        if not _AH.available():
+            if mode not in _AH.OFFLINE:
+                self.status.setText("Turn Online on and add your key in Settings first: this uses your own Claude (or OpenAI) key.")
+                return
+            out, note = _AH.run_offline(mode, text)
+            self._ai_box, self._ai_text, self._ai_note = {"out": out}, text, note
+            self._ai_finish()
+            return
         if not self.S.get("ai_mail_ok"):
             from PySide6.QtWidgets import QMessageBox as _MB
-            if _MB.question(self, "Improve with Claude", "This sends the text you typed (not the quoted email, not attachments) to your AI provider using your own key, to fix spelling and grammar. Continue?") != _MB.StandardButton.Yes:
+            if _MB.question(self, "Writing help", "This sends the text you typed (not the quoted email, not attachments) to your AI provider using your own key. Continue?") != _MB.StandardButton.Yes:
                 return
             self.S["ai_mail_ok"] = True
             try:
@@ -4203,12 +4220,12 @@ class MailCompose(_QD):
             except Exception:
                 pass
         self.ai_btn.setEnabled(False)
-        self.status.setText("Claude is reading it...")
+        self.status.setText("Claude is working on it...")
         box = {}
 
         def work():
             try:
-                box["out"] = _AH.fix_text(text)
+                box["out"] = _AH.run(mode, text)
             except Exception as e:
                 box["err"] = str(e)
             self._ai_done.emit()
@@ -4225,14 +4242,14 @@ class MailCompose(_QD):
             return
         new = box.get("out", "")
         if new.strip() == self._ai_text.strip():
-            self.status.setText("Nothing to fix. It reads well.")
+            self.status.setText("Nothing to change. It reads well." + ((" " + self._ai_note) if self._ai_note else ""))
             return
         self.status.setText("")
         d = _QD(self)
-        d.setWindowTitle("Claude's changes")
+        d.setWindowTitle("Writing help: the changes")
         d.resize(620, 420)
         lv = _VB(d)
-        lv.addWidget(_QL("Red is removed, green is added. Accept to put the corrected text in your email."))
+        lv.addWidget(_QL("Red is removed, green is added. Accept to put this text in your email." + (("\n" + self._ai_note) if self._ai_note else "")))
         tb = QTextBrowser()
         tb.setHtml("<div style='font-size:14px'>%s</div>" % _AH.diff_html(self._ai_text, new, _html.escape))
         lv.addWidget(tb, 1)

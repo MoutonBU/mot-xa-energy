@@ -34,8 +34,8 @@ assert sent["b"]["messages"][0] == {"role": "system", "content": "SYS"} and len(
 S["provider"] = "Claude (Anthropic)"
 print("ok request")
 # offline help notes
-assert HT.find("how do I send an email later")[0][0] == "Sending an email later"
-assert HT.find("change colours")[0][0] == "Changing colours"
+assert HT.find("how do I send an email later")[0][0] == "Mail: send an email later", HT.find("how do I send an email later")
+assert HT.find("change colours")[0][0] == "Colours and icons"
 assert not HT.find("zzzz qqqq")
 # diff
 h = AH.diff_html("We recieve it", "We receive it", lambda s: s)
@@ -45,13 +45,19 @@ M.ai_request = lambda p, **k: "Hello world."
 c = U.MailCompose(mp, to="a@b.com", subject="x")
 c.body.setPlainText("Helo wrld.")
 S["ai_mail_ok"] = True
-U._QD.exec = lambda self: U._QD.DialogCode.Accepted if self.windowTitle().startswith("Claude") else 0
-c._ai_fix()
+U._QD.exec = lambda self: U._QD.DialogCode.Accepted if self.windowTitle().startswith("Writing") else 0
+c._ai_fix("fix")
 assert wait(lambda: c.body.toPlainText() == "Hello world."), c.body.toPlainText()
 print("ok compose fix")
 # not online -> message, nothing sent
 S["online"] = False
-c.body.setPlainText("x"); c._ai_fix(); assert "Online" in c.status.text()
+c.body.setPlainText("x"); c._ai_fix("fix"); assert "Online" in c.status.text()
+# offline: translate and de-AI work without Online; the dialog is accepted by the stub
+c.body.setPlainText("Thank you for your email. Please find the drawings attached.")
+c._ai_fix("af"); assert c.body.toPlainText().startswith("Dankie vir jou e-pos"), c.body.toPlainText()
+c.body.setPlainText("I hope this email finds you well! We utilize robust tools.")
+c._ai_fix("human"); assert "utilize" not in c.body.toPlainText() and "hope" not in c.body.toPlainText(), c.body.toPlainText()
+c.body.setPlainText("x"); c._ai_fix("short"); assert "Online" in c.status.text()
 S["online"] = True
 # chat panel: offline answer, then AI answer
 b = w._help if hasattr(w, "_help") else None
@@ -59,9 +65,18 @@ assert wait(lambda: hasattr(w, "_help")), "bubble"
 p = w._help.panel
 p.ask("how to schedule later")
 assert p.lay.count() >= 3
+p.ask("when was the spell check added")
+txt = p.lay.itemAt(p.lay.count() - 1).widget().text()
+assert "spell" in txt.lower(), txt
+p.ask("where is Costing"); assert "Costing" in p.lay.itemAt(p.lay.count() - 1).widget().text()
+S["online"] = False
+p.ask("translate to Afrikaans: Thank you for your email."); assert "Dankie vir jou e-pos" in p.lay.itemAt(p.lay.count() - 1).widget().text()
+p.ask("zzzz qqqq"); assert "do not have a note" in p.lay.itemAt(p.lay.count() - 1).widget().text()
+n_ = p.lay.count(); p.clear(); assert p.lay.count() == 1 and n_ > 3, (p.lay.count(), n_)
+S["online"] = True
 p.ask("what is the meaning of life in this tool")
 assert wait(lambda: p.busy is None)
 assert p.lay.itemAt(p.lay.count() - 1).widget().text() == "Hello world.", p.lay.itemAt(p.lay.count() - 1).widget().text()
 w.show(); w.resize(900, 600); app.processEvents(); app.processEvents()
-assert w._help.btn.x() == 900 - 56
+assert w._help.btn.x() == 900 - 60
 print("ok chat")
