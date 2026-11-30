@@ -6866,7 +6866,7 @@ class MailPage(_QW):
             if miss_ and not self.S.get("imap_host"):
                 self._diag("Mail picture not matched: message %s references %s; the email's parts are: %s" % (
                     m.get("id"), miss_, [(a_["mime"], a_["name"], a_["cid"], a_.get("xid", ""), a_["size"], bool(a_["id"]), bool(a_["data"])) for a_ in atts]))
-                todo.append((inline, "_raw:" + str(m.get("id")), lambda mid=m.get("id"), r_=miss_, inl=inline: self._raw_fill(mid, inl, r_)))
+                todo.append((inline, "_raw:" + str(m.get("id")), lambda mid=m.get("id"), r_=miss_, inl=inline, t_=tid, sj=mail_header(m, "Subject"): self._raw_fill(mid, inl, r_, t_, sj)))
             if not any(t_[0] is inline for t_ in todo):
                 inline["_done"] = True                                # nothing is on its way for this email: a picture not found is said so, not left as a gap
             res.append((m, html, plain, atts, inline))
@@ -6920,7 +6920,40 @@ class MailPage(_QW):
         except Exception:
             pass
 
-    def _raw_fill(self, mid, inline, refs):
+    def _related_fill(self, tid, subject, inline, refs):
+        """A forward or reply that was sent without the pictures of the email it carries (an older version of this program did that) names pictures its own parts do not have.
+        The email they came from is in the mailbox: it is found by its subject and the pictures are taken from it by their Content-ID."""
+        core = re.sub(r"(?i)^\s*(?:(?:re|fw|fwd|aw|antw|vs|tr)\s*:\s*)+", "", subject or "").strip().replace('"', " ")[:70]
+        if len(core) < 4:
+            return
+        left = {r for r in refs if r not in inline}
+        j = self.mo.gmail_call(self.S, "GET", "threads", {"q": 'subject:"%s"' % core, "maxResults": 12, "includeSpamTrash": "true"}, timeout=40)
+        for t in (j.get("threads") or []):
+            if not left:
+                break
+            if t.get("id") == tid:
+                continue
+            hit_ = self._topen.get(t["id"])
+            th = hit_[1][0] if hit_ else self.mo.gmail_call(self.S, "GET", "threads/" + t["id"], {"format": "full"}, timeout=40)
+            for mm in th.get("messages", []) or []:
+                _h, _p, atts = mail_parts(mm.get("payload"))
+                for a in atts:
+                    ks = [k for k in mail_cid_keys(a, left) if k in left]
+                    if not ks:
+                        continue
+                    if a["data"]:
+                        v = mail_b64(a["data"])
+                    elif a["id"]:
+                        v = self._pcache("messages/%s/attachments/%s" % (mm["id"], a["id"]), lambda p="messages/%s/attachments/%s" % (mm["id"], a["id"]): self.mo.gmail_bytes(self.S, p, 45))
+                    else:
+                        v = None
+                    if v:
+                        for k in ks:
+                            inline[k] = v
+                            left.discard(k)
+        self._diag("Mail pictures looked up in the related emails of '%s': %d found, %d still missing" % (core, len(refs) - len(left), len(left)))
+
+    def _raw_fill(self, mid, inline, refs, tid="", subject=""):
         """Last resort for a picture the email's parts did not give: the whole email is read in one request and the pictures are taken from it by their Content-ID,
         file name or, failing that, in order."""
         import email as _em
@@ -6947,6 +6980,13 @@ class MailPage(_QW):
             if nid:
                 pics.remove(nid)
                 inline[r] = nid[2]
+        if tid and [r for r in refs if r not in inline]:
+            try:
+                self._related_fill(tid, subject, inline, refs)
+            except Exception as e:
+                if str(e) == "busy":
+                    raise
+                self._diag("Mail related lookup failed: %s" % e)
         self._diag("Mail picture fallback for message %s: %d references, %d picture(s) found in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics) + len(refs) - len(left) + len(left), len([r for r in refs if r not in inline])))
         return True
 

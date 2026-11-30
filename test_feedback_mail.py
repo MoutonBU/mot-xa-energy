@@ -272,3 +272,22 @@ _ins = __import__("inspect")
 src = _ins.getsource(U.MailPage._row_menu)
 assert 'addMenu("Move to")' in src and 'add=["INBOX"], remove=["TRASH", "SPAM"]' in src and 'remove=["INBOX"]' in src
 print("ok move menu")
+# a forward sent without its pictures: they are taken from the original email, found by its subject
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
+def grel(S_, m_, path, params=None, body=None, timeout=60):
+    if path == "threads":
+        assert "ABSA" in params["q"] and "FW" not in params["q"], params
+        return {"threads": [{"id": "TF"}, {"id": "TORIG"}]}
+    if path == "threads/TORIG":
+        return {"id": "TORIG", "messages": [{"id": "MO", "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
+            {"mimeType": "text/html", "body": {"data": base64.urlsafe_b64encode(b"<p>x</p>").decode()}},
+            {"mimeType": "image/png", "filename": "image.png", "headers": [{"name": "Content-ID", "value": "<ii_orig1>"}], "body": {"attachmentId": "AO", "size": 500}}]}}]}
+    if params and params.get("format") == "raw":
+        return {"raw": base64.urlsafe_b64encode(b"Subject: x\r\n\r\nhi").decode()}
+    return {"id": "TF", "messages": [{"id": "MF", "labelIds": [], "payload": {"mimeType": "text/html", "headers": [{"name": "Subject", "value": "Re: FW: FW: ABSA Feedback - 2255"}],
+        "body": {"data": base64.urlsafe_b64encode(b'<p>sien aangeheg</p><img src="cid:ii_orig1">').decode()}}}]}
+mo2.gmail_call = grel
+mo2.gmail_bytes = lambda S_, path, timeout=60: png if path.endswith("AO") else b"X"
+r = mp._fetch_thread2("TF"); mp._thread_images("TF")
+assert r[1][0][4].get("ii_orig1") == png, list(r[1][0][4])
+print("ok pictures from the original email")
