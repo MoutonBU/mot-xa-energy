@@ -174,6 +174,7 @@ def send(S, provider, msg, thread_id=""):
     """msg is an email.message.EmailMessage with From/To/Subject (and Cc/Bcc headers) set. thread_id keeps a Gmail reply in its conversation."""
     tok = access_token(S, provider)
     mime = bytes(msg)
+    sent_info = {}
     if provider == "gmail":
         body_ = {"raw": _b64u(mime)}
         if thread_id:
@@ -181,6 +182,11 @@ def send(S, provider, msg, thread_id=""):
         st, txt = post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", raw=json.dumps(body_).encode(),
                        headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
         ok = st == 200
+        if ok:
+            try:
+                sent_info = json.loads(txt)
+            except Exception:
+                sent_info = {}
     else:
         st, txt = post("https://graph.microsoft.com/v1.0/me/sendMail", raw=base64.b64encode(mime),
                        headers={"Authorization": "Bearer " + tok, "Content-Type": "text/plain"})
@@ -192,6 +198,7 @@ def send(S, provider, msg, thread_id=""):
         except Exception:
             err = txt[:200]
         raise RuntimeError("%s (%s)" % (err or "the mail service refused it", st))
+    return sent_info if provider == "gmail" else {}
 
 
 def sign_in_thread(S, provider, hint, done, extra_scope="", chooser=False):

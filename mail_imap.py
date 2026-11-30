@@ -1145,12 +1145,15 @@ def _move(c, uset, dest, caps):
         c.expunge()
 
 
-def append_sent(S, msg):
-    """Keep a copy of what was sent in the Sent folder (most mail servers do not do it by themselves)."""
+def append_sent(S, msg, also_inbox=False):
+    """Keep a copy of what was sent in the Sent folder (most mail servers do not do it by themselves). A reply also gets a read copy in the Inbox,
+    so the exchange with that person stays together in the Inbox instead of the conversation seeming to move to Sent."""
     def go(c):
         roles, _ = folders(S, c)
         f = roles.get("SENT") or "Sent"
         c.append('"%s"' % _utf7_enc(f), "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        if also_inbox:
+            c.append('"%s"' % _utf7_enc(roles.get("INBOX") or "INBOX"), "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
     try:
         _run(S, go)
     except Exception:

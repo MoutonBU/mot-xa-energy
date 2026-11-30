@@ -701,7 +701,13 @@ def deliver(S, m, bcc_me=False, thread_id=""):
     if k in ("gmail", "outlook"):
         if bcc_me and me:
             m["Bcc"] = me
-        mail_oauth.send(S, k, m, thread_id) if thread_id else mail_oauth.send(S, k, m)
+        info = (mail_oauth.send(S, k, m, thread_id) if thread_id else mail_oauth.send(S, k, m)) or {}
+        if thread_id and k == "gmail":                           # a reply belongs to the conversation: it stays in the inbox (Gmail files what you send under Sent only)
+            try:
+                for t_ in {thread_id, info.get("threadId") or thread_id}:
+                    mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
+            except Exception:
+                pass
         return
     c = {x: S.get(x, "") for x in ("smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass")}
     rc = [a for hdr in ("To", "Cc") for a in addresses(m[hdr] or "")] + ([me] if bcc_me and me else [])
@@ -709,7 +715,7 @@ def deliver(S, m, bcc_me=False, thread_id=""):
     if S.get("imap_host"):                                       # a non-Gmail account in the Mail tab: keep a copy in its Sent folder
         try:
             import mail_imap
-            mail_imap.append_sent(S, m)
+            mail_imap.append_sent(S, m, also_inbox=bool(thread_id))
         except Exception:
             pass
 

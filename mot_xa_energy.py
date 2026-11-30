@@ -11788,6 +11788,7 @@ class MainWindow(QMainWindow):
         add(vm, "Liquid glass (old look)" + ("" if studio() else "   \u2713"), lambda: self.set_theme("glass"))
         m.addSeparator()
         add(m, "Release notes...", self.show_release_notes)
+        add(m, "Report a bug or request a feature...", self.send_feedback)
         add(m, "Save a bug report to send me...", self.save_bug_report)
         self.update_act = add(m, "Restart the program" if FROZEN else "Update - reload the latest program", self.restart_app)
         add(m, "Update from downloaded file...", self.update_from_download)
@@ -19774,6 +19775,12 @@ class MainWindow(QMainWindow):
         if rd["contact"]:
             h += f'<p style="font-size:8pt; color:#777777;">{e(rd["contact"])}</p>'
         return h
+
+    def send_feedback(self):
+        """File > Report a bug or request a feature: written here, sent to Mouton by the Mail tab's account."""
+        import feedback
+        feedback.FeedbackDialog(self, SETTINGS, make_bug_report, save_settings, vtext(installed_version()),
+                                "%s %s" % (sys.platform, sys.version.split()[0])).exec()
 
     def save_bug_report(self, why="Saved from the File menu"):
         try:

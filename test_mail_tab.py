@@ -148,7 +148,7 @@ fetched = []
 _old = mo.gmail_call
 mo.gmail_call = lambda S, method, path, params=None, body=None, timeout=60: th if path == "threads/tz" else {"data": _b.urlsafe_b64encode(b"PNGDATA").decode()} if "attachments" in path else _old(S, method, path, params, body, timeout)
 _r = mp._fetch_thread("tz"); mp._thread_images("tz"); got = _r[1][0][4]
-assert sorted(got) == ["image001.png@01dc", "image002.png@01dc"] and got["image001.png@01dc"] == b"PNGDATA", got
+assert sorted(k for k in got if k != "_done") == ["image001.png@01dc", "image002.png@01dc"] and got["image001.png@01dc"] == b"PNGDATA", got
 mo.gmail_call = _old
 print("ok3")
 
@@ -412,7 +412,7 @@ mp._topen.clear(); mp._tpend.clear()
 t0 = _tm.time(); mp.open_thread("tz", "x")
 assert wait(lambda: mp.msgs and mp.thread_lay.count() > 0 and any(isinstance(mp.thread_lay.itemAt(i).widget(), U._QF) for i in range(mp.thread_lay.count()))), "text"
 assert _tm.time() - t0 < 1.0, _tm.time() - t0
-assert wait(lambda: len(mp.msgs[0][4]) == 2, 8), mp.msgs[0][4].keys()
+assert wait(lambda: len([k for k in mp.msgs[0][4] if k != "_done"]) == 2, 8), mp.msgs[0][4].keys()
 mo.gmail_call = _old2
 assert sum(len(r) for r in U.MAIL_GRID) == 54 and U.mail_text_on("#fad165") == "#000000" and U.mail_text_on("#285bac") == "#ffffff"
 _pl = U.MailPulse(); _pl.show(); app.processEvents(); _pl.grab().save("/tmp/pulse.png"); _pl.close()

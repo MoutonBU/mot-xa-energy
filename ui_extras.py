@@ -2093,6 +2093,27 @@ def mail_header(msg, name):
     return ""
 
 
+def mail_cid_keys(att, refs):
+    """The cid: names in the page that this attachment answers to (empty when none): its Content-ID, that with %-codes decoded, the part before an '@',
+    or its file name. The first is the key the fetched picture is stored under."""
+    import urllib.parse as _up
+    cands = []
+    c = (att.get("cid") or "").strip().lower()
+    if c:
+        cands += [c, _up.unquote(c), c.split("@")[0]]
+    n = (att.get("name") or "").strip().lower()
+    if n:
+        cands.append(n)
+    rl = {_up.unquote(r): r for r in refs}
+    rl.update({r: r for r in refs})
+    keys = []
+    for x in cands:
+        r = rl.get(x)
+        if r and r not in keys:
+            keys.append(r)
+    return keys
+
+
 def mail_parts(payload):
     """(html, plain, attachments) of one Gmail message payload. attachments: [{name, mime, size, id, cid, data}]."""
     out = {"html": [], "plain": [], "att": []}
@@ -2108,6 +2129,9 @@ def mail_parts(payload):
         if name or (body.get("attachmentId") and not mime.startswith("text/")):
             out["att"].append({"name": name or "attachment", "mime": mime, "size": int(body.get("size", 0) or 0), "id": body.get("attachmentId", ""),
                                "cid": cid, "data": body.get("data", "")})
+        elif not mime.startswith(("text/", "multipart/", "message/")) and (cid or body.get("data")) and mime:
+            out["att"].append({"name": "", "mime": mime, "size": int(body.get("size", 0) or 0), "id": body.get("attachmentId", ""),
+                               "cid": cid, "data": body.get("data", "")})        # a picture the sender's program put in without a file name
         elif mime == "text/html" and body.get("data"):
             out["html"].append(mail_b64(body["data"]).decode("utf-8", "replace"))
         elif mime == "text/plain" and body.get("data"):
@@ -2357,9 +2381,9 @@ def mail_fix_images(body, doc, inline, remote_ok, maxw=700):
         if not data:
             if src.lower().startswith("cid:"):
                 why = inline.get("err:" + src[4:].strip().lower())
-                if not why:
+                if not why and not inline.get("_done"):
                     return ""                                    # still on its way (the page says "Loading pictures..."): no placeholder text, which broke the layout of cut-up banners
-                return "<span style='color:#8a9099;font-size:11px'>[picture not loaded: %s]</span>" % _html.escape(str(why))
+                return "<span style='color:#8a9099;font-size:11px'>[picture not loaded: %s]</span>" % _html.escape(str(why or "it is not in the email"))
             return ""
         key = seen.get(src)
         if key is None:
@@ -5163,6 +5187,7 @@ class MailPage(_QW):
         ar.setChecked(bool(self.G.get("mail_auto_read", True)))
         ar.toggled.connect(lambda on: (self.G.__setitem__("mail_auto_read", bool(on)), self.get_M().save_settings()))
         m.addAction("Automatic sorting (rules)...", self._rules_dialog)
+        m.addAction("Report a bug or request a feature...", lambda: getattr(self.window(), "send_feedback", lambda: None)())
         a = m.addAction("Pop-up when new mail arrives")
         a.setCheckable(True)
         a.setChecked(bool(self.S.get("mail_notify", True)))
@@ -6485,14 +6510,18 @@ class MailPage(_QW):
             refs = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             inline = {}
             for a in atts:
-                if a["cid"] and a["cid"].lower() in refs and a["size"] < 12000000:
-                    if a["data"]:
-                        inline[a["cid"].lower()] = mail_b64(a["data"])
-                    else:
-                        todo.append((inline, a["cid"].lower(), lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]): self.mo.gmail_bytes(self.S, p)))
+                keys = mail_cid_keys(a, refs)                         # the name the page uses for it, even when the sender wrote it differently
+                if keys and a["size"] < 12000000:
+                    for k_ in keys:
+                        if a["data"]:
+                            inline[k_] = mail_b64(a["data"])
+                    if not a["data"] and a["id"]:
+                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:]: self._fetch_att_keys(p, inline, ks)))
             for u in mail_web_images(html)[:8]:
                 if self.S.get("mail_images") or mail_trusted_image(u):
                     todo.append((inline, "url:" + u, lambda u=u: _web_picture(u)))
+            if not any(t_[0] is inline for t_ in todo):
+                inline["_done"] = True                                # nothing is on its way for this email: a picture not found is said so, not left as a gap
             res.append((m, html, plain, atts, inline))
 
         out = (th, res)
@@ -6502,6 +6531,13 @@ class MailPage(_QW):
         if todo:
             self._tpend[tid] = todo                                  # the pictures come after the text: the email opens at once
         return out
+
+    def _fetch_att_keys(self, p, inline, ks):
+        v = self.mo.gmail_bytes(self.S, p)
+        if v:
+            for k_ in ks:
+                inline[k_] = v
+        return v
 
     def _thread_images(self, tid):
         """Phase two of opening: the inline pictures and web pictures, fetched in parallel. True when something was added."""
@@ -6544,6 +6580,7 @@ class MailPage(_QW):
                 w.join()
             try:
                 for t in todo:
+                    t[0]["_done"] = True
                     mail_warm(t[0])
             except Exception:
                 pass
@@ -7104,6 +7141,8 @@ class MailPage(_QW):
         m, html, plain, atts, inline = self.msgs[-1]
         body = html or "<pre>%s</pre>" % _html.escape(plain)
         for cid, data in inline.items():
+            if not isinstance(data, (bytes, bytearray)):
+                continue
             body = body.replace("cid:" + cid, "data:image/png;base64," + _b64.b64encode(data).decode())
         p = os.path.join(tempfile.mkdtemp(prefix="mailview_"), "message.html")
         with open(p, "w", encoding="utf-8") as f:
