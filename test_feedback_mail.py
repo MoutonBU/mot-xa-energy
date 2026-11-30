@@ -66,3 +66,25 @@ m = F2.build_message("bug", "t", "b", "me@x.com", "1", "Mail", "x", "", d.pics)
 assert len([x for x in m.iter_attachments()]) == 2 and m.get_payload()[1].get_content_type() == "image/png"
 d.remove_pic(d.piclist.item(0)); assert len(d.pics) == 1
 print("ok feedback pictures")
+# a read-ahead told "busy" leaves no error; opening the email fetches the picture
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
+PARTS = [{"mimeType": "image/png", "filename": "plan.png", "headers": [{"name": "Content-ID", "value": "<ii_1>"}], "body": {"attachmentId": "AZ", "size": 500}}]
+calls_ = []
+def gb(S_, path):
+    calls_.append(path)
+    if len(calls_) == 1:
+        raise RuntimeError("busy")
+    return png
+mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: thread(PARTS, '<p>a</p><img src="cid:ii_1"><p>b</p>')
+mo2.gmail_bytes = gb
+r = mp._fetch_thread2("TQ"); mp._thread_images("TQ")
+inl = r[1][0][4]
+assert "ii_1" not in inl and not any(k.startswith("err:") for k in inl) and "_done" not in inl and mp._tpend.get("TQ"), inl
+mp.cur = "TQ"; mp.stack.setCurrentIndex(1)
+mp._later_images("TQ")
+import time as _t
+for _ in range(100):
+    app.processEvents(); _t.sleep(0.05)
+    if inl.get("ii_1"): break
+assert inl.get("ii_1") == png and len(calls_) == 2, (inl.keys(), calls_)
+print("ok busy retry")

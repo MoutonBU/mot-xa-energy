@@ -6560,10 +6560,13 @@ class MailPage(_QW):
             self._topen.pop(next(iter(self._topen)))
         if todo:
             self._tpend[tid] = todo                                  # the pictures come after the text: the email opens at once
+            self.__dict__.setdefault("_tall", {})[tid] = list(todo)
+            if len(self._tall) > 40:
+                self._tall.pop(next(iter(self._tall)))
         return out
 
     def _fetch_att_keys(self, p, inline, ks):
-        v = self.mo.gmail_bytes(self.S, p)
+        v = self.mo.gmail_bytes(self.S, p, 45)
         if v:
             for k_ in ks:
                 inline[k_] = v
@@ -6591,6 +6594,9 @@ class MailPage(_QW):
                             self._tprog[tid] = self._tprog.get(tid, 0) + 1
                         break
                     except Exception as e:
+                        if str(e) == "busy":                         # the read-ahead gives way to what you click on: nothing is lost, the picture is fetched when the email is opened
+                            self._tpend.setdefault(tid, []).append(t)
+                            break
                         if k:
                             t[0]["err:" + t[1]] = str(e)[:80]
             q = list(todo[:60])
@@ -6609,8 +6615,10 @@ class MailPage(_QW):
             for w in ws:
                 w.join()
             try:
+                waiting = {id(x[0]) for x in (self._tpend.get(tid) or [])}
                 for t in todo:
-                    t[0]["_done"] = True
+                    if id(t[0]) not in waiting:
+                        t[0]["_done"] = True
                     mail_warm(t[0])
             except Exception:
                 pass
@@ -6700,7 +6708,16 @@ class MailPage(_QW):
         """The text is already on screen; fetch the pictures and show them as they arrive (the view keeps its place)."""
         lk = self._tlock.get("img:" + tid)
         if tid not in self._tpend and not (lk and lk.locked()):
-            return                                                   # nothing left to fetch
+            hit_ = self._topen.get(tid)
+            again = []
+            for t_ in (self.__dict__.get("_tall", {}).get(tid) or []):   # a picture that failed before (or was never fetched) is fetched again each time the email is opened
+                if "err:" + t_[1] in t_[0] or (t_[1] not in t_[0] and not t_[1].startswith("url:")):
+                    t_[0].pop("err:" + t_[1], None)
+                    t_[0].pop("_done", None)
+                    again.append(t_)
+            if not again or not hit_:
+                return
+            self._tpend[tid] = again
 
         def done(res, err):
             if err or not res or tid != self.cur or self.stack.currentIndex() != 1:
