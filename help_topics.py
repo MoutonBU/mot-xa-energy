@@ -19,6 +19,8 @@ TOPICS = [
      "Tools > Online mode (API key). Switch it on and paste your own Claude (Anthropic) or OpenAI key. That unlocks the AI helpers: reading schedules from pictures, Find product (AI), Improve with Claude in Mail, and the guide's online answers. Signing in with a Claude account is not possible for other programs, so a key is used."),
     ("My details (name, signature, registration)", "my details name signature registration number sacap company phone email photo first run setup welcome profile",
      "The first time you start the program it asks who you are: name, position, company, phone, email, your registration number and a photo. Type them once; the email signature, new projects (competent person, registration number, report prepared by) use them. Change them any time under File > My details. Only the name is needed."),
+    ("Undo a delete", "undo delete removed remove all restore bring back wrong click lost rooms windows doors elements",
+     "Removed rooms, windows, doors or Energy (XA) elements by mistake? A button 'Undo: removed ...' appears at the bottom of the window for a minute and a half, and File > Undo last delete always brings back the most recent delete (the program keeps the last 10 until you open another project). If you changed rooms, windows or doors after the delete, it warns you before undoing, because those later changes would go too. Your project is also copied automatically every couple of minutes; after a crash the program offers to restore it."),
     ("Sign out / password", "sign out password lock login ask",
      "File > Sign out (ask for the password next time) locks the program until the password is typed again."),
     ("The guide (this chat)", "guide chat help bubble question ? corner clear",

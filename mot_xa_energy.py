@@ -10093,6 +10093,11 @@ class MainWindow(QMainWindow):
                 pass
         self.show_tour = _tour
         try:
+            import undo_delete
+            undo_delete.install(self, sys.modules[__name__])
+        except Exception:
+            pass
+        try:
             for a_ in self.menuBar().actions():
                 if a_.text() == "File":
                     a_.menu().addSeparator()
@@ -10547,6 +10552,19 @@ class MainWindow(QMainWindow):
             sm.select(table.model().index(r, 0),
                       QSM.SelectionFlag.Select | QSM.SelectionFlag.Rows)
 
+    def _undo_begin(self, what):
+        u = getattr(self, "_undo", None)
+        return u.begin(what) if u is not None else None
+
+    def _undo_done(self, token):
+        u = getattr(self, "_undo", None)
+        if u is not None:
+            u.done(token)
+
+    def _what_removed(self, table, n):
+        w = ("window" if table is self.sched_table else "door" if table is self.door_table else "room")
+        return "%d %s%s" % (n, w, "" if n == 1 else "s")
+
     def _remove_all(self, table):
         rows = self._visible_rows(table)
         if not rows:
@@ -10557,18 +10575,22 @@ class MainWindow(QMainWindow):
         if table is self.room_table and self.floor_filter.currentText() != "All floors":
             extra = f" on '{self.floor_filter.currentText()}'"
         ans = QMessageBox.question(
-            self, APP_NAME, f"Remove all {len(rows)} {what}{extra}? This cannot be undone.",
+            self, APP_NAME, f"Remove all {len(rows)} {what}{extra}? You can bring them back with 'Undo delete' at the bottom of the window.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if ans != QMessageBox.StandardButton.Yes:
             return
+        tok = self._undo_begin(self._what_removed(table, len(rows)))
         for r in reversed(rows):
             table.removeRow(r)
+        self._undo_done(tok)
 
     def _remove_selected(self, table):
         rows = sorted({i.row() for i in table.selectedIndexes()
                        if not table.isRowHidden(i.row())}, reverse=True)
+        tok = self._undo_begin(self._what_removed(table, len(rows))) if rows else None
         for r in rows:
             table.removeRow(r)
+        self._undo_done(tok)
 
     def add_sched_row(self, values=None, table=None):
         T = table if table is not None else self.sched_table
@@ -12002,6 +12024,8 @@ class MainWindow(QMainWindow):
             self._xa_refresh()
 
     def new_project(self, ask=True):
+        if getattr(self, "_undo", None) is not None:
+            self._undo.clear()
         has_data = bool(self.sched_table.rowCount() or self.door_table.rowCount() or self.room_table.rowCount()
                         or self.xa_elements)
         if ask and has_data:
@@ -13148,6 +13172,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Project opened: {path}", 8000)
 
     def _apply_project_data(self, data):
+        if getattr(self, "_undo", None) is not None:
+            self._undo.clear()
         self.cov_load(data.get("cov") or {})
         if data.get("floors"):
             self.floors = list(data["floors"])
@@ -17127,9 +17153,11 @@ class MainWindow(QMainWindow):
 
     def _xa_remove(self, key="walls"):
         idx = sorted({self._xa_index(key, i.row()) for i in self.xa_tables[key].selectedIndexes()}, reverse=True)
+        tok = self._undo_begin("%d element%s" % (len(idx), "" if len(idx) == 1 else "s")) if idx else None
         for i in idx:
             if 0 <= i < len(self.xa_elements):
                 del self.xa_elements[i]
+        self._undo_done(tok)
         self._xa_refresh()
 
     def _xa_storeys_changed(self, n):
@@ -17384,7 +17412,9 @@ class MainWindow(QMainWindow):
             return
         k = self._xa_floor_sel_index()
         if k >= 0:
+            tok = self._undo_begin("1 element")
             del self.xa_elements[k]
+            self._undo_done(tok)
         self._xa_refresh()
 
     @staticmethod
