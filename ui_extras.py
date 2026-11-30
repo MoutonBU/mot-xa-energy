@@ -2098,9 +2098,9 @@ def mail_cid_keys(att, refs):
     or its file name. The first is the key the fetched picture is stored under."""
     import urllib.parse as _up
     cands = []
-    c = (att.get("cid") or "").strip().lower()
-    if c:
-        cands += [c, _up.unquote(c), c.split("@")[0]]
+    for c in ((att.get("cid") or "").strip().lower(), (att.get("xid") or "").strip().lower()):
+        if c:
+            cands += [c, _up.unquote(c), c.split("@")[0]]
     n = (att.get("name") or "").strip().lower()
     if n:
         cands.append(n)
@@ -2126,12 +2126,13 @@ def mail_parts(payload):
         name = p.get("filename") or ""
         hdrs = {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in p.get("headers", []) or []}
         cid = hdrs.get("content-id", "").strip("<> ")
+        xid = hdrs.get("x-attachment-id", "").strip("<> ")
         if name or (body.get("attachmentId") and not mime.startswith("text/")):
             out["att"].append({"name": name or "attachment", "mime": mime, "size": int(body.get("size", 0) or 0), "id": body.get("attachmentId", ""),
-                               "cid": cid, "data": body.get("data", "")})
+                               "cid": cid, "xid": xid, "data": body.get("data", "")})
         elif not mime.startswith(("text/", "multipart/", "message/")) and (cid or body.get("data")) and mime:
             out["att"].append({"name": "", "mime": mime, "size": int(body.get("size", 0) or 0), "id": body.get("attachmentId", ""),
-                               "cid": cid, "data": body.get("data", "")})        # a picture the sender's program put in without a file name
+                               "cid": cid, "xid": xid, "data": body.get("data", "")})        # a picture the sender's program put in without a file name
         elif mime == "text/html" and body.get("data"):
             out["html"].append(mail_b64(body["data"]).decode("utf-8", "replace"))
         elif mime == "text/plain" and body.get("data"):
@@ -6523,8 +6524,15 @@ class MailPage(_QW):
             html, plain, atts = mail_parts(m.get("payload"))
             refs = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             inline = {}
-            for a in atts:
-                keys = mail_cid_keys(a, refs)                         # the name the page uses for it, even when the sender wrote it differently
+            keysof = [mail_cid_keys(a, refs) for a in atts]
+            left = [r for r in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "") if r.lower() not in {k for ks in keysof for k in ks}]
+            left = list(dict.fromkeys(x.lower() for x in left))
+            for i_, a in enumerate(atts):                              # a reference nothing answers to by name: the pictures the page does not name take it, in order
+                if left and not keysof[i_] and (a["mime"].startswith("image/") or self._is_pic(a)):
+                    keysof[i_] = [left.pop(0)]
+            for a, keys in zip(atts, keysof):                         # the name the page uses for it, even when the sender wrote it differently
+                if keys:
+                    a["_inl"] = True                                  # it is part of the email's own text: not listed again as an attachment
                 if keys and a["size"] < 12000000:
                     for k_ in keys:
                         if a["data"]:
@@ -6868,7 +6876,7 @@ class MailPage(_QW):
                 cv.addWidget(rb)
             used = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             files = [dict(a, name=a["name"] or ("picture." + (a["mime"].split("/")[-1].replace("jpeg", "jpg") if a["mime"].startswith("image/") else "bin")))
-                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not (a["cid"] and mail_cid_keys(a, used))]
+                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not a.get("_inl") and not (a["cid"] and mail_cid_keys(a, used))]
             if files:
                 avail = max(300, self.sa.viewport().width() - 70)
                 prev = [a for a in files if self._previewable(a)][:60]

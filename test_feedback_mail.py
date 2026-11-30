@@ -36,3 +36,33 @@ mp.lcol = {"L1": "#16a766", "L2": U.MAIL_NOCOL}
 mp.labels = [{"id": "L1", "name": "Green", "type": "user"}, {"id": "L2", "name": "Plain", "type": "user"}]
 assert mp._label_cols(["L1", "L2", "INBOX"]) == ["#16a766"], mp._label_cols(["L1", "L2"])
 print("ok pictures+labels")
+# embedded picture whose Content-ID the page does not name: still found
+import mail_oauth as mo2
+png = bytes(ba)
+b64u = lambda b: base64.urlsafe_b64encode(b).decode()
+def thread(parts, html):
+    return {"id": "TT", "messages": [{"id": "M1", "labelIds": ["INBOX"], "payload": {"mimeType": "multipart/related", "headers": [{"name": "Subject", "value": "x"}, {"name": "From", "value": "a@b.com"}],
+            "parts": [{"mimeType": "text/html", "body": {"data": b64u(html.encode())}}] + parts}}]}
+def run(parts, html):
+    mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: thread(parts, html)
+    mo2.gmail_bytes = lambda S_, path: png
+    r = mp._fetch_thread2("TT"); mp._thread_images("TT")
+    return r
+# (1) only an X-Attachment-Id
+r = run([{"mimeType": "image/jpeg", "filename": "image.jpg", "headers": [{"name": "X-Attachment-Id", "value": "ii_abc"}], "body": {"attachmentId": "AA", "size": 500}}], '<p>hi</p><img src="cid:ii_abc">')
+inl = r[1][0][4]
+assert inl.get("ii_abc") == png, inl
+# (2) no id at all: the first unnamed reference takes the picture
+r = run([{"mimeType": "image/png", "filename": "p.png", "headers": [], "body": {"attachmentId": "AB", "size": 500}}], '<img src="cid:zzz@q">')
+assert r[1][0][4].get("zzz@q") == png and r[1][0][3][0].get("_inl")
+print("ok embedded")
+# feedback screenshot
+import feedback as F2
+d = F2.FeedbackDialog(w, {}, lambda *a: "", lambda: None, "1", "x")
+p1 = d._tmp(); im.save(p1, "PNG"); d._add(p1)
+QApplication.clipboard().setImage(im); d.paste_pic()
+assert len(d.pics) == 2 and d.piclist.count() == 2
+m = F2.build_message("bug", "t", "b", "me@x.com", "1", "Mail", "x", "", d.pics)
+assert len([x for x in m.iter_attachments()]) == 2 and m.get_payload()[1].get_content_type() == "image/png"
+d.remove_pic(d.piclist.item(0)); assert len(d.pics) == 1
+print("ok feedback pictures")

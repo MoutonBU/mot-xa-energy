@@ -6,7 +6,7 @@ import os
 import time
 from email.message import EmailMessage
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox, QListWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox, QListWidget
 
 TO = "info@mcparchitecture.co.za"
 KINDS = (("bug", "Something is wrong (bug)"), ("feature", "I would like a new feature"), ("improve", "Something could work better"))
@@ -22,7 +22,7 @@ def _sender(win):
     return None
 
 
-def build_message(kind, title, body, me, version, tab, system, attach_path=""):
+def build_message(kind, title, body, me, version, tab, system, attach_path="", pictures=()):
     m = EmailMessage()
     tag = {"bug": "Bug", "feature": "Feature request", "improve": "Improvement"}.get(kind, "Feedback")
     m["From"], m["To"], m["Subject"] = me, TO, "[%s] %s" % (tag, title)
@@ -32,6 +32,15 @@ def build_message(kind, title, body, me, version, tab, system, attach_path=""):
     if attach_path and os.path.exists(attach_path):
         with open(attach_path, "rb") as f:
             m.add_attachment(f.read(), maintype="application", subtype="zip", filename=os.path.basename(attach_path))
+    for pth in pictures or ():
+        try:
+            with open(pth, "rb") as f:
+                data = f.read()
+            ext = os.path.splitext(pth)[1].lower().lstrip(".") or "png"
+            sub = "jpeg" if ext in ("jpg", "jpeg") else ext if ext in ("png", "gif", "webp", "bmp") else "png"
+            m.add_attachment(data, maintype="image", subtype=sub, filename=os.path.basename(pth))
+        except Exception:
+            continue
     return m
 
 
@@ -57,6 +66,20 @@ class FeedbackDialog(QDialog):
         self.body = QPlainTextEdit()
         self.body.setPlaceholderText("What did you do, what did you expect, what happened instead? For a new feature: what should it do and why would it help?")
         v.addWidget(self.body, 1)
+        self.pics = []
+        pr = QHBoxLayout()
+        for txt, fn in (("Screenshot of the program", self.shot_window), ("Add a picture...", self.add_files), ("Paste a picture", self.paste_pic)):
+            b_ = QPushButton(txt)
+            b_.clicked.connect(fn)
+            pr.addWidget(b_)
+        pr.addStretch(1)
+        v.addLayout(pr)
+        self.piclist = QListWidget()
+        self.piclist.setMaximumHeight(70)
+        self.piclist.setToolTip("Double-click a picture to remove it")
+        self.piclist.itemDoubleClicked.connect(self.remove_pic)
+        self.piclist.setVisible(False)
+        v.addWidget(self.piclist)
         self.tech = QCheckBox("Include the technical report (logs and version, no passwords or keys) - helps me find a bug quickly")
         self.tech.setChecked(True)
         v.addWidget(self.tech)
@@ -77,6 +100,52 @@ class FeedbackDialog(QDialog):
         hv.addWidget(self.hist, 1)
         tabs.addTab(h, "Sent so far")
         self.fill_hist()
+
+    def _tmp(self, ext="png"):
+        import tempfile
+        d = os.path.join(tempfile.gettempdir(), "mcp_feedback")
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, "screenshot_%s_%d.%s" % (time.strftime("%H%M%S"), len(self.pics) + 1, ext))
+
+    def _add(self, path):
+        self.pics.append(path)
+        self.piclist.addItem(os.path.basename(path))
+        self.piclist.setVisible(True)
+        self.status.setText("%d picture%s will be sent with it (double-click one in the list to remove it)." % (len(self.pics), "" if len(self.pics) == 1 else "s"))
+
+    def shot_window(self):
+        try:
+            self.hide()
+            QApplication.processEvents()
+            pm = self.win.grab()
+            self.show()
+            path = self._tmp()
+            if pm.save(path, "PNG"):
+                self._add(path)
+        except Exception as e:
+            self.show()
+            self.status.setText("Could not take the screenshot: %s" % e)
+
+    def add_files(self):
+        fs, _ = QFileDialog.getOpenFileNames(self, "Add pictures", os.path.expanduser("~"), "Pictures (*.png *.jpg *.jpeg *.gif *.webp *.bmp)")
+        for f in fs:
+            self._add(f)
+
+    def paste_pic(self):
+        img = QApplication.clipboard().image()
+        if img.isNull():
+            self.status.setText("There is no picture on the clipboard. Copy one first (for example Win+Shift+S for a screenshot).")
+            return
+        path = self._tmp()
+        if img.save(path, "PNG"):
+            self._add(path)
+
+    def remove_pic(self, it):
+        r = self.piclist.row(it)
+        if 0 <= r < len(self.pics):
+            self.pics.pop(r)
+            self.piclist.takeItem(r)
+            self.piclist.setVisible(bool(self.pics))
 
     def fill_hist(self):
         self.hist.clear()
@@ -102,8 +171,8 @@ class FeedbackDialog(QDialog):
         except Exception:
             pass
         me = str((S or {}).get("mail_address") or "")
-        msg = build_message(kind, title, body, me, self.version, tab, self.system, path)
-        entry = {"when": time.strftime("%Y-%m-%d %H:%M"), "kind": kind, "title": title, "body": body}
+        msg = build_message(kind, title, body, me, self.version, tab, self.system, path, list(self.pics))
+        entry = {"when": time.strftime("%Y-%m-%d %H:%M"), "kind": kind, "title": title, "body": body, "pictures": len(self.pics)}
         if S is None:
             self.status.setText("The Mail tab has no account set up, so I saved it for you to send by email.")
             self._fallback(msg, path, entry)
@@ -130,6 +199,9 @@ class FeedbackDialog(QDialog):
             self.fill_hist()
             self.title.clear()
             self.body.clear()
+            self.pics = []
+            self.piclist.clear()
+            self.piclist.setVisible(False)
             self.status.setText("Sent. Thank you - I will answer by email.")
         mp.run(work, done)
 
@@ -149,5 +221,6 @@ class FeedbackDialog(QDialog):
         except Exception:
             pass
         self.fill_hist()
-        if path:
-            QMessageBox.information(self, "Feedback", "Attach this file to the email:\n%s" % path)
+        extra = "\n".join(self.pics)
+        if path or extra:
+            QMessageBox.information(self, "Feedback", "Attach these files to the email:\n%s" % "\n".join(x for x in (path, extra) if x))
