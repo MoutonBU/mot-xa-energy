@@ -96,7 +96,52 @@ class _Group:
         self.btn.setStyleSheet("QPushButton{text-align:left;padding:4px 2px;font-weight:600;border:none;background:transparent;}QPushButton:hover{text-decoration:underline;}")
         self.btn.clicked.connect(self.toggle)
         box.layout().addWidget(self.btn)
+        self.snap = self._snapshot()                       # the values as the tool first built them: its recommended settings
+        self.rst = QPushButton("↺ Use the recommended settings")
+        self.rst.setFlat(True)
+        self.rst.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rst.setProperty("simple_keep", True)
+        self.rst.setStyleSheet("QPushButton{text-align:left;padding:4px 2px;border:none;background:transparent;}QPushButton:hover{text-decoration:underline;}")
+        self.rst.setToolTip("Puts every technical setting of this section back to the value the program recommends.")
+        self.rst.clicked.connect(self.reset)
+        box.layout().addWidget(self.rst)
         self.refresh()
+
+    def _inputs(self):
+        out = []
+        for it in self.adv:
+            out += [w for w in _walk(it) if isinstance(w, _INPUTS) and not _in_combo(w)]
+        return out
+
+    def _snapshot(self):
+        snap = []
+        for w in self._inputs():
+            try:
+                if isinstance(w, QCheckBox) or isinstance(w, QRadioButton):
+                    snap.append((w, w.isChecked()))
+                elif isinstance(w, QComboBox):
+                    snap.append((w, w.currentIndex()))
+                elif isinstance(w, QLineEdit):
+                    snap.append((w, w.text()))
+                else:
+                    snap.append((w, w.value()))
+            except Exception:
+                pass
+        return snap
+
+    def reset(self):
+        for w, v in self.snap:
+            try:
+                if isinstance(w, (QCheckBox, QRadioButton)):
+                    w.setChecked(v)
+                elif isinstance(w, QComboBox):
+                    w.setCurrentIndex(v)
+                elif isinstance(w, QLineEdit):
+                    w.setText(v)
+                else:
+                    w.setValue(v)
+            except Exception:
+                pass
 
     def key(self):
         return "%s|%s" % (type(self.box.window()).__name__, self.box.title())
@@ -113,6 +158,7 @@ class _Group:
         if show_adv:
             self.hidden.clear()
         self.btn.setVisible(simple)
+        self.rst.setVisible(simple and self.open and bool(self.snap))
         self.btn.setText(("▾ Fewer settings" if self.open else "▸ More settings (%d)" % len(self.adv)))
         self.btn.setToolTip("These are the technical settings of this section. The program works with sensible values if you never open them.")
 
