@@ -2,6 +2,7 @@ name: Tests
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "RELEASE_NUMBER"]     # notes-only commits need no test run
   pull_request:
   workflow_dispatch:
 concurrency:
@@ -10,12 +11,22 @@ concurrency:
 jobs:
   tests:
     runs-on: windows-latest      # the same system the program is built for and runs on
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.11", cache: pip }
-      - run: pip install -r requirements.txt
+        id: py
+        with: { python-version: "3.11" }
+      - name: Keep the installed packages between runs (saves about 1.5 minutes)
+        id: pkgs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.pythonLocation }}
+          key: pkgs-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('requirements.txt') }}
+      - name: Install packages (only when requirements.txt changed)
+        if: steps.pkgs.outputs.cache-hit != 'true'
+        shell: bash
+        run: grep -v -i "^pyinstaller" requirements.txt > req_tests.txt && pip install -r req_tests.txt && rm req_tests.txt
       - name: Run every test_*.py (headless)
         shell: bash
         run: python run_tests.py

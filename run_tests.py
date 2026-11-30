@@ -24,31 +24,59 @@ def changed_files():
         return set()
 
 
-def main(names):
+SERIAL = {"test_imap.py", "test_mail_speed.py", "test_mail_tab.py", "test_mail_extras.py", "test_feedback_mail.py", "test_board.py"}   # local servers: one at a time
+SLOW_FIRST = ["test_sewer_failsafe.py", "test_sewer_eyes.py", "test_theme_fast.py", "test_zoom.py", "test_rd_engine.py", "test_big_lists.py", "test_reg_pics.py"]
+WORKERS = int(os.environ.get("TEST_WORKERS", str(min(4, os.cpu_count() or 2))))
+
+
+def run_one(t, base_env):
     import shutil
     import tempfile
+    t0 = time.time()
+    home = tempfile.mkdtemp(prefix="mcp_test_")        # each test starts with its own empty settings, accounts and autosave
+    env = dict(base_env, HOME=home, USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"))
+    os.makedirs(env["APPDATA"], exist_ok=True)
+    ok, tail = False, []
+    for _attempt in range(2 if t in FLAKY else 1):
+        try:
+            p = subprocess.run([sys.executable, "-X", "faulthandler", t], env=env, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=LIMIT)
+            ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-14:]
+            if not ok and not tail:
+                tail = ["stopped with exit code %s and no output (a crash)" % p.returncode]
+        except subprocess.TimeoutExpired:
+            ok, tail = False, ["timed out after %d s (often an exception loop in a QTimer)" % LIMIT]
+        if ok:
+            break
+    shutil.rmtree(home, ignore_errors=True)
+    return t, ok, tail, time.time() - t0
+
+
+def main(names):
+    from concurrent.futures import ThreadPoolExecutor
     if os.name == "nt" and os.environ.get("GITHUB_ACTIONS"):
-        os.makedirs(os.path.abspath("/tmp"), exist_ok=True)        # many tests write to /tmp, which on Windows is <drive>:\tmp
+        os.makedirs(os.path.abspath("/tmp"), exist_ok=True)        # many tests write to /tmp, which on Windows is <drive>:\\tmp
     base_env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
     before = changed_files()
+    t_start = time.time()
+    serial = [t for t in names if t in SERIAL]
+    rest = sorted((t for t in names if t not in SERIAL), key=lambda t: (t not in SLOW_FIRST, SLOW_FIRST.index(t) if t in SLOW_FIRST else 0, t))
+    results = {}
+
+    def lane(ts):
+        for t in ts:
+            r = run_one(t, base_env)
+            results[t] = r
+            print("  done %-32s %s" % (t, "ok" if r[1] else "not ok"), flush=True)
+
+    with ThreadPoolExecutor(max_workers=max(WORKERS, 2)) as ex:
+        futs = [ex.submit(lane, serial)] + [ex.submit(lane, [t]) for t in rest]
+        for f in futs:
+            f.result()
     bad, rows = [], []
+    print()
     for t in names:
-        t0 = time.time()
-        home = tempfile.mkdtemp(prefix="mcp_test_")        # each test starts with its own empty settings, accounts and autosave
-        env = dict(base_env, HOME=home, USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"))
-        os.makedirs(env["APPDATA"], exist_ok=True)
-        for attempt in range(2 if t in FLAKY else 1):
-            try:
-                p = subprocess.run([sys.executable, t], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=LIMIT)
-                ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-12:]
-                if not ok and not tail:
-                    tail = ["stopped with exit code %s and no output (a crash)" % p.returncode]
-            except subprocess.TimeoutExpired:
-                ok, tail = False, ["timed out after %d s (often an exception loop in a QTimer)" % LIMIT]
-            if ok:
-                break
-        dt = time.time() - t0
-        shutil.rmtree(home, ignore_errors=True)
+        _t, ok, tail, dt = results[t]
         known = t in KNOWN_FAILING
         state = "ok" if ok else ("known failure" if known else "FAILED")
         rows.append((t, state, dt))
@@ -65,8 +93,8 @@ def main(names):
         print("\nTests left files behind (they must clean up after themselves):")
         for f in left:
             print("    " + f)
-    print("\n%d tests: %d ok, %d failed, %d known failures" % (len(rows), sum(r[1] == "ok" for r in rows), len(bad),
-                                                            sum(r[1] == "known failure" for r in rows)))
+    print("\n%d tests in %.0f s: %d ok, %d failed, %d known failures" % (len(rows), time.time() - t_start, sum(r[1] == "ok" for r in rows), len(bad),
+                                                                     sum(r[1] == "known failure" for r in rows)))
     return 1 if bad or left else 0
 
 
