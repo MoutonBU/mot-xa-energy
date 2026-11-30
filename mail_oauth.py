@@ -46,6 +46,29 @@ def post(url, data=None, headers=None, raw=None, timeout=90):
         return e.code, e.read().decode("utf-8", "replace")
 
 
+def post_progress(url, raw, headers, cb, timeout=120):
+    """Like post() with a raw body, but the body goes out in pieces and cb(fraction) is told how much has left, so a progress bar can be drawn."""
+    u = urllib.parse.urlsplit(url)
+    conn = urllib.request.http.client.HTTPSConnection(u.netloc, timeout=timeout)       # http.client is already loaded by urllib
+    try:
+        conn.putrequest("POST", u.path + (("?" + u.query) if u.query else ""))
+        h = dict(headers or {})
+        h["Content-Length"] = str(len(raw))
+        for k, v in h.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        n, sent = len(raw), 0
+        while sent < n:
+            piece = raw[sent:sent + 65536]
+            conn.send(piece)
+            sent += len(piece)
+            cb(sent / float(n))
+        r = conn.getresponse()
+        return r.status, r.read().decode("utf-8", "replace")
+    finally:
+        conn.close()
+
+
 def _b64u(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -170,7 +193,7 @@ def access_token(S, provider):
     return tok["access_token"]
 
 
-def send(S, provider, msg, thread_id=""):
+def send(S, provider, msg, thread_id="", progress=None):
     """msg is an email.message.EmailMessage with From/To/Subject (and Cc/Bcc headers) set. thread_id keeps a Gmail reply in its conversation."""
     tok = access_token(S, provider)
     mime = bytes(msg)
@@ -179,8 +202,8 @@ def send(S, provider, msg, thread_id=""):
         body_ = {"raw": _b64u(mime)}
         if thread_id:
             body_["threadId"] = thread_id
-        st, txt = post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", raw=json.dumps(body_).encode(),
-                       headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+        url_, raw_, hd_ = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", json.dumps(body_).encode(), {"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
+        st, txt = post_progress(url_, raw_, hd_, progress) if progress else post(url_, raw=raw_, headers=hd_)
         ok = st == 200
         if ok:
             try:
@@ -188,8 +211,8 @@ def send(S, provider, msg, thread_id=""):
             except Exception:
                 sent_info = {}
     else:
-        st, txt = post("https://graph.microsoft.com/v1.0/me/sendMail", raw=base64.b64encode(mime),
-                       headers={"Authorization": "Bearer " + tok, "Content-Type": "text/plain"})
+        url_, raw_, hd_ = "https://graph.microsoft.com/v1.0/me/sendMail", base64.b64encode(mime), {"Authorization": "Bearer " + tok, "Content-Type": "text/plain"}
+        st, txt = post_progress(url_, raw_, hd_, progress) if progress else post(url_, raw=raw_, headers=hd_)
         ok = st in (200, 202)
     if not ok:
         try:

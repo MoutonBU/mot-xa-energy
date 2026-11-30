@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.445
+Current version: 1.86.446
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: a progress bar while an email is sent (1.86.446).** Pressing Send shows a bar in the email window: Preparing the email, then Sending with the real share of the email that has gone out (Gmail, Outlook and mail servers alike, so a big attachment is visible), then keeping it in the conversation / saving a copy in Sent, then Sent. If it fails, the bar goes and the reason is shown.
 - **Mail: a reply or forward no longer copies the original's pictures into the new email (1.86.445).** The pictures stay in the original email, where the sender placed them; the quoted text in the new email shows '[picture - see the original email]' instead of repeating them (this replaces the picture copying added in 1.86.440). Replies and forwards also open at once again, without waiting for the pictures.
 - **Mail: pictures of a forward or reply that was sent without them are found in the original email (1.86.444).** The log of your PC showed the email 'Re: FW: FW: ABSA Feedback' names 12 pictures but carries only the signature: an earlier version of this program sent the forward without the pictures of Louis's email. Such an email now looks up the original (found by its subject, also in older threads and in Spam/Trash) and takes the pictures from it by their Content-ID, so they show in the forward as well. Forwards and replies sent from now on carry their pictures themselves.
 - **Mail: right-click 'Move to' (1.86.443).** Right-click an email (or the ticked ones) and choose Move to > Inbox (also out of Trash or Spam), Spam, or any of your labels (it goes into the label and leaves the Inbox). Dragging to a folder works the same way.

@@ -3748,6 +3748,7 @@ class MailBody(_QTE):
 
 class MailCompose(_QD):
     """New email, reply, reply to all or forward, with my signature. Sends through the Gmail account that is signed in."""
+    _prog = _Signal(int, str)
 
     def __init__(self, page, to="", cc="", subject="", html_body="", in_reply_to="", references="", thread_id="", quote=None):
         super().__init__(page)
@@ -3843,6 +3844,15 @@ class MailCompose(_QD):
         self.status = _QL("")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
+        from PySide6.QtWidgets import QProgressBar as _QPBar
+        self.prog = _QPBar()
+        self.prog.setRange(0, 100)
+        self.prog.setTextVisible(True)
+        self.prog.setFixedHeight(22)
+        self.prog.setStyleSheet("QProgressBar{border:1px solid #3a4150;border-radius:11px;text-align:center;background:#1b1f26;color:#ffffff;}QProgressBar::chunk{background:#4aa3df;border-radius:10px;}")
+        self.prog.setVisible(False)
+        self._prog.connect(self._prog_show_pct)
+        v.addWidget(self.prog)
         row = _HB()
         self.send_btn = _QPB("Send")
         self.send_btn.setStyleSheet("QPushButton{background:#4aa3df;color:#ffffff;font-weight:700;padding:8px 26px;border-radius:6px;}")
@@ -3925,19 +3935,37 @@ class MailCompose(_QD):
             self.status.setText(str(e))
             return
         self.send_btn.setEnabled(False)
-        self.status.setText("Sending...")
+        size = len(bytes(msg))
+        self._tot = ("%.1f MB" % (size / 1048576.0)) if size >= 1048576 else ("%d KB" % max(1, size // 1024))
+        self._prog_show(3, "Preparing the email (%s)..." % self._tot)
+
+        def progress(f, what):
+            try:
+                self._prog.emit(int(8 + 87 * max(0.0, min(1.0, f))) if what == "Sending" else 96, ("Sending... %s" % self._tot) if what == "Sending" else what + "...")
+            except RuntimeError:
+                pass
 
         def work():
             from register_ext import deliver
-            deliver(self.S, msg, thread_id=self.thread_id)
+            deliver(self.S, msg, thread_id=self.thread_id, progress=progress)
             return True
         self.page.run(work, self._sent)
+
+    def _prog_show_pct(self, pct, text):
+        self._prog_show(pct, text)
+
+    def _prog_show(self, pct, text):
+        self.prog.setVisible(True)
+        self.prog.setValue(pct)
+        self.prog.setFormat("%s   %d%%" % (text, pct))
 
     def _sent(self, ok, err):
         if err:
             self.send_btn.setEnabled(True)
+            self.prog.setVisible(False)
             self.status.setText("Not sent: %s" % err)
             return
+        self._prog_show(100, "Sent")
         self.accept()
         self.page.say("Sent.")
         self.page.after_send()

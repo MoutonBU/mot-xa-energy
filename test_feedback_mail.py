@@ -291,3 +291,29 @@ mo2.gmail_bytes = lambda S_, path, timeout=60: png if path.endswith("AO") else b
 r = mp._fetch_thread2("TF"); mp._thread_images("TF")
 assert r[1][0][4].get("ii_orig1") == png, list(r[1][0][4])
 print("ok pictures from the original email")
+# sending shows a progress bar that follows the real send
+import register_ext as RE
+seen_p = []
+def fake_deliver(S_, m_, bcc_me=False, thread_id="", progress=None):
+    for f in (0.0, 0.5, 1.0):
+        progress(f, "Sending")
+    progress(1.0, "Keeping it in the conversation")
+RE.deliver = fake_deliver
+from PySide6.QtWidgets import QProgressBar
+dlg = U.MailCompose(mp, "a@b.com", "", "Hi", "")
+dlg.show(); dlg.body.insertPlainText("hello")
+dlg.prog.valueChanged.connect(lambda v: seen_p.append(v))
+dlg._send()
+for _ in range(60):
+    app.processEvents(); time.sleep(0.03)
+assert seen_p and seen_p[0] == 3 and max(seen_p) >= 95 and seen_p[-1] == 100 and seen_p == sorted(seen_p), seen_p
+print("ok send progress")
+# the mail server gets the message in pieces and progress follows
+class FakeSMTP:
+    def __init__(self): self.got = []
+    def send(self, d): self.got.append(len(d))
+fs = FakeSMTP(); pr = []
+RE._chunked(fs, pr.append)
+fs.send(b"x" * 200000)
+assert len(fs.got) == 4 and sum(fs.got) == 200000 and pr[-1] == 1.0 and pr == sorted(pr), (fs.got, pr)
+print("ok smtp progress")

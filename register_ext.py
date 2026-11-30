@@ -693,7 +693,7 @@ def mail_ready(S):
     return bool(S.get("smtp_host") and S.get("mail_address") or S.get("smtp_host") and S.get("smtp_user"))
 
 
-def deliver(S, m, bcc_me=False, thread_id=""):
+def deliver(S, m, bcc_me=False, thread_id="", progress=None):
     """Send m through the chosen account. The copy to myself is a Bcc header (web services) or an extra recipient (mail server)."""
     import mail_oauth
     k = S.get("mail_provider") or "smtp"
@@ -701,8 +701,10 @@ def deliver(S, m, bcc_me=False, thread_id=""):
     if k in ("gmail", "outlook"):
         if bcc_me and me:
             m["Bcc"] = me
-        info = (mail_oauth.send(S, k, m, thread_id) if thread_id else mail_oauth.send(S, k, m)) or {}
-        if thread_id and k == "gmail":                           # a reply belongs to the conversation: it stays in the inbox (Gmail files what you send under Sent only)
+        info = mail_oauth.send(S, k, m, thread_id, progress=(lambda f: progress(f, "Sending")) if progress else None) or {}
+        if thread_id and k == "gmail":
+            if progress:
+                progress(1.0, "Keeping it in the conversation")                           # a reply belongs to the conversation: it stays in the inbox (Gmail files what you send under Sent only)
             try:
                 for t_ in {thread_id, info.get("threadId") or thread_id}:
                     mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
@@ -711,7 +713,10 @@ def deliver(S, m, bcc_me=False, thread_id=""):
         return
     c = {x: S.get(x, "") for x in ("smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass")}
     rc = [a for hdr in ("To", "Cc") for a in addresses(m[hdr] or "")] + ([me] if bcc_me and me else [])
-    MailMixin._send_with_bcc(c, m, rc) if rc else smtp_send(c, m)
+    cb_ = (lambda f: progress(f, "Sending")) if progress else None
+    MailMixin._send_with_bcc(c, m, rc, cb_) if rc else smtp_send(c, m, cb_)
+    if progress and S.get("imap_host"):
+        progress(1.0, "Saving a copy in Sent")
     if S.get("imap_host"):                                       # a non-Gmail account in the Mail tab: keep a copy in its Sent folder
         try:
             import mail_imap
@@ -720,7 +725,7 @@ def deliver(S, m, bcc_me=False, thread_id=""):
             pass
 
 
-def smtp_send(c, msg):
+def smtp_send(c, msg, progress=None):
     host, port, sec = c["smtp_host"], int(c["smtp_port"]), c["smtp_security"]
     if not host:
         raise RuntimeError("no mail server set")
@@ -736,12 +741,30 @@ def smtp_send(c, msg):
     try:
         if c.get("smtp_user"):
             s.login(c["smtp_user"], c.get("smtp_pass", ""))
+        _chunked(s, progress)
         s.send_message(msg)
     finally:
         try:
             s.quit()
         except Exception:
             pass
+
+
+def _chunked(s, progress):
+    """The message goes to the mail server in pieces, and progress(fraction) is told how much has gone."""
+    if not progress:
+        return
+    orig = s.send
+
+    def send(data):
+        b = data.encode("utf-8", "surrogateescape") if isinstance(data, str) else bytes(data)
+        if len(b) < 65536:
+            return orig(b)
+        n = len(b)
+        for i in range(0, n, 65536):
+            orig(b[i:i + 65536])
+            progress(min(1.0, (i + 65536) / float(n)))
+    s.send = send
 
 
 def addresses(t):
@@ -6902,7 +6925,7 @@ class MailMixin:
         threading.Thread(target=work, daemon=True).start()
 
     @staticmethod
-    def _send_with_bcc(cfg, m, rcpts):
+    def _send_with_bcc(cfg, m, rcpts, progress=None):
         host, port, sec = cfg["smtp_host"], int(cfg["smtp_port"]), cfg["smtp_security"]
         ctx = ssl.create_default_context()
         s = smtplib.SMTP_SSL(host, port, context=ctx, timeout=90) if sec == "SSL" else smtplib.SMTP(host, port, timeout=90)
@@ -6914,6 +6937,7 @@ class MailMixin:
                     s.ehlo()
             if cfg.get("smtp_user"):
                 s.login(cfg["smtp_user"], cfg.get("smtp_pass", ""))
+            _chunked(s, progress)
             s.send_message(m, to_addrs=rcpts)
         finally:
             try:
