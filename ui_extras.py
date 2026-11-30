@@ -6097,6 +6097,14 @@ class MailPage(_QW):
         if tree:
             lm.addSeparator()
         a_new = lm.addAction("Create new label...")
+        mv = m.addMenu("Move to")
+        a_inb = mv.addAction("Inbox")
+        a_spam = mv.addAction("Spam")
+        mv.addSeparator()
+        mvacts = {}
+        for nm, ind, lid, full in tree:
+            a = mv.addAction(mail_swatch(self.lcol.get(lid, MAIL_NOCOL)), full)
+            mvacts[a] = (lid, full)
         m.addSeparator()
         a_proj = m.addAction("Create a project from this mail") if (len(ids) == 1 and getattr(self.host, "board_page", None) is not None) else None
         a_link = m.addAction("Add to a project...") if (getattr(self.host, "board_page", None) is not None) else None
@@ -6131,6 +6139,13 @@ class MailPage(_QW):
             self.act("trash", ids)
         elif act is a_new:
             self.new_label()
+        elif act is a_inb:                                                  # back into the Inbox (also out of Trash and Spam), whatever folder it is in now
+            self.modify(ids, add=["INBOX"], remove=["TRASH", "SPAM"], cb=lambda: (self._drop_removed(ids) if self.label in ("TRASH", "SPAM") else None, self.say("Moved back to the Inbox")))
+        elif act is a_spam:
+            self.modify(ids, add=["SPAM"], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label not in ("SPAM", "ALL") else None, self.say("Moved to Spam")))
+        elif act in mvacts:                                                 # moved: in the label and no longer in the Inbox
+            lid, full = mvacts[act]
+            self.modify(ids, add=[lid], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label == "INBOX" else None, self.say("Moved to " + full)))
         elif act in acts:
             lid, full = acts[act]
             if lid in have:

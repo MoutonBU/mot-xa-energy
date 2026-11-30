@@ -267,3 +267,8 @@ d.mic = FakeMic()
 d.toggle_rec(); assert d.mic.on and d.rec_btn.text().startswith("■")
 d.toggle_rec(); assert d.voices and d.voicelist.count() == 1 and not d.mic.on
 print("ok voice")
+# right-click menu: Move to > Inbox / Spam / label
+_ins = __import__("inspect")
+src = _ins.getsource(U.MailPage._row_menu)
+assert 'addMenu("Move to")' in src and 'add=["INBOX"], remove=["TRASH", "SPAM"]' in src and 'remove=["INBOX"]' in src
+print("ok move menu")
