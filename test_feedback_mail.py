@@ -320,3 +320,22 @@ RE._chunked(fs, pr.append)
 fs.send(b"x" * 200000)
 assert len(fs.got) == 4 and sum(fs.got) == 200000 and pr[-1] == 1.0 and pr == sorted(pr), (fs.got, pr)
 print("ok smtp progress")
+# the pictures of the quoted emails came with other names: they take the references nothing answers to, in order; the sender's own signature picture does not
+import email.message as _emm
+mm = _emm.EmailMessage(); mm["Subject"] = "x"; mm.set_content("hi")
+mm.add_alternative("<p>x</p>", subtype="html")
+rel = mm.get_payload()[1]
+def addp(cid, data):
+    rel.add_related(data, maintype="image", subtype="png", cid="<%s>" % cid, filename=cid + ".png", disposition="inline")
+addp("mcpsig0", b"\x89PNGsig")
+for i in range(3):
+    addp("q%d-weird%d" % (i + 1, i), b"\x89PNGq%d" % i)
+raw_b = base64.urlsafe_b64encode(bytes(mm)).decode()
+mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: {"raw": raw_b}
+inl = {}
+mp._raw_fill("MX", inl, ["ii_a", "ii_b", "ii_c"], "", "", ["mcpsig0", "ii_a", "ii_b", "ii_c"])
+assert inl == {"ii_a": b"\x89PNGq0", "ii_b": b"\x89PNGq1", "ii_c": b"\x89PNGq2"}, inl
+inl = {}
+mp._raw_fill("MX", inl, ["ii_a", "ii_b", "ii_c", "ii_d", "ii_e"], "", "", ["mcpsig0", "ii_a", "ii_b", "ii_c", "ii_d", "ii_e"])
+assert "ii_d" not in inl and "ii_e" not in inl and not any(v == b"\x89PNGsig" for v in inl.values()), inl.keys()      # fewer pictures than references: nothing is guessed
+print("ok quote pictures with changed names")

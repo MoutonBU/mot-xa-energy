@@ -6895,7 +6895,7 @@ class MailPage(_QW):
             if miss_ and not self.S.get("imap_host"):
                 self._diag("Mail picture not matched: message %s references %s; the email's parts are: %s" % (
                     m.get("id"), miss_, [(a_["mime"], a_["name"], a_["cid"], a_.get("xid", ""), a_["size"], bool(a_["id"]), bool(a_["data"])) for a_ in atts]))
-                todo.append((inline, "_raw:" + str(m.get("id")), lambda mid=m.get("id"), r_=miss_, inl=inline, t_=tid, sj=mail_header(m, "Subject"): self._raw_fill(mid, inl, r_, t_, sj)))
+                todo.append((inline, "_raw:" + str(m.get("id")), lambda mid=m.get("id"), r_=miss_, inl=inline, t_=tid, sj=mail_header(m, "Subject"), ar=sorted(refs): self._raw_fill(mid, inl, r_, t_, sj, ar)))
             if not any(t_[0] is inline for t_ in todo):
                 inline["_done"] = True                                # nothing is on its way for this email: a picture not found is said so, not left as a gap
             res.append((m, html, plain, atts, inline))
@@ -6982,7 +6982,7 @@ class MailPage(_QW):
                             left.discard(k)
         self._diag("Mail pictures looked up in the related emails of '%s': %d found, %d still missing" % (core, len(refs) - len(left), len(left)))
 
-    def _raw_fill(self, mid, inline, refs, tid="", subject=""):
+    def _raw_fill(self, mid, inline, refs, tid="", subject="", allrefs=()):
         """Last resort for a picture the email's parts did not give: the whole email is read in one request and the pictures are taken from it by their Content-ID,
         file name or, failing that, in order."""
         import email as _em
@@ -6996,19 +6996,28 @@ class MailPage(_QW):
                 data = part.get_payload(decode=True) or b""
                 if data:
                     pics.append(((part.get("Content-ID") or "").strip("<> ").lower(), (part.get_filename() or "").lower(), data))
+        import urllib.parse as _up
+
+        def same(c, r):                                             # a Content-ID and a reference that are the same picture, however the sender's program wrote them
+            c, r = _up.unquote(c.lower()), _up.unquote(r.lower())
+            return bool(c) and (c == r or c.split("@")[0] == r.split("@")[0] or c.endswith("-" + r) or r.endswith("-" + c) or c.endswith("_" + r))
+        self._diag("Mail raw pictures of message %s: %s; references still missing: %s" % (mid, [(x[0], x[1], len(x[2])) for x in pics], list(refs)))
         left = []
         for r in refs:
-            hit = next((x for x in pics if x[0] and (x[0] == r or x[0].split("@")[0] == r.split("@")[0])), None) or next((x for x in pics if x[1] and x[1] == r), None)
+            hit = next((x for x in pics if x[0] and same(x[0], r)), None) or next((x for x in pics if x[1] and x[1] == r), None)
             if hit:
                 inline[r] = hit[2]
                 pics.remove(hit)
             else:
                 left.append(r)
-        for r in left:
-            nid = next((x for x in pics if not x[0]), None)         # only a picture with no Content-ID of its own can stand in for a reference nothing answers to
-            if nid:
-                pics.remove(nid)
-                inline[r] = nid[2]
+        # pictures the email's own text does not name at all (not the signature, not a pasted picture of the sender) are the pictures of the quoted emails
+        # whose names were changed on the way: when there are as many of them as references nothing answers to, they belong to them in order
+        everyref = list(allrefs)
+        free = [x for x in pics if not (x[0] and any(same(x[0], q) for q in everyref))]
+        if left and len(free) >= len(left):
+            for r, x in zip(left, free):
+                inline[r] = x[2]
+            left = []
         if tid and [r for r in refs if r not in inline]:
             try:
                 self._related_fill(tid, subject, inline, refs)
@@ -7016,7 +7025,7 @@ class MailPage(_QW):
                 if str(e) == "busy":
                     raise
                 self._diag("Mail related lookup failed: %s" % e)
-        self._diag("Mail picture fallback for message %s: %d references, %d picture(s) found in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics) + len(refs) - len(left) + len(left), len([r for r in refs if r not in inline])))
+        self._diag("Mail picture fallback for message %s: %d references, %d picture(s) in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics), len([r for r in refs if r not in inline])))
         return True
 
     def _big_text(self, m):

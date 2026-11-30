@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.447
+Current version: 1.86.448
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: the pictures of an old forward that was sent without proper names are found again (1.86.448).** For the email 'Re: FW: FW: ABSA Feedback' the program's log showed 23 pictures in the email itself (12 more than the signature and pasted picture it had matched) but 12 pictures named in the text that none of them answered to by name: the older version had sent the quoted pictures under other names. The pictures the text does not name (never the sender's signature or pasted picture) are now given, in order, to the references nothing answers to, only when there are at least as many of them as references, so a picture is never guessed when the numbers do not agree. The log now lists the pictures found in such an email, so a remaining gap can be traced exactly.
 - **Mail: pictures stay inline where the sender placed them (1.86.447).** The pictures of an earlier email that sit in a reply's quoted text are no longer listed as a grid of attachments under the newest email (this undoes that part of 1.86.441). They show inside the email text, in their place: in the original email's own card, and inside the quoted text when you press 'Show quoted text'.
 - **Mail: a progress bar while an email is sent (1.86.446).** Pressing Send shows a bar in the email window: Preparing the email, then Sending with the real share of the email that has gone out (Gmail, Outlook and mail servers alike, so a big attachment is visible), then keeping it in the conversation / saving a copy in Sent, then Sent. If it fails, the bar goes and the reason is shown.
 - **Mail: a reply or forward no longer copies the original's pictures into the new email (1.86.445).** The pictures stay in the original email, where the sender placed them; the quoted text in the new email shows '[picture - see the original email]' instead of repeating them (this replaces the picture copying added in 1.86.440). Replies and forwards also open at once again, without waiting for the pictures.
