@@ -29,10 +29,13 @@ the program's code_update and need a restart.
 - No hard-coded compliance figures you are not sure of (SANS limits, zoning limits): ask him or take them from the rules already in the code.
 
 ## Release process (every change)
-1. Edit code, run the relevant `test_*.py` with `QT_QPA_PLATFORM=offscreen python test_x.py`.
-2. Add an entry at the top of `RELEASE_NOTES.md` and bump `RELEASE_NUMBER` (currently 1.86.467; next 1.86.468). Keep "Current version" in the notes in step.
+1. Edit code. The owner does NOT want test runs on every change (they take ~7 minutes): push straight to the build. All tests can be run by hand
+   on GitHub (Actions > Tests > Run workflow) or locally with `python run_tests.py` (each test gets its own empty home folder; see KNOWN_FAILING and FLAKY there).
+2. Add an entry at the top of `RELEASE_NOTES.md` and bump `RELEASE_NUMBER` (see the file for the current number). Keep "Current version" in the notes in step.
 3. `git add -A` first (new modules must be staged), then `python release_kind.py`: "code" = small code update, "full" = new installer.
-   "full" happens when a non-.py file changes or a new import appears. Tests must not leave files in `outputs/`.
+   "full" happens when a non-.py file changes or a program file imports a new library (test files and `.github/` never count).
+   A full release also uploads a quick code-only variant for the previous installer; the program lets the user choose Full or Quick.
+   Commit BEFORE running release_kind.py: it reads the release history from git. Tests must not leave files in `outputs/`.
 4. Commit, push to main. Commit messages end with the Co-Authored-By / Claude-Session lines your own environment asks for.
 
 ## Architecture notes
@@ -46,16 +49,22 @@ the program's code_update and need a restart.
 - Detail tool: `mot_detail_notes_app.py` (workspace, View canvas), `detail_generator_ui.py` (request panel above it), `detail_generator.py` (Claude draws
   a detail as polygons), `detail_to_dwg.py` (DXF logic, palette), `detail_crop.py` (white-page display copy and Crop). The on-screen "paper" look is a recoloured
   COPY; the exported DXF keeps the house colours.
+- My details / first run: `first_run.py` (name, company, registration once; new projects and the signature use them). Undo for deletes: `undo_delete.py`
+  (Light & ventilation and XA snapshots; `keep()`/`offer()` for any tool's lists: Costing, materials, Invoicing). Plain-language errors: `plain_errors.py`
+  (wraps every QMessageBox warning/critical/information; quiet status-bar note for uncaught errors). Text size: `text_size.py` (slider over `app_shell.ZOOM`).
 - PySide gotchas: `QMenu.exec` cannot be monkeypatched (use `simple_view._run_menu`); a hung test usually means an exception loop in a QTimer.
 
-## Known failing tests (also fail on the commit before these changes)
-`test_sdp_generate.py` (block-list assertion), `test_home_cards.py` (no animated button icon found).
+## Known failing tests
+`test_feedback_mail.py` (quoted pictures not fetched when the quote opens), `test_site_export.py` ('Main Water Line' not in the exported DXF: the label
+is dropped when its start point lies outside the export frame; check whether that is right), `test_home_cards.py` (no animated button icon found).
+Flaky: `test_imap.py`, `test_board.py` (run twice by run_tests.py).
 
 ## Not built yet (ideas the owner has seen)
-First-run setup (name, company, logo, signature once); Undo for deletes plus auto-save recovery; Costing/Invoicing/Orders "Defaults" link;
-Detail tool Quick start; plain-language errors; example project; text-size slider; SANS 10400-O minimum light/ventilation percentages per room type
+Done since: first-run setup, undo for deletes, plain-language errors, text-size slider, quick-or-full updates.
+Still open: Costing/Invoicing/Orders "Defaults" link; Projects board linked to the program's project and to-dos that tick themselves; editable board
+templates; Detail tool Quick start; example project; SANS 10400-O minimum light/ventilation percentages per room type
 (waiting for the owner to confirm the table); attachment shelf; live "check as you type" grammar.
 
 ## Secrets
-`mail_client.json` (Google OAuth client id and secret) and the Anthropic API key are NOT in this package. Ask the owner, or copy `mail_client.json`
+`mail_client.json` (Google OAuth client id and secret) IS in the repo and in every installer (a desktop-app client is not confidential); the Anthropic API key is not. Ask the owner, or copy `mail_client.json`
 from his machine, before testing Mail sign-in.

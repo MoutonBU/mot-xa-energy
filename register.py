@@ -2197,7 +2197,6 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
 
     def import_sheet_index(self):
         """Pick the sheet index file(s); one per block or house, or one for the whole job. A small window shows what was found and lets you name each block."""
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox
         files, _ = QFileDialog.getOpenFileNames(self, "Sheet index from Archicad: pick one for each block or house (you can pick several)", "", "Sheet index (*.pdf *.csv *.txt *.tsv *.xlsx);;All files (*)")
         if not files:
             return

@@ -479,9 +479,6 @@ def _search(c, crit, charset=True):
 FETCH_META = "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.700>)"
 
 
-def _marker(flags):
-    return "|".join(sorted(f.lower() for f in flags if f.lower() in ("\\seen", "\\flagged", "\\deleted")))
-
 
 def _lmap(S):
     try:
@@ -1092,15 +1089,6 @@ def _ensure(c, folder):
     except Exception:
         pass
 
-
-def _copy(c, uset, dest):
-    q = '"%s"' % _utf7_enc(dest)
-    typ, r = c.uid("COPY", uset, q)
-    if typ != "OK":
-        _ensure(c, dest)
-        typ, r = c.uid("COPY", uset, q)
-    if typ != "OK":
-        raise RuntimeError("the mail server could not put the email in %s" % dest)
 
 
 def _drop_copies(c, folder, mids):

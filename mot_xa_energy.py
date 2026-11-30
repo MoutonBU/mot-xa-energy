@@ -2317,31 +2317,6 @@ def _is_tag_like(t):
     return len(t.split()) == 1 and bool(SCHED_TAG_RE.match(_norm_tag(t)))
 
 
-def _line_blocks(lines):
-    """Join stacked lines (name above area) into label blocks, like a PDF would.
-    Lines that are just a window/door tag stay on their own."""
-    blocks = []
-    for x0, y0, x1, y1, t in sorted(lines, key=lambda l: (l[1], l[0])):
-        merged = False
-        if not _is_tag_like(t):
-            for b in reversed(blocks):
-                if b["tag"]:
-                    continue
-                gap = y0 - b["y1"]
-                if (-0.3 * b["lh"] <= gap <= 0.9 * b["lh"] and
-                        abs((x0 + x1) / 2 - b["cx"]) <= 0.6 * max(x1 - x0, b["x1"] - b["x0"])):
-                    b["text"].append(t)
-                    b["x0"], b["x1"] = min(b["x0"], x0), max(b["x1"], x1)
-                    b["y1"] = max(b["y1"], y1)
-                    b["cx"] = (b["x0"] + b["x1"]) / 2
-                    merged = True
-                    break
-        if not merged:
-            blocks.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "text": [t],
-                           "lh": max(y1 - y0, 1.0), "cx": (x0 + x1) / 2,
-                           "tag": _is_tag_like(t)})
-    return [(b["x0"], b["y0"], b["x1"], b["y1"], "\n".join(b["text"]), 0, 0) for b in blocks]
-
 
 def _cluster_rows(words, tol):
     """Group word boxes into text rows (top to bottom), each sorted left to right."""
@@ -7274,9 +7249,6 @@ def read_ifc_model(path):
                     high_linked[0] += 1
             ranked.append((it, el, pos, rk))
 
-    def _bare(n_):
-        return re.sub(r"^\s*u(?:nit)?\s*\d+\s*[-_. ]\s*", "", str(n_ or ""), flags=re.I).strip().lower()
-
     def _put(it, el, gid):
         t = gid2room[gid]["tags"]; t[it["tag"]] = t.get(it["tag"], 0) + 1
         gid2room[gid].setdefault("_wel", []).append((it["tag"], el.GlobalId))
@@ -7535,7 +7507,7 @@ def weather_stats(w, north=0.0):
 
 def weather_chart(w, size=(700, 230)):
     """Daily mean, highest and lowest dry-bulb temperature through the year (QImage)."""
-    import numpy as np, math
+    import math
     from PySide6.QtGui import QImage
     W, H = size
     img = QImage(W, H, QImage.Format_RGB32)
@@ -8789,7 +8761,7 @@ class ZaZoneMap(QWidget):
             self.update()
 
     def _render_base(self):
-        from PySide6.QtGui import QPixmap, QPainterPath
+        from PySide6.QtGui import QPixmap
         dpr = self.devicePixelRatioF()
         pm = QPixmap(int(self.width() * dpr), int(self.height() * dpr))
         pm.setDevicePixelRatio(dpr)
@@ -9130,7 +9102,6 @@ def sim_build_model(geo, meta=None):
     are interior (adiabatic in EnergyPlus), the lowest floor sits on the ground and the top ceiling is the roof."""
     import math
     from shapely.geometry import Polygon, Point
-    from shapely.geometry.polygon import orient
     meta = meta or {}
     zones = []
     for i, s_ in enumerate(geo["spaces"]):
@@ -9322,7 +9293,6 @@ def _sim_sched_pieces(hours, start=18.0):
 
 def sim_write_idf(model, cons, glass, loc, path, epw_name="weather.epw", infil_ach=0.5, tground=18.0, glass_default=(5.6, 0.77)):
     """EnergyPlus 24.1 input file: geometry, constructions, ideal-loads heating and cooling with a 19-25 C band, evening lighting, monthly loads."""
-    import math
     L = []
 
     def obj(*fields):
@@ -13845,13 +13815,6 @@ class MainWindow(QMainWindow):
             self._mark_clean()
 
     # ---- importing from PDFs and screenshots (everything runs offline) ----
-    def _confirm_replace(self, table, what):
-        if table.rowCount() == 0:
-            return True
-        ans = QMessageBox.question(
-            self, APP_NAME, f"Replace the current {what} with the imported data?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        return ans == QMessageBox.StandardButton.Yes
 
     def _install_ifcopenshell(self, then):
         """The program is offline by default, so ask first, then install the IFC reader once."""
@@ -16445,7 +16408,7 @@ class MainWindow(QMainWindow):
         placed straight onto the site plan."""
         import datetime, html as _h
         from PySide6.QtGui import QPdfWriter, QPageSize, QPageLayout, QTextDocument, QFont
-        from PySide6.QtCore import QMarginsF, QSizeF, QUrl
+        from PySide6.QtCore import QMarginsF, QSizeF
         e = lambda x: _h.escape(str(x))
         RED, DARK = "#C8102E", "#DCDCDC"
         st = self.cov_state()
@@ -17208,25 +17171,6 @@ class MainWindow(QMainWindow):
         base = floor.lower()
         return w == base or w == base + " (on the ground)" or w.startswith(base)
 
-    def _floors_overview(self):
-        """One line per storey: what has been entered for it, and what is (not) needed."""
-        floors = list(self.floors)
-        els = [el for el in self.xa_elements if xa_category(el.get("type", "")) == "floors"]
-        rows = []
-        for i, f in enumerate(floors):
-            mine = [el for el in els if self._floor_matches(el.get("where"), f, i)]
-            if mine:
-                txt = "; ".join(f"{html.escape(el.get('name', ''))} ({el.get('type', '').split(' (')[0]})" for el in mine)
-            elif i == 0:
-                txt = "slab on the ground: no XA minimum unless it has underfloor heating"
-            else:
-                txt = "nothing entered: only needed if this floor is suspended over a cold space or has underfloor heating"
-            rows.append(f"<b>{html.escape(f)}</b>: {txt}")
-        unassigned = [el for el in els if not (el.get("where") or "").strip()]
-        if unassigned:
-            rows.append("<span style='color:#E0A030'>Choose the floor for: " +
-                        ", ".join(html.escape(el.get("name", "")) for el in unassigned) + "</span>")
-        return "<br>".join(rows)
 
     def _floor_exact(self, where, f):
         w = (where or "").strip().lower()
@@ -17971,7 +17915,6 @@ class MainWindow(QMainWindow):
 
     def _orient_report_parts(self, cell, okc, badc):
         """(intro text, table head, table rows, widths, notes) for the orientation section of both reports."""
-        import html as _h
         o = getattr(self, "xa_orient", None)
         if not o:
             return None
@@ -23903,7 +23846,6 @@ def main():
                     if dumped == 0 or (dumped == 1 and gap > 10) or (dumped == 2 and gap > 30):
                         dumped += 1
                         try:
-                            import io
                             p = os.path.join(diag_dir(), "freeze_tmp.txt")
                             with open(p, "w", encoding="utf-8") as ff:
                                 faulthandler.dump_traceback(file=ff, all_threads=True)

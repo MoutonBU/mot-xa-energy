@@ -575,9 +575,6 @@ def road_length(pts, smooth=True):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(c, c[1:]))
 
 
-def _near_poly(pt, poly, tol):
-    return pip(pt, poly) or min(seg_pt(pt, poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly))) <= tol
-
 
 def road_bays(pts, width, site, r=None, keep=(), name="Road", smooth=True, left=-1, right=-1, start=0.0, wide=None, zone=None, reach=12.0):
     """bays down the sides of the road, nose to the kerb: the road is their aisle, so they connect to it seamlessly.

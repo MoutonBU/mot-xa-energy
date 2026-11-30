@@ -3945,29 +3945,6 @@ class SiteServicesPage(ToolBase):
             self.solve_now()
 
     # ---- DXF
-    def _choose_shape(self, shapes, title, prefer):
-        if not shapes:
-            QMessageBox.information(self, title, "No closed outlines were found in that drawing. Close the outline (a closed polyline, or lines that meet at their ends).")
-            return None
-        dlg = QDialog(self)
-        dlg.setWindowTitle(title)
-        v = QVBoxLayout(dlg)
-        v.addWidget(QLabel("Pick the outline:"))
-        lw = QListWidget()
-        for s_ in shapes:
-            xs, ys = [p[0] for p in s_["poly"]], [p[1] for p in s_["poly"]]
-            lw.addItem("%.1f m2   %.1f x %.1f m   %d corners   layer %s" % (s_["area"], max(xs) - min(xs), max(ys) - min(ys), len(s_["poly"]), s_["layer"]))
-        lw.setCurrentRow(prefer(shapes))
-        lw.itemDoubleClicked.connect(lambda *_: dlg.accept())
-        v.addWidget(lw)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.accepted.connect(dlg.accept)
-        bb.rejected.connect(dlg.reject)
-        v.addWidget(bb)
-        dlg.resize(520, 360)
-        if dlg.exec() != QDialog.DialogCode.Accepted or lw.currentRow() < 0:
-            return None
-        return shapes[lw.currentRow()]
 
     def _read_dxf(self, path):
         try:

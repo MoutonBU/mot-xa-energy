@@ -40,5 +40,5 @@ ex = bbox.extents(d2.modelspace())
 assert ex.extmax.x <= (x0 + x1) / 2 + 1e-3 and ex.extmax.y <= (y0 + y1) / 2 + 1e-3, (ex.extmax, (x0 + x1) / 2)
 for f in set(glob.glob(os.path.join(str(dn.OUT_DIR), "generated_Sample_*")) + glob.glob(os.path.join(str(dn.OUT_DIR), "*_crop_*"))):
     os.remove(f)
-win.view.grab().save("/tmp/claude-0/-home-claude/3e984422-d403-5b77-8b1a-953c242365ed/scratchpad/paper.png") if os.environ.get("SHOT") else None
+win.view.grab().save(os.path.join(__import__("tempfile").gettempdir(), "paper.png")) if os.environ.get("SHOT") else None
 print("ok paper and crop")

@@ -2575,7 +2575,7 @@ class AreaTile(QPushButton):
             self._pm = pm if not pm.isNull() else None
 
     def _paint_logo(self):
-        from PySide6.QtGui import QPainter, QPainterPath, QPen, QLinearGradient
+        from PySide6.QtGui import QPainter, QPen, QLinearGradient
         from PySide6.QtCore import QRectF
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -2650,7 +2650,6 @@ class OrderToast(QWidget):
 
     def __init__(self, rows, logo_png, on_open, urgent, on_accept=None):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
-        from PySide6.QtGui import QPixmap
         from PySide6.QtCore import QVariantAnimation, QEasingCurve
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -2980,7 +2979,7 @@ class LogMixin:
         self._ch_title.setText("Changes the client asked for on %s (%d)%s" % (g, len(chs), ", newest first. Click a change to open it." if chs else ": none yet. Follow-up emails about this house appear here."))
         if not hasattr(self, "_ch_open"):
             self._ch_open = set()
-        from PySide6.QtWidgets import QPlainTextEdit, QToolButton
+        from PySide6.QtWidgets import QPlainTextEdit
         for c in reversed(chs):
             card = QFrame()
             card.setStyleSheet("QFrame#chc{border:1px solid %s;border-radius:8px;}" % ("#d8132b" if self._is_urgent(c) else "#3a3f46"))
@@ -3253,41 +3252,6 @@ class LogMixin:
         except Exception:
             pass
 
-    def _urgent_popup(self, alerts):
-        from PySide6.QtWidgets import QApplication
-        seen_, rows = set(), []
-        for g, subj, how in alerts:
-            if g in seen_:
-                continue
-            seen_.add(g)
-            rows.append("%s  (%s: %s)" % (g, "the client wrote again" if how == "again" else "new urgent order", subj))
-        box = QMessageBox(self.window())
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Urgent order")
-        box.setText("<b>URGENT</b> - the client needs attention on:<br><br>" + "<br>".join(x.replace("<", "&lt;") for x in rows) +
-                    "<br><br>It is now at the top of the Orders list, marked Urgent.")
-        op = box.addButton("Open the first one", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
-        first = next(iter(seen_))
-        box.setModal(False)
-
-        def clicked(b):
-            if b is op:
-                try:
-                    self.show_orders("Order")
-                    ue = next((x for x in self.log if x.get("group") == first and self._is_urgent(x)), None)
-                    self._open_area(self._area_of(ue) if ue else NOT_SORTED)
-                    self._open_group("Order", first)
-                except Exception:
-                    pass
-        box.buttonClicked.connect(clicked)
-        self._popups = getattr(self, "_popups", [])[-3:] + [box]
-        box.show()
-        box.raise_()
-        try:
-            QApplication.alert(self.window(), 0)
-        except Exception:
-            pass
 
     def show_orders(self, kind="Order"):
         """Opens the Orders tool (or the register's own page when the tool is not there) on the Orders or Client changes page."""
@@ -3545,7 +3509,6 @@ class LogMixin:
             self._expired_told = False
             self._update_banners()
         import mail_inbox
-        from email.utils import parseaddr
         base = S.pop("inbox_baseline", False)
         seen = list(S.get("inbox_seen", []))
         houses = [g["name"] for g in self.groups]
@@ -4695,7 +4658,6 @@ class LogMixin:
                 "QPushButton:hover{border-color:#d8132b;}")
 
     def _tile_page(self, kind):
-        from flow_layout import FlowLayout
         pg = QWidget()
         v = QVBoxLayout(pg)
         v.setContentsMargins(0, 6, 0, 0)

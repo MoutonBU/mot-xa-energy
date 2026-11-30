@@ -625,7 +625,6 @@ class PlanView(QGraphicsView):
 
     def mark_problems(self, items):
         """Red outline and a flag on windows the energy check names: items = [(ring, tag, reasons, room)]."""
-        from PySide6.QtWidgets import QGraphicsSimpleTextItem
         names = {"solar": "solar heat gain", "conductance": "conductance (U-value)", "area": "too much glass", "facade": "facade limit (table 4)"}
         for ring, tag, why, room in items:
             it = QGraphicsPathItem(self._path((ring, [])))
@@ -1051,7 +1050,7 @@ class PlanPage(QWidget):
         self.win = win
         self._plan, self._path, self._busy = None, "", False
         self._result, self._rows = {}, []
-        from PySide6.QtWidgets import QCheckBox, QListWidget, QScrollArea
+        from PySide6.QtWidgets import QCheckBox, QListWidget
         root = QHBoxLayout(self)
         root.setContentsMargins(10, 8, 10, 8)
         left = QVBoxLayout()
@@ -1076,7 +1075,6 @@ class PlanPage(QWidget):
         self.fit_btn.clicked.connect(lambda: self.view.fit())
         top.addSpacing(10)
         top.addWidget(self.fit_btn)
-        from PySide6.QtWidgets import QToolButton
         for glyph, tip, fn in (("\u2212", "Zoom out (- key, mouse wheel)", lambda: self.view.zoom(1 / 1.3)),
                                ("+", "Zoom in (+ key, mouse wheel)", lambda: self.view.zoom(1.3)),
                                ("\u25C0", "Pan left (arrow key, Shift + wheel)", lambda: self.view.pan(-0.25, 0)),

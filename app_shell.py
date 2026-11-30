@@ -407,7 +407,7 @@ class Ribbon(QFrame):
 
         def sections(tab_index, label):
             """A tool with a menu that scrolls the tab to one of its framed sections."""
-            from PySide6.QtWidgets import QMenu, QScrollArea, QGroupBox
+            from PySide6.QtWidgets import QMenu, QGroupBox
             b = self._tool(label, "layers", lambda: None)
             m = QMenu(b)
 
@@ -789,7 +789,6 @@ def _zw(w, force=False, defer=False):
             return
     except Exception:
         pass
-    from PySide6.QtWidgets import QLabel as _L
     b = d.get("_zb")
     if b is None:
         lay = w.layout()

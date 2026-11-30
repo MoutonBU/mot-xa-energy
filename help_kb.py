@@ -93,7 +93,7 @@ def excerpt(text, q, limit=520):
 
 def ui_index(win):
     """Every labelled button, check box and menu entry on screen: [(where, label, tip)]."""
-    from PySide6.QtWidgets import QAbstractButton, QMenu, QTabWidget
+    from PySide6.QtWidgets import QAbstractButton
     out, seen = [], set()
     try:
         tabs = win.main_tabs

@@ -201,7 +201,6 @@ class PlanView(QWidget):
 
     # ---- drawing
     def draw(self, p, W, H, v=None, snapshot=False):
-        from PySide6.QtGui import QTransform
         pg = self.page
         verts, edges, blds = pg.verts(), pg.edges(), pg.buildings()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
