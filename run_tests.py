@@ -23,17 +23,25 @@ def changed_files():
 
 
 def main(names):
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
+    import shutil
+    import tempfile
+    if os.name == "nt" and os.environ.get("GITHUB_ACTIONS"):
+        os.makedirs(os.path.abspath("/tmp"), exist_ok=True)        # many tests write to /tmp, which on Windows is <drive>:\tmp
+    base_env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
     before = changed_files()
     bad, rows = [], []
     for t in names:
         t0 = time.time()
+        home = tempfile.mkdtemp(prefix="mcp_test_")        # each test starts with its own empty settings, accounts and autosave
+        env = dict(base_env, HOME=home, USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"))
+        os.makedirs(env["APPDATA"], exist_ok=True)
         try:
             p = subprocess.run([sys.executable, t], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=LIMIT)
             ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-12:]
         except subprocess.TimeoutExpired:
             ok, tail = False, ["timed out after %d s (often an exception loop in a QTimer)" % LIMIT]
         dt = time.time() - t0
+        shutil.rmtree(home, ignore_errors=True)
         known = t in KNOWN_FAILING
         state = "ok" if ok else ("known failure" if known else "FAILED")
         rows.append((t, state, dt))
