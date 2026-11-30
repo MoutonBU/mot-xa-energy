@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.466
+Current version: 1.86.467
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Detail tool: white page and crop (1.86.467).** The detail is now shown on a white page with black lines and text, and soil, gravel and hardcore in brown, so it is easy to see. This is only how it looks on screen: the DXF you export is unchanged (same colours, same layers), so it still pastes straight into Archicad. The half-moon button on the drawing switches back to the dark screen. New 'Crop to a part' tool: click two corners around the part you want and a new drawing holding only that part is made (fills and lines are cut at the box edge); the drawing you cropped from is not touched. The new drawing opens at once, ready for 'Auto note everything'.
 - **Detail tool: one tool instead of two (1.86.465).** The 'Detail notes' and 'Detail generator' tabs are merged. There is one workspace, and above it a closed bar '✨ Draw a detail from words: type or dictate it'. Click it to type or dictate a request and choose 'Draw with notes', 'Draw detail only' or 'Add the notes'; the drawing appears in the same workspace, and you click parts, add notes and export exactly as before. Open a DWG/DXF instead and the bar stays out of the way. Your saved details are in the same bar.
 - **Detail generator: room to work, and draw with or without notes (1.86.464).** The request box and 'My saved details' are now folds you click to open or close (the big 'No saved details yet' card is gone; the saved ones sit in a closed fold with their count). After a detail is drawn the request folds away so the drawing and its tools below get the whole screen; click the heading to bring it back. Three ways to draw: 'Draw with notes', 'Draw detail only' (just the shapes: then click any part and choose its spec, or press 'Auto note everything') and 'Add the notes' (puts the notes that were written for it on the drawing you have). Typing or 'Dictate (voice)' work as before.
 - **Quick start for Coverage & FAR (1.86.463).** On the first step there is a '✚ Quick start' button: the size of the stand, the two limits and one building (footprint and storeys). While you type it says the coverage and FAR and whether you are inside the limits, and 'Use these' fills the tool in.

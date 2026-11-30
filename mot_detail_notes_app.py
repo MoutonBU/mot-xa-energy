@@ -264,6 +264,7 @@ class View(QGraphicsView):
     bar_action = Signal(str)                 # "spec" / "snap" / "delete" / "ptr:<style>" from the floating bar
     note_text = Signal(int, str)             # note id, new text typed on the drawing
     note_resized = Signal(int, float)        # note id, new x of the edge you dragged
+    paper_toggle = Signal()
 
     def __init__(self):
         super().__init__()
@@ -277,7 +278,7 @@ class View(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setBackgroundBrush(QColor("#1a1a1a"))
+        self.setBackgroundBrush(QColor("#ffffff" if PAPER[0] else "#1a1a1a"))
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.scale(1, -1)  # DXF y is up
@@ -367,7 +368,8 @@ class View(QGraphicsView):
         self._chip = QLabel("100%", vp)
         self._chip.setObjectName("canvaschip")
         self._btns = []
-        for txt, tip, fn in (("+", "Zoom in", lambda: self.zoom_by(1.4)), ("\u2212", "Zoom out", lambda: self.zoom_by(1 / 1.4)),
+        for txt, tip, fn in (("\u25d0", "Switch between the white page and the dark screen", lambda: self.paper_toggle.emit()),
+                             ("+", "Zoom in", lambda: self.zoom_by(1.4)), ("\u2212", "Zoom out", lambda: self.zoom_by(1 / 1.4)),
                              ("\u2922", "Show the whole detail (F)", lambda: self.fit())):
             b = QPushButton(txt, vp)
             b.setObjectName("canvasbtn")
@@ -966,10 +968,26 @@ def collect_snaps(doc):
     return np.array(pts, dtype=float) if pts else None
 
 
-def build_scene(doc):
+PAPER = [True]                                   # the detail on a white page (black lines, brown soil); the DXF itself is never changed by this
+
+
+def build_scene(doc, paper=None):
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.pyqt import PyQtBackend
+    paper = PAPER[0] if paper is None else paper
     scene = QGraphicsScene()
+    if paper:
+        try:
+            import detail_crop
+            pd = detail_crop.paper_doc(doc)
+            ctx = RenderContext(pd)
+            ctx.set_current_layout(pd.modelspace())
+            lp = ctx.current_layout_properties
+            lp.set_colors("#ffffff")
+            Frontend(ctx, PyQtBackend(scene)).draw_layout(pd.modelspace(), finalize=True, layout_properties=lp)
+            return scene
+        except Exception:
+            scene = QGraphicsScene()
     Frontend(RenderContext(doc), PyQtBackend(scene)).draw_layout(doc.modelspace(), finalize=True)
     return scene
 
@@ -1852,7 +1870,7 @@ class Win(QMainWindow):
         tbm.addSpacing(14)
         tbm.addWidget(QLabel("or by hand:"))
         for key, label in (("spec", "Click a part and choose its spec"), ("pan", "Pan / zoom"), ("sheet", "Roof sheet"), ("purlin", "Purlin"), ("box", "Fill box"),
-                           ("line", "Line"), ("note", "Note"), ("edit", "Edit fill"), ("del", "Delete")):
+                           ("line", "Line"), ("note", "Note"), ("edit", "Edit fill"), ("del", "Delete"), ("crop", "Crop to a part")):
             b = QPushButton(label)
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
@@ -1940,6 +1958,7 @@ class Win(QMainWindow):
         self.view.note_clicked.connect(self.on_note_click)
         self.view.box_selected.connect(self.on_box_select)
         self.view.note_opened.connect(self.edit_on_drawing)
+        self.view.paper_toggle.connect(self.paper_switch)
         self.view.note_menu.connect(self.note_context_menu)
         self.view.bar_action.connect(self.on_bar_action)
         self.view.note_text.connect(self.set_note_text)
@@ -2288,6 +2307,7 @@ class Win(QMainWindow):
         "note": "Note: click the spot, then type the note text.",
         "edit": "Edit fill: click any fill in the drawing (e.g. the yellow box over the gutter) to recolour it as another material or delete it.",
         "del": "Delete: click one of your own elements to remove it.",
+        "crop": "Crop: click two opposite corners around the part you want to keep. A new drawing with only that part is made (this one is not changed); then add notes to it as usual.",
     }
 
     def set_tool(self, key):
@@ -2300,7 +2320,7 @@ class Win(QMainWindow):
         t = self.tool
         if t in ("sheet", "line") and self.pend:
             self.view.rubber(self.pend + [(x, y)])
-        elif t == "box" and self.pend:
+        elif t in ("box", "crop") and self.pend:
             (x0, y0) = self.pend[0]
             self.view.rubber([(x0, y0), (x, y0), (x, y), (x0, y)], closed=True)
         else:
@@ -2347,6 +2367,13 @@ class Win(QMainWindow):
                                "note": core.USER_MATS[mat][2]})
                 self.pend = []
                 self.view.rubber(None)
+        elif t == "crop":
+            self.pend.append((x, y))
+            if len(self.pend) == 2:
+                (a, b), (c, d_) = self.pend
+                self.pend = []
+                self.view.rubber(None)
+                self.crop_to(a, b, c, d_)
         elif t == "line":
             self.pend.append((x, y))
         elif t == "note":
@@ -2357,6 +2384,35 @@ class Win(QMainWindow):
             self.edit_fill(x, y)
         elif t == "del":
             self.delete_near(x, y)
+
+    def crop_to(self, x0, y0, x1, y1):
+        """Only the part inside the box, as a new drawing that opens here. The drawing you cropped from is not touched."""
+        import time
+        import detail_crop
+        if abs(x1 - x0) < 1e-6 or abs(y1 - y0) < 1e-6:
+            self.say("The box has no size: click two opposite corners.")
+            return
+        try:
+            doc = core.load_doc(self.work_dxf)
+            new, kept = detail_crop.crop_doc(doc, x0, y0, x1, y1)
+            if not kept:
+                self.say("Nothing is inside that box.")
+                return
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            out = OUT_DIR / ("%s_crop_%s.dxf" % (self.src.stem.replace("_noted", ""), time.strftime("%H%M%S")))
+            core.save_doc(new, out)
+            self.open_file(str(out))
+            self.say("Cropped: %s (%d things kept). The original is unchanged. Add the notes for this part now, e.g. 'Auto note everything'." % (out.name, kept))
+        except Exception as ex:
+            traceback.print_exc()
+            QMessageBox.warning(self, "Crop", str(ex))
+
+    def paper_switch(self):
+        PAPER[0] = not PAPER[0]
+        self.view.setBackgroundBrush(QColor("#ffffff" if PAPER[0] else "#1a1a1a"))
+        if self.items:
+            self.first_apply = False
+            self.timer.start()
 
     def add_user(self, el, rec=True):
         self.uid += 1
