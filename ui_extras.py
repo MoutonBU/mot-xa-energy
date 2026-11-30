@@ -6686,12 +6686,13 @@ class MailPage(_QW):
             for a, keys in zip(atts, keysof):                         # the name the page uses for it, even when the sender wrote it differently
                 if keys:
                     a["_inl"] = True                                  # it is part of the email's own text: not listed again as an attachment
+                    a["_keys"] = list(keys)
                 if keys and a["size"] < 12000000:
                     for k_ in keys:
                         if a["data"]:
                             inline[k_] = mail_b64(a["data"])
                     if not a["data"] and a["id"]:
-                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:]: self._fetch_att_keys(p, inline, ks)))
+                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:], sk=self._dupkey(keys[0], a["size"]): self._fetch_att_keys(p, inline, ks, sk)))
             for u in mail_web_images(html)[:8]:
                 if self.S.get("mail_images") or mail_trusted_image(u):
                     todo.append((inline, "url:" + u, lambda u=u: self._pcache("url|" + u, lambda: _web_picture(u))))
@@ -6784,8 +6785,14 @@ class MailPage(_QW):
         self._diag("Mail picture fallback for message %s: %d references, %d picture(s) found in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics) + len(refs) - len(left) + len(left), len([r for r in refs if r not in inline])))
         return True
 
-    def _fetch_att_keys(self, p, inline, ks):
-        v = self._pcache(p, lambda: self.mo.gmail_bytes(self.S, p, 45))
+    @staticmethod
+    def _dupkey(k, size):
+        """The same picture comes again with every reply of a long conversation (same Content-ID, same size): it is fetched once, whichever email asks first."""
+        k = (k or "").lower()
+        return ("cid|%s|%d" % (k, size)) if size and (("@" in k) or k.startswith("ii_") or len(k) >= 16) else ""
+
+    def _fetch_att_keys(self, p, inline, ks, sk=""):
+        v = self._pcache(sk or p, lambda: self.mo.gmail_bytes(self.S, p, 45))
         if v:
             for k_ in ks:
                 inline[k_] = v
@@ -6818,7 +6825,7 @@ class MailPage(_QW):
                             break
                         if k:
                             t[0]["err:" + t[1]] = str(e)[:80]
-            q = list(todo[:60])
+            q = list(todo)                                               # every picture of the conversation, not only the first sixty: a long chain has hundreds
             lk = _th.Lock()
 
             def worker():
@@ -7008,16 +7015,17 @@ class MailPage(_QW):
         self.run(work, done)
 
     def _clear_thread(self):
+        self._cards, self._sigs = {}, {}
         while self.thread_lay.count():
             w = self.thread_lay.takeAt(0).widget()
             if w:
                 w.hide()
                 w.deleteLater()
 
-    def _render_thread(self):
+    def _render_thread(self, only=None):
         self.thread_host.setUpdatesEnabled(False)                       # the page is drawn once, finished, not piece by piece
         try:
-            self._render_thread2()
+            self._render_thread2(only)
         finally:
             self.thread_host.setUpdatesEnabled(True)
             QTimer.singleShot(0, self._refit_all)
@@ -7044,20 +7052,36 @@ class MailPage(_QW):
         sb = self.sa.verticalScrollBar()
         pos = sb.value()
         self.thread_view, self.msgs = hit[1]
-        self._clear_thread()
-        self._render_thread()
+        cards = self.__dict__.get("_cards") or {}
+        if cards and len(cards) == len(self.msgs) and all(self.thread_lay.indexOf(c) >= 0 for c in cards.values()):
+            ch = {i for i in range(len(self.msgs)) if self._sigs.get(i) != self._msig(i)}
+            if ch:
+                self._render_thread(ch)
+            self._rstate = (self.cur, self._tprog.get(self.cur, 0), bool(self._tpend.get(self.cur)) or bool((self._tlock.get("img:" + str(self.cur)) or _th.Lock()).locked()))
+        else:
+            self._clear_thread()
+            self._render_thread()
         QTimer.singleShot(0, lambda: sb.setValue(pos))
 
-    def _render_thread2(self):
+    def _msig(self, i):
+        """What a message is drawn with: when it changes, that message alone is drawn again."""
+        inl = self.msgs[i][4]
+        return (len(inl), "_done" in inl, tuple(sorted(k for k in inl if k.startswith("err:"))), bool(self._tpend.get(self.cur)))
+
+    def _render_thread2(self, only=None):
         lk_ = self._tlock.get("img:" + str(self.cur))
         self._rstate = (self.cur, self._tprog.get(self.cur, 0), bool(self._tpend.get(self.cur)) or bool(lk_ and lk_.locked()))     # what the screen is drawn with
         self._rw = self.sa.viewport().width()
         bg, fg, mute, line = self.colors()
         n = len(self.msgs)
+        if only is None:
+            self._cards, self._sigs = {}, {}
         for i, (m, html, plain, atts, inline) in reversed(list(enumerate(self.msgs))):          # the newest reply is on top, the oldest at the bottom
+            if only is not None and i not in only:
+                continue
             card = _QF()
             fresh = "UNREAD" in (m.get("labelIds") or [])
-            card.setStyleSheet("QFrame#mcard{border:2px solid #2fb465;border-radius:8px;}" if fresh else "QFrame#mcard{border:1px solid %s;border-radius:8px;}" % line)
+            card.setStyleSheet("QFrame#mcard{background:%s;border:2px solid #2fb465;border-radius:8px;}" % bg if fresh else "QFrame#mcard{background:%s;border:1px solid %s;border-radius:8px;}" % (bg, line))
             card.setObjectName("mcard")
             cv = _VB(card)
             fr = mail_header(m, "From")
@@ -7096,6 +7120,7 @@ class MailPage(_QW):
             b.document().setDefaultStyleSheet("a{color:%s;}" % ("#7cb7f0" if dark_mail else "#1a5fb4"))
             if self.S.get("mail_white"):
                 b.setStyleSheet("QTextBrowser{background:#ffffff;color:#202124;border-radius:6px;padding:6px;}")
+            shown_ = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", body or "")}        # what is really on screen: a picture that sat only in the hidden quoted text is listed as an attachment instead of vanishing
             body = mail_fix_images(body, b.document(), inline, bool(self.S.get("mail_images")), max(320, self.sa.viewport().width() - 90))
             hidden = [] if self.S.get("mail_images") else [u for u in mail_web_images(html) if not mail_trusted_image(u)]
             if hidden:
@@ -7121,7 +7146,7 @@ class MailPage(_QW):
                 cv.addWidget(rb)
             used = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             files = [dict(a, name=a["name"] or ("picture." + (a["mime"].split("/")[-1].replace("jpeg", "jpg") if a["mime"].startswith("image/") else "bin")))
-                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not a.get("_inl") and not (a["cid"] and mail_cid_keys(a, used))]
+                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not (a.get("_inl") and set(a.get("_keys") or ()) & shown_) and not (a["cid"] and mail_cid_keys(a, used) and not a.get("_inl"))]
             if files:
                 avail = max(300, self.sa.viewport().width() - 70)
                 prev = [a for a in files if self._previewable(a)][:60]
@@ -7164,8 +7189,19 @@ class MailPage(_QW):
                             row.addWidget(bt)
                         row.addStretch(1)
                         cv.addLayout(row)
-            self.thread_lay.addWidget(card)
-        self.thread_lay.addStretch(1)
+            self._sigs[i] = self._msig(i)
+            old = self._cards.get(i)
+            if only is not None and old is not None and self.thread_lay.indexOf(old) >= 0:
+                ix = self.thread_lay.indexOf(old)                 # the same place in the page: only this email changes, the rest stays as it is
+                self.thread_lay.removeWidget(old)
+                old.hide()
+                old.deleteLater()
+                self.thread_lay.insertWidget(ix, card)
+            else:
+                self.thread_lay.addWidget(card)
+            self._cards[i] = card
+        if only is None:
+            self.thread_lay.addStretch(1)
 
     @staticmethod
     def _previewable(a):
