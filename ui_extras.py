@@ -3366,11 +3366,19 @@ class _MailRow(_QSID):
             n_ = min(3, len(labs))
             wlab = 92 + 190 + 4
             p.setPen(Qt.PenStyle.NoPen)
+            blk = QRect(r.left() + 5, r.top() + 4, wlab - 5, r.height() - 8)         # rounded like the rest of the program, a little in from the row's edges
+            clip = QPainterPath()
+            clip.addRoundedRect(blk, 11, 11)
+            p.save()
+            p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             for k_ in range(n_):
                 p.setBrush(QColor(labs[k_]))
-                y1 = r.top() + (r.height() * k_) // n_
-                y2 = r.top() + (r.height() * (k_ + 1)) // n_
-                p.drawRect(QRect(r.left(), y1, wlab, y2 - y1))
+                y1 = blk.top() + (blk.height() * k_) // n_
+                y2 = blk.top() + (blk.height() * (k_ + 1)) // n_
+                p.drawRect(QRect(blk.left(), y1, blk.width(), y2 - y1 + 1))
+            p.restore()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             on_lab = QColor(mail_text_on(labs[0]))
         checked = bool(idx.data(ROLE_CHECK))
         p.setPen(QPen(on_lab, 1.6) if on_lab is not None and not checked else c["pen_mute"])
