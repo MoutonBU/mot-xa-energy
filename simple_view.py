@@ -268,6 +268,22 @@ def _run_menu(m, pos):
 _FILTER = []
 
 
+# Tabs that are set-and-go tools (settings can run quietly behind the scenes). Form-filling tabs
+# (Invoicing, Orders, Mail, Projects, Costing, Drawing register) keep every field in view.
+_TOOL_TABS = ("energy", "coverage", "detail", "sans", "site and areas", "light", "start")
+
+
+def _mark_tools(win):
+    tabs = getattr(win, "main_tabs", None)
+    if tabs is None:
+        return
+    for i in range(tabs.count()):
+        t = tabs.tabText(i).replace("&&", "&").lower()
+        pg = tabs.widget(i)
+        if pg is not None and any(k in t for k in _TOOL_TABS):
+            pg.SIMPLE_VIEW = True
+
+
 def install(win):
     """Once, at start: the right-click help, and the simple view on every page as it opens."""
     app = QApplication.instance()
@@ -275,6 +291,7 @@ def install(win):
         f = ContextHelp(app)
         app.installEventFilter(f)
         _FILTER.append(f)
+    _mark_tools(win)
     apply(win)
     try:
         win.main_tabs.currentChanged.connect(lambda _i: QTimer.singleShot(0, lambda: apply(win)))

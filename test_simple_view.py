@@ -33,10 +33,12 @@ w.toggle_simple_view(); pump(0.3)
 assert M.SETTINGS["simple_view"] is False and pg.road_w.isVisible() and not more.isVisible()
 w.toggle_simple_view(); pump(0.3)
 assert M.SETTINGS["simple_view"] is True and not pg.road_w.isVisible() and more.isVisible()
-# other tools that are not opted in are untouched: Energy (XA) keeps all its fields
+# Energy (XA) is a set-and-go tool: its sections are simplified; form tabs (Costing) keep every field
 w.main_tabs.setCurrentIndex(w._tab_index("Energy (XA)")); pump(0.6)
 xa = w.main_tabs.currentWidget()
-assert not [g for g in xa.findChildren(M.QGroupBox) if g.__dict__.get("_sv")], "XA is not simplified"
+assert [g for g in xa.findChildren(M.QGroupBox) if g.__dict__.get("_sv")], "XA is not simplified"
+w.main_tabs.setCurrentIndex(w._tab_index("Costing (WIP)")); pump(0.4)
+assert not [g for g in w.main_tabs.currentWidget().findChildren(M.QGroupBox) if g.__dict__.get("_sv")], "Costing must keep its fields"
 # right-click: what is this? then ask the guide
 w.main_tabs.setCurrentIndex(w._tab_index("SDP Creator")); pump(0.5)
 b = btns[0]
