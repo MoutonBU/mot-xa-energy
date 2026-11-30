@@ -11823,6 +11823,7 @@ class MainWindow(QMainWindow):
         add(vm, "Dark Studio (flat, crisp)" + ("   \u2713" if studio() else ""), lambda: self.set_theme("studio"))
         add(vm, "Liquid glass (old look)" + ("" if studio() else "   \u2713"), lambda: self.set_theme("glass"))
         vm.addSeparator()
+        self.simple_act = add(vm, "Simple view: hide technical settings" + ("   \u2713" if SETTINGS.get("simple_view", True) else ""), self.toggle_simple_view)
         add(vm, "Colours - make it yours..." + ("   \u2713" if _UT.ACTIVE[0] is not None else ""), self.colours_dialog)
         m.addSeparator()
         add(m, "Release notes...", self.show_release_notes)
@@ -13566,6 +13567,17 @@ class MainWindow(QMainWindow):
         self.setUpdatesEnabled(True)
         self.update()
 
+    def toggle_simple_view(self):
+        """Simple view on or off, on the spot: the technical settings of every tool are hidden behind 'More settings', or all shown."""
+        import simple_view
+        simple_view.set_simple(self, not SETTINGS.get("simple_view", True))
+        try:
+            for a_ in self.menuBar().findChildren(QAction):
+                if a_.text().startswith("Simple view"):
+                    a_.setText("Simple view: hide technical settings" + ("   \u2713" if SETTINGS.get("simple_view", True) else ""))
+        except Exception:
+            pass
+
     def colours_dialog(self):
         """Choose the accent colour, the warmth of the background and the colour of each tool; the original MCP look is locked and one click away."""
         d = _UT.ThemeDialog(self, SETTINGS, None)
@@ -13682,6 +13694,8 @@ class MainWindow(QMainWindow):
                 save_settings()
                 QMessageBox.information(self, APP_NAME, "The program closed unexpectedly several times while your chosen colours were on, so it went back to the original MCP look. "
                                                        "You can try again from Appearance > Colours.")
+            import simple_view
+            simple_view.install(self)
             if SETTINGS.get("help_bubble", True):
                 import help_chat
                 self._help = help_chat.HelpBubble(self)

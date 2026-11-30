@@ -1676,6 +1676,7 @@ class ServicesView(QWidget):
 
 # ------------------------------------------------------------------ the page
 class SiteServicesPage(ToolBase):
+    SIMPLE_VIEW = True                      # the technical settings sit behind "More settings" for a first-time user (simple_view.py)
     KEY = "services"
     TITLE = "House placing"
     STEP_NAMES = ["Stand and house", "Connections", "Results"]

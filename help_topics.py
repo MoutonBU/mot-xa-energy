@@ -114,6 +114,10 @@ TOPICS = [
      "If something feels slow, restart the program (File > Restart the program). Big drawing PDFs in Mail no longer freeze it, and Orders is fast with hundreds of orders. If it still hangs, File > Save a bug report to send me packs the log."),
     ("Language: Afrikaans and English", "afrikaans english language translate taal emails reply afrikaanse",
      "Emails can be written in English or Afrikaans: the spell checker checks both, and the Writing button in a new email translates to Afrikaans or English (offline for standard wording, with Claude for everything else)."),
+    ("Simple view and More settings", "simple view more settings advanced technical hide show complicated confusing clutter beginner easy fewer options",
+     "Simple view keeps each tool to what you DO (the buttons and the plan) and tucks the technical settings of a section behind a 'More settings (n)' link. Nothing is removed: your values are kept and the program works with sensible defaults. Click 'More settings' in a section to open just that one, or Appearance > Simple view to switch it off for everything. It is on in SDP Creator, Building lines, House placing and Site services."),
+    ("Right-click for help", "right click context menu what is this help button explain meaning tooltip",
+     "Right-click any button or tick box (or a section title) to see what it does, and to ask the guide about it. The same menu switches Simple view on or off and shows or hides the technical settings of that section."),
     ("Something looks wrong after changing colours", "broken wrong colours unreadable cannot read dark theme reset original",
      "Open Appearance > Colours and press Back to MCP original: the locked original look returns. If the program will not stay open, it goes back to the original by itself after four short starts."),
 ]

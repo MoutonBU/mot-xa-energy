@@ -696,6 +696,7 @@ def spin(lo, hi, val, dec=2, suffix=""):
 
 
 class SitePage(ToolBase):
+    SIMPLE_VIEW = True                      # the technical settings sit behind "More settings" for a first-time user (simple_view.py)
     KEY = "site"
     TITLE = "Building lines"
     PLAN_CLS = PlanView

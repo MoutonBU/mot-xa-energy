@@ -22,6 +22,7 @@ TARGETS = [
     (("guidelines", "guidelines review", "estate guidelines", "council checklist", "riglyne"), ("tab", "Guidelines review", "Guidelines review")),
     (("home", "start", "start screen", "home screen", "main screen", "tuis"), ("tab", "Start", "the start screen")),
     (("colours", "colors", "colour", "color", "theme", "appearance", "icons", "icon colours", "look", "kleure", "make it yours"), ("act", "colours_dialog", "Appearance > Colours")),
+    (("simple view", "advanced settings", "more settings", "technical settings", "hide settings", "show all settings", "easy mode", "beginner mode"), ("act", "toggle_simple_view", "Simple view (switched)")),
     (("release notes", "what is new", "what's new", "changes", "version history", "nuut"), ("act", "show_release_notes", "File > Release notes")),
     (("online mode", "api key", "online", "ai key", "settings"), ("act", "online_settings", "Tools > Online mode (API key)")),
     (("update", "updates", "check for updates", "new version", "opdatering"), ("act", "check_for_update", "File > Check for updates now")),
