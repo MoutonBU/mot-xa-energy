@@ -4138,6 +4138,38 @@ class _MailDropSide(_QLW):
         self.page._drop_on(it, [t for t in ids if t])
 
 
+class _SmoothWheel(QObject):
+    """Mouse-wheel scrolling that glides: each notch moves the page a set distance with an ease-out, and notches that come quickly add up instead of jumping.
+    A touchpad already scrolls smoothly and is left alone."""
+    STEP = 96                                                     # pixels for one notch of the wheel
+
+    def __init__(self, area):
+        super().__init__(area)
+        self.area = area
+        self.sb = area.verticalScrollBar()
+        self.target = 0.0
+        self.an = QVariantAnimation(self)
+        self.an.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.an.setDuration(230)
+        self.an.valueChanged.connect(lambda v: self.sb.setValue(int(round(float(v)))))
+        area.viewport().installEventFilter(self)
+
+    def eventFilter(self, o, e):
+        if e.type() != QEvent.Type.Wheel or (e.modifiers() & Qt.KeyboardModifier.ControlModifier) or not e.pixelDelta().isNull():
+            return False
+        dy = e.angleDelta().y()
+        if not dy or self.sb.maximum() <= self.sb.minimum():
+            return False
+        base = self.target if self.an.state() == QVariantAnimation.State.Running else float(self.sb.value())
+        self.target = max(float(self.sb.minimum()), min(float(self.sb.maximum()), base - dy / 120.0 * self.STEP))
+        self.an.stop()
+        self.an.setStartValue(float(self.sb.value()))
+        self.an.setEndValue(self.target)
+        self.an.start()
+        e.accept()
+        return True
+
+
 class MailAcct:
     """The settings as one Gmail account of the Mail tab sees them: that account's own sign-in, address and change marker; everything else is shared.
     The main account (the one the rest of the program uses) is passed straight through, so nothing changes for it."""
@@ -4940,6 +4972,7 @@ class MailPage(_QW):
         self.side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # long label names are cut with ... instead of a sideways bar
         self.side.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.side.setVerticalScrollMode(_AIV.ScrollMode.ScrollPerPixel)
+        self._sw_side = _SmoothWheel(self.side)
         self.side.currentItemChanged.connect(self._side_changed)
         self.side.itemClicked.connect(self._side_clicked)
         self.side.viewport().installEventFilter(self)
@@ -5011,6 +5044,7 @@ class MailPage(_QW):
         self.list.setMouseTracking(True)
         self.list.setItemDelegate(_MailRow(self))
         self.list.setVerticalScrollMode(_AIV.ScrollMode.ScrollPerPixel)
+        self._sw_list = _SmoothWheel(self.list)                       # the wheel glides
         self.list.itemClicked.connect(self._open_item)
         self.list.itemEntered.connect(self._hover_item)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -5056,6 +5090,7 @@ class MailPage(_QW):
         self.thread_lay = _VB(self.thread_host)
         self.thread_lay.setContentsMargins(0, 0, 8, 0)
         self.sa.setWidget(self.thread_host)
+        self._sw_sa = _SmoothWheel(self.sa)
         self._sa_vp = self.sa.viewport()
         self.sa.viewport().installEventFilter(self)
         rv.addWidget(self.sa, 1)
