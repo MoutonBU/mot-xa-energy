@@ -9,3 +9,4 @@ pymupdf
 pyinstaller
 ezdxf
 matplotlib
+openpyxl
