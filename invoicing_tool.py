@@ -744,7 +744,10 @@ class InvoicingPage(QWidget):
         inv = self._cur()
         if inv is None:
             return
-        if QMessageBox.question(self, "Invoicing", "Delete invoice %s? This cannot be undone. (Invoice numbers should not be reused, so only delete mistakes.)" % inv.get("no")) == QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Invoicing", "Delete invoice %s? (Invoice numbers should not be reused, so only delete mistakes.) "
+                                "A wrong click can be brought back with Undo at the bottom of the window." % inv.get("no")) == QMessageBox.StandardButton.Yes:
+            import undo_delete as _ud
+            tok = _ud.keep(self, ("invoices", "queue"))
             self.invoices = [x for x in self.invoices if x is not inv]
             for q in self.queue:
                 if q.get("invoice") == inv.get("no"):
@@ -752,6 +755,7 @@ class InvoicingPage(QWidget):
             self._qsave()
             self._save()
             self.refresh()
+            _ud.offer(tok, "invoice %s" % inv.get("no"), lambda pg: (pg._qsave(), pg._save(), pg.refresh()))
 
     def business(self):
         d = BusinessDialog(self.biz(), self)

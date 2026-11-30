@@ -3095,7 +3095,7 @@ class LogMixin:
         lay.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
 
     def _delete_change(self, ent):
-        if QMessageBox.question(self, "Orders", "Delete this change?\n\nThis cannot be undone.") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Orders", "Delete this change?\n\nA wrong click can be brought back with Undo in the blue bar that appears.") != QMessageBox.StandardButton.Yes:
             return
         self._undo_snapshot("Deleted the change.")
         self.log[:] = [x for x in self.log if x is not ent]
@@ -4147,7 +4147,7 @@ class LogMixin:
 
     def delete_company(self, name):
         ents = [e for e in self.log if e.get("type") == "Order" and self._comp_matches(e, name)]
-        if QMessageBox.question(self, "Orders", "Delete %s and its %d order%s?\n\nIts areas are deleted too. This cannot be undone." % (name, len(ents), "" if len(ents) == 1 else "s")) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Orders", "Delete %s and its %d order%s?\n\nIts areas are deleted too. A wrong click can be brought back with Undo in the blue bar that appears." % (name, len(ents), "" if len(ents) == 1 else "s")) != QMessageBox.StandardButton.Yes:
             return
         self._undo_snapshot("Deleted the company %s." % name)
         gs = {_gnorm(e.get("group")) for e in ents}
@@ -4633,7 +4633,7 @@ class LogMixin:
 
     def delete_area(self, name):
         ents = [e for e in self.log if e.get("type") == "Order" and self._area_of(e) == name]
-        if QMessageBox.question(self, "Orders", "Delete the area %s and its %d order%s?\n\nThis cannot be undone." % (name, len(ents), "" if len(ents) == 1 else "s")) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Orders", "Delete the area %s and its %d order%s?\n\nA wrong click can be brought back with Undo in the blue bar that appears." % (name, len(ents), "" if len(ents) == 1 else "s")) != QMessageBox.StandardButton.Yes:
             return
         self._undo_snapshot("Deleted the area %s." % name)
         gone = {id(e) for e in ents}
@@ -5996,7 +5996,7 @@ class LogMixin:
             QMessageBox.information(self, "Drawing register", "There are no %s to delete." % what)
             return
         sent = sum(1 for e in ents if e.get("sent_date"))
-        txt = "Delete %d %s%s?%s\n\nThis cannot be undone." % (len(ents), what, (" of " + group) if group else "",
+        txt = "Delete %d %s%s?%s\n\nA wrong click can be brought back with Undo in the blue bar that appears." % (len(ents), what, (" of " + group) if group else "",
                                                                   ("\n%d of them were already sent to the client." % sent) if sent else "")
         if QMessageBox.question(self, "Drawing register", txt) != QMessageBox.StandardButton.Yes:
             return

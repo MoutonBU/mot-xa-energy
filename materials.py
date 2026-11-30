@@ -1760,8 +1760,11 @@ class MaterialsPage(QWidget):
     def remove_block(self):
         r = self.btab.currentRow()
         if 0 <= r < len(self.blocks):
+            import undo_delete as _ud
+            tok = _ud.keep(self, ("blocks",))
             self.blocks.pop(r)
             self.refresh()
+            _ud.offer(tok, "1 block", lambda pg: pg.refresh())
 
     def _b_edit(self, it):
         if self._busy or not (0 <= it.row() < len(self.blocks)):
@@ -2176,8 +2179,11 @@ class MaterialsPage(QWidget):
     def remove_site(self):
         r = self.sitet.currentRow()
         if 0 <= r < len(self.site):
+            import undo_delete as _ud
+            tok = _ud.keep(self, ("site",))
             self.site.pop(r)
             self.refresh()
+            _ud.offer(tok, "1 site works line", lambda pg: pg.refresh())
 
     def _site_edit(self, it):
         if self._busy or not (0 <= it.row() < len(self.site)) or it.column() > 4:
@@ -2432,8 +2438,11 @@ class MaterialsPage(QWidget):
     def remove_extra(self):
         r = self.extrat.currentRow()
         if 0 <= r < len(self.custom):
+            import undo_delete as _ud
+            tok = _ud.keep(self, ("custom",))
             self.custom.pop(r)
             self.refresh()
+            _ud.offer(tok, "1 item", lambda pg: pg.refresh())
 
     def _x_edit(self, it):
         if self._busy or not (0 <= it.row() < len(self.custom)):

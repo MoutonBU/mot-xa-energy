@@ -1280,9 +1280,13 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
 
     def del_group(self):
         if len(self.groups) > 1 and QMessageBox.question(self, "Drawing register", "Delete this group and its list of drawings?") == QMessageBox.StandardButton.Yes:
+            import copy
+            snap = copy.deepcopy(self.state())
+            name_ = self.groups[self.cur].get("name") or "the group"
             self.groups.pop(self.cur)
             self.cur = max(0, self.cur - 1)
             self.refresh()
+            self._toast_undo("Deleted %s and its list of drawings" % name_, snap)
 
     def _group_changed(self, i):
         if not self._busy and 0 <= i < len(self.groups):

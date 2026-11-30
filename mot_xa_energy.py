@@ -11880,6 +11880,7 @@ class MainWindow(QMainWindow):
         vm.addSeparator()
         self.simple_act = add(vm, "Simple view: hide technical settings" + ("   \u2713" if SETTINGS.get("simple_view", True) else ""), self.toggle_simple_view)
         add(vm, "Colours - make it yours..." + ("   \u2713" if _UT.ACTIVE[0] is not None else ""), self.colours_dialog)
+        add(vm, "Text and screen size...", lambda: __import__("text_size").open_dialog(self))
         m.addSeparator()
         add(m, "Release notes...", self.show_release_notes)
         add(m, "Report a bug or request a feature...", self.send_feedback)

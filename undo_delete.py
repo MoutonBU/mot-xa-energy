@@ -51,7 +51,7 @@ def restore(win, snap):
 class UndoDeletes:
     def __init__(self, win, QPushButton, QTimer, QMessageBox, QAction):
         self.win, self._QMB = win, QMessageBox
-        self.stack = []                       # [(what, before, after_sig)] newest last; after_sig is filled in by done()
+        self.stack = []                       # [{what, restore, sig, after}] newest last: how to bring it back and how to tell if things changed since
         self.btn = QPushButton("↶  Undo delete")
         self.btn.setToolTip("Bring back what you just removed.")
         self.btn.setFlat(True)
@@ -84,7 +84,11 @@ class UndoDeletes:
             return
         if _sig(before) == _sig(after):
             return
-        self.stack.append((what, before, _sig(after)))
+        self.push(what, lambda: restore(self.win, before), lambda: _sig(snapshot(self.win)), _sig(after))
+
+    def push(self, what, restore_fn, sig_fn, after_sig):
+        """Keep one delete: restore_fn brings it back, sig_fn tells what is there now (to warn about later changes)."""
+        self.stack.append({"what": what, "restore": restore_fn, "sig": sig_fn, "after": after_sig})
         del self.stack[:-MAX_KEPT]
         self._show(what)
 
@@ -109,28 +113,29 @@ class UndoDeletes:
         """Bring back the last delete. If rooms, windows, doors or elements were changed since, say so first."""
         if not self.stack:
             return False
-        what, before, after_sig = self.stack[-1]
+        e = self.stack[-1]
+        what = e["what"]
         try:
-            changed = _sig(snapshot(self.win)) != after_sig
+            changed = e["sig"]() != e["after"]
         except Exception:
             changed = False
         if changed:
             ans = self._QMB.question(
                 self.win, "Undo delete",
-                "You have changed rooms, windows, doors or elements since you removed %s.\n\n"
+                "You have changed things in the same list since you removed %s.\n\n"
                 "Undoing brings %s back but also takes those later changes away. Continue?" % (what, what),
                 self._QMB.StandardButton.Yes | self._QMB.StandardButton.No, self._QMB.StandardButton.No)
             if ans != self._QMB.StandardButton.Yes:
                 return False
         self.stack.pop()
         try:
-            restore(self.win, before)
-        except Exception as e:
-            self._QMB.warning(self.win, "Undo delete", "The removed items could not be brought back:\n%s" % e)
+            e["restore"]()
+        except Exception as ex:
+            self._QMB.warning(self.win, "Undo delete", "The removed items could not be brought back:\n%s" % ex)
             return False
         self.win.statusBar().showMessage("Brought back %s." % what, 8000)
         if self.stack:
-            self._show(self.stack[-1][0])
+            self._show(self.stack[-1]["what"])
         else:
             self.btn.setVisible(False)
             if self.action is not None:
@@ -163,3 +168,44 @@ def install(win, M):
     except Exception:
         pass
     return u
+
+
+# ---------------------------------------------------------------- the other tools (Costing, materials, Invoicing)
+def _main_undo():
+    """The main window's undo list, wherever a tool lives."""
+    try:
+        from PySide6.QtWidgets import QApplication
+        for w in QApplication.topLevelWidgets():
+            u = getattr(w, "_undo", None)
+            if isinstance(u, UndoDeletes):
+                return u
+    except Exception:
+        pass
+    return None
+
+
+def keep(page, attrs):
+    """Call BEFORE a delete in a tool: a copy of the lists (attribute names) the delete can change."""
+    try:
+        return page, tuple(attrs), {n: copy.deepcopy(getattr(page, n)) for n in attrs}
+    except Exception:
+        return None
+
+
+def offer(token, what, after=None):
+    """Call AFTER the delete: when something really went, 'Undo delete' can bring it back. after(page) redraws and saves."""
+    u = _main_undo()
+    if not token or u is None:
+        return
+    page, attrs, before = token
+    now = lambda: _sig({n: getattr(page, n) for n in attrs})
+    after_sig = now()
+    if after_sig == _sig(before):
+        return
+
+    def restore_fn():
+        for n, v in before.items():
+            setattr(page, n, copy.deepcopy(v))
+        if after:
+            after(page)
+    u.push(what, restore_fn, now, after_sig)

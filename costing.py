@@ -1128,6 +1128,8 @@ class CostingPage(QWidget):
         r = self._sel_product()
         if r < 0:
             return
+        import undo_delete as _ud
+        tok = _ud.keep(self, ("products", "defaults", "lines"))
         p = self.products.pop(r)
         for k in [k for k, v in self.defaults.items() if v == p["id"]]:
             self.defaults.pop(k)
@@ -1136,6 +1138,7 @@ class CostingPage(QWidget):
                 l["product"] = ""
         self._dirty()
         self.refresh()
+        _ud.offer(tok, "product '%s'" % (p.get("name") or p.get("category") or "product"), lambda pg: (pg._dirty(), pg.refresh()))
 
     def set_default(self):
         r = self._sel_product()
@@ -1172,15 +1175,22 @@ class CostingPage(QWidget):
     def remove_line(self):
         r = self.stab.currentRow()
         if 0 <= r < len(self.lines):
+            import undo_delete as _ud
+            tok = _ud.keep(self, ("lines",))
             self.lines.pop(r)
             self._dirty()
             self.refresh()
+            _ud.offer(tok, "1 schedule line", lambda pg: (pg._dirty(), pg.refresh()))
 
     def clear_lines(self):
         if self.lines and QMessageBox.question(self, "Clear schedule", "Remove every line of the schedule?") == QMessageBox.StandardButton.Yes:
+            import undo_delete as _ud
+            tok = _ud.keep(self, ("lines",))
+            n_ = len(self.lines)
             self.lines = []
             self._dirty()
             self.refresh()
+            _ud.offer(tok, "%d schedule line%s" % (n_, "" if n_ == 1 else "s"), lambda pg: (pg._dirty(), pg.refresh()))
 
     def build_from_rooms(self, quiet=False):
         """Read the fixtures out of the IFC (when one is loaded), add what the room names call for, and fill the schedule."""
