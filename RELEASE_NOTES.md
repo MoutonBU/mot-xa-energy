@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.474
+Current version: 1.86.475
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Projects: hours per project (1.86.475).** Open a project on the board: under its to-dos you can now log the time you spent (date, hours, what you did) or press 'Start timer' and stop it when you are done (the timer keeps running if the program closes; an orange button on the toolbar shows it and stops it; a timer left running for more than 10 hours asks how long it really was). Each card shows the total time, the project window shows who spent how long, and the new 'Hours' button on the toolbar totals every project per person for this week, last week, this month, last month, this year or everything, and saves it for Excel. Once for the whole office: in a project window press 'Copy the set-up SQL', paste it in Supabase > SQL editor and press Run (until then the program says so).
 - **Tidy-up (1.86.474).** Behind the scenes only, nothing changes on screen: about 150 lines of program code that were never used are gone (8 unused functions, a duplicate helper, 25 unused imports).
 - **Quick or full update: your choice (1.86.473).** When a version has to come as a new installer (because a new part of the program was added), it now also comes as a quick update of the program code. The update button says 'quick or full' and lets you choose: Full update (recommended: everything, a few minutes) or Quick update (about a minute; the new part waits for your next full update). Until now such a version could only be installed in full.
 - **Undo in more tools, and a text-size slider (1.86.472).** (1) 'Undo delete' (the button at the bottom of the window, and File > Undo last delete) now also brings back a removed Costing product, schedule line or a cleared schedule, a removed block, site works line or QS item, and a deleted invoice. Deleting a whole block or house in the Drawing register can be undone from its Undo bar too, like removed drawings. Orders already had Undo; their questions no longer say it cannot be undone. (2) Appearance > Text and screen size: a slider makes text and buttons bigger or smaller (50% to 300%), live, and the program remembers it. It is the same zoom as Ctrl + mouse wheel, now easy to find.

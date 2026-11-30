@@ -9000,7 +9000,8 @@ class _BoardCardDelegate(QStyledItemDelegate):
         f.setPixelSize(12)
         p.setFont(f)
         p.setPen(QColor(mute))
-        bits = [b for b in (r.get("client"), r.get("location"), ("Zone " + str(r.get("zone"))) if r.get("zone") else "", ("→ " + self.page.who(r.get("owner"))) if r.get("owner") else "", ("\u2709 %d" % len(board_mails(r))) if r.get("mails") and board_mails(r) else "") if b]
+        bits = [b for b in (r.get("client"), r.get("location"), ("Zone " + str(r.get("zone"))) if r.get("zone") else "", ("→ " + self.page.who(r.get("owner"))) if r.get("owner") else "", ("\u2709 %d" % len(board_mails(r))) if r.get("mails") and board_mails(r) else "",
+                                ("\u23F1 " + __import__("board_hours").fmt(self.page.hours.total(r.get("id")))) if getattr(self.page, "hours", None) is not None and self.page.hours.total(r.get("id")) else "") if b]
         p.drawText(QPointF(x0, card.top() + 43), QFontMetrics(f).elidedText("  ·  ".join(bits), Qt.TextElideMode.ElideRight, int(w)))
         due = str(r.get("due") or "")
         late = bool(due) and due < _btime.strftime("%Y-%m-%d") and r.get("status") != "done"
@@ -9475,7 +9476,17 @@ class ProjectDialog(QDialog):
             dl.clicked.connect(self._del)
             bar.addWidget(dl)
         v.addLayout(bar)
-        outer.addWidget(self._subs_panel(), 6)
+        right_ = QWidget()
+        rv_ = QVBoxLayout(right_)
+        rv_.setContentsMargins(0, 0, 0, 0)
+        rv_.addWidget(self._subs_panel(), 3)
+        self.hours_panel = None
+        if self.row.get("id") and not self.row.get("parent_id") and getattr(page, "hours", None) is not None:
+            import board_hours as _bh
+            self.hours_panel = _bh.HoursPanel(page, self.row)       # time spent on this project
+            rv_.addWidget(self.hours_panel, 2)
+            self.finished.connect(lambda *_a: self.hours_panel.detach())
+        outer.addWidget(right_, 6)
         self.finished.connect(self._unhook)
 
     def _cover_note(self):
@@ -9815,6 +9826,9 @@ class BoardPage(QWidget):
         self.host, self.G, self.is_light, self.get_M = host, G, is_light, get_M
         self.setObjectName("boardpage")
         self.api = BoardAPI(G, lambda: self._save())
+        import board_hours as _bh
+        self.hours = _bh.HoursStore(self)     # hours per project (board_hours.py)
+        self.hours.listeners.append(lambda: self.render() if self.loaded else None)
         self.rows = {}                  # id -> row
         self.team = []                  # [{email, name, role}]
         self.since = None
@@ -9852,6 +9866,17 @@ class BoardPage(QWidget):
             except RuntimeError:
                 pass
         _th.Thread(target=work, daemon=True).start()
+
+    def update_timer_btn(self):
+        """the running timer on the toolbar: time so far and the project; click to stop and log it"""
+        import board_hours as _bh
+        b = getattr(self, "timer_btn", None)
+        if b is None:
+            return
+        cur = _bh.timer_get(self)
+        if cur:
+            b.setText("\u23F1 %s  %s  \u25A0" % (_bh.fmt((_btime.time() - float(cur["start"])) / 60.0), str(cur.get("title") or "")[:28]))
+        b.setVisible(bool(cur))
 
     def colors(self):
         return ("#ffffff", "#1c1f23", "#6b727b", "#d9dde2") if self.is_light() else ("#1f2125", "#eceef0", "#8a9099", "#30353b")
@@ -9904,6 +9929,16 @@ class BoardPage(QWidget):
         self.today_btn.setToolTip("Everything of yours that is overdue, due today or urgent")
         self.today_btn.clicked.connect(self.today_dialog)
         top.insertWidget(top.indexOf(self.new_btn), self.today_btn)
+        self.hours_btn = QPushButton("Hours")
+        self.hours_btn.setToolTip("Time spent per project and per person: this week, this month, this year (save it for Excel)")
+        self.hours_btn.clicked.connect(lambda: __import__("board_hours").HoursReport(self).exec())
+        top.insertWidget(top.indexOf(self.new_btn), self.hours_btn)
+        self.timer_btn = QPushButton("")
+        self.timer_btn.setToolTip("The timer is running: click to stop it and log the time")
+        self.timer_btn.setStyleSheet("QPushButton{color:#ff9f43;font-weight:800;}")
+        self.timer_btn.clicked.connect(lambda: (__import__("board_hours").timer_stop(self), self.update_timer_btn()))
+        self.timer_btn.hide()
+        top.insertWidget(top.indexOf(self.hours_btn), self.timer_btn)
         self.team_btn = QPushButton("Team")
         self.team_btn.clicked.connect(lambda: TeamDialog(self).exec())
         top.addWidget(self.team_btn)
@@ -10102,6 +10137,10 @@ class BoardPage(QWidget):
                 pass
         if self.isVisible() or self._tick_n % 3 == 0:                # every 2 s while you look at it, every 6 s in the background
             self.poll()
+        if self.loaded and self._tick_n % 15 == 1:                  # hours: every 30 s
+            self.hours.refresh()
+        if self._tick_n % 5 == 0:
+            self.update_timer_btn()
 
     def merge(self, rows):
         me = self.api.me()
