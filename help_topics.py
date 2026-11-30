@@ -17,6 +17,8 @@ TOPICS = [
      "Appearance > Colours - make it yours. Three tabs: Ready-made looks (24 of them), Your own colours (accent colour and background warmth) and Icons (icon colour mode, line weight, colour per tool, and swapping a button's picture for another). The black, white and red MCP original is locked and one button, Back to MCP original, restores it. If the program ever closes by itself several times with a look on, it goes back to the original automatically."),
     ("Online mode / AI key", "online key api claude openai settings ai internet provider model",
      "Tools > Online mode (API key). Switch it on and paste your own Claude (Anthropic) or OpenAI key. That unlocks the AI helpers: reading schedules from pictures, Find product (AI), Improve with Claude in Mail, and the guide's online answers. Signing in with a Claude account is not possible for other programs, so a key is used."),
+    ("My details (name, signature, registration)", "my details name signature registration number sacap company phone email photo first run setup welcome profile",
+     "The first time you start the program it asks who you are: name, position, company, phone, email, your registration number and a photo. Type them once; the email signature, new projects (competent person, registration number, report prepared by) use them. Change them any time under File > My details. Only the name is needed."),
     ("Sign out / password", "sign out password lock login ask",
      "File > Sign out (ask for the password next time) locks the program until the password is typed again."),
     ("The guide (this chat)", "guide chat help bubble question ? corner clear",

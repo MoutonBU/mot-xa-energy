@@ -1556,6 +1556,15 @@ RD_DEFAULTS = {
     "site_no": "", "site_area": "", "site_cov": "", "site_axis": "", "site_horizon": "",   # handed over by the House placing tool
     "skip_xa": "", "skip_lv": "",   # window / door tags the user left out of Energy XA (fenestration) / of Light & ventilation, comma separated
 }
+def _personal_rd():
+    """RD_DEFAULTS with the details this person typed under File > My details (name, registration number, company)."""
+    try:
+        import first_run
+        return first_run.personal_rd_defaults(SETTINGS, RD_DEFAULTS)
+    except Exception:
+        return dict(RD_DEFAULTS)
+
+
 RD_FIELDS = [   # key, label, group
     ("project", "Project name / number", "Project"), ("details", "Site (erf, suburb, town)", "Project"),
     ("owner", "Property owner", "Project"), ("architect", "Architecture firm", "Project"),
@@ -10088,6 +10097,12 @@ class MainWindow(QMainWindow):
                 if a_.text() == "File":
                     a_.menu().addSeparator()
                     a_.menu().addAction("Quick tour...", _tour)
+
+                    def _my_details():
+                        import first_run
+                        first_run.open_details(self, sys.modules[__name__])
+                    a_.menu().addAction("My details (name, signature, registration)...", _my_details)
+                    self.show_my_details = _my_details
                     a_.menu().addSeparator()
                     vip = a_.menu().addAction("WIP mode (work in progress features)")
                     vip.setCheckable(True)
@@ -10124,8 +10139,20 @@ class MainWindow(QMainWindow):
             pass
         QShortcut(QKeySequence("Ctrl+Shift+A"), self, activated=lambda: self.open_archicad_link() if SETTINGS.get("vip") else None)
         QShortcut(QKeySequence("Ctrl+Shift+L"), self, activated=lambda: self.open_live_panel() if SETTINGS.get("vip") else None)
-        if (not SETTINGS.get("welcomed") and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
-                and not any(a in sys.argv for a in ("--restore", "--ready", "--after-update"))):
+        _fresh = (os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+                  and not any(a in sys.argv for a in ("--restore", "--ready", "--after-update", "--tray")))
+        try:
+            import first_run as _fr
+            _need_me = _fr.needs_setup(SETTINGS)
+        except Exception:
+            _fr, _need_me = None, False
+        if _fresh and _need_me:        # a new person: their details first, then the quick tour
+            def _me_then_tour():
+                _fr.open_details(self, sys.modules[__name__], first=True)
+                if not SETTINGS.get("welcomed"):
+                    _tour()
+            QTimer.singleShot(800, _me_then_tour)
+        elif _fresh and not SETTINGS.get("welcomed"):
             QTimer.singleShot(1500, _tour)
         # command search, table features
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_command_search)
@@ -11996,7 +12023,7 @@ class MainWindow(QMainWindow):
         self.summary.setText("")
         self.xa_elements = []
         self.xa_glass = {}
-        self.rd = dict(RD_DEFAULTS)
+        self.rd = _personal_rd()
         self.cov_load({})
         if getattr(self, "costing_page", None):
             self.costing_page.set_state({})
@@ -16494,7 +16521,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QMenu
         self.xa_elements = []
         self.xa_glass = {}
-        self.rd = dict(RD_DEFAULTS)
+        self.rd = _personal_rd()
         self._xa_loading = False
         page = QWidget()
         outer = QVBoxLayout(page)
