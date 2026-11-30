@@ -23,12 +23,23 @@ def test_export():
     pg.solve_now(False)
     app.processEvents()
     path = os.path.join(tempfile.mkdtemp(), "plan.dxf")
-    site_export.build_sheet(pg, path)
+    seen = []                                       # every label before the frame clips them, to explain a missing one
+    _clip = site_export._clip_to
+
+    def _rec(msp, poly):
+        seen.extend((e.dxf.text, round(e.dxf.insert.x), round(e.dxf.insert.y)) for e in msp if e.dxftype() == "TEXT")
+        seen.append(("FRAME", [tuple(round(v) for v in q) for q in poly]))
+        return _clip(msp, poly)
+    site_export._clip_to = _rec
+    try:
+        site_export.build_sheet(pg, path)
+    finally:
+        site_export._clip_to = _clip
     doc = ezdxf.readfile(path)
     msp = doc.modelspace()
     texts = [e.dxf.text for e in msp if e.dxftype() == "TEXT"]
     for want in ("NEW HOUSE", "Main Sewer Line", "Main Water Line", "BURGER ST", "Site Plan"):
-        assert want in texts, want
+        assert want in texts, (want, [x for x in seen if x[0] in (want, "FRAME", "Main Sewer Line", "NEW HOUSE")])
     assert any(t.startswith("IE") for t in texts) and any(t.startswith("RE") for t in texts), "eyes named IE1, RE1 ..."
     assert any(t.endswith("B/L") for t in texts), "building lines labelled"
     assert any("," in t and t.replace(",", "").isdigit() for t in texts), "dimension figures in mm"
