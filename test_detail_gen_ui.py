@@ -24,4 +24,7 @@ gp._drawn(gen.clean_spec(gen.SAMPLE_SPEC), "", True)
 ed = json.loads(Path(gp.win.edits_path()).read_text(encoding="utf-8"))
 assert ed["specs"]
 gp.fold_req.set_open(True); assert gp.fold_req.body.isVisibleTo(gp)
+import glob
+for _f in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs", "generated_Sample_*")):
+    os.remove(_f)
 print("ok detail gen ui")
