@@ -94,6 +94,13 @@ def save_geometry(win, M):
         pass
 
 
+def _quiet(fn):
+    try:
+        fn()
+    except Exception:
+        pass
+
+
 def install(win, M):
     _wrap_information(win, M)
     try:
@@ -110,5 +117,10 @@ def install(win, M):
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(lambda: save_geometry(win, M))
+        import threading
+        from PySide6.QtCore import QTimer
+        fz = getattr(M, "fitz", None)
+        if fz is not None and hasattr(fz, "_load"):                  # load the PDF library quietly a few seconds after start, so the first PDF opens at once
+            QTimer.singleShot(5000, lambda: threading.Thread(target=lambda: _quiet(fz._load), daemon=True).start())
     except Exception:
         pass

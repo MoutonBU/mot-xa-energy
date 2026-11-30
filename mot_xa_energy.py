@@ -1,4 +1,6 @@
 import sys, json, csv, re, os, tempfile, html, datetime
+if os.environ.get("MOT_CODE_DIR"):                                   # a quick (code-only) update is running: keep its compiled files, so the next start skips compiling
+    sys.dont_write_bytecode = False
 from dataclasses import dataclass
 from PySide6.QtWidgets import (QTableView, QStyledItemDelegate, QStackedWidget, QSizePolicy, QLayout, 
     QGroupBox, QListWidgetItem, QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
@@ -1697,13 +1699,24 @@ def check_room(room, schedule, light_pct):
 # --------------------------------------------------------------------------
 # Offline PDF import (text-based PDFs, e.g. exported from Archicad)
 # --------------------------------------------------------------------------
-try:
-    import pymupdf as fitz
-except ImportError:
-    try:
-        import fitz
-    except ImportError:
-        fitz = None
+class _LazyFitz:
+    """The PDF library is loaded the first time a PDF is read, not at start-up (it is big and slow to load on Windows)."""
+    _m = None
+
+    def _load(self):
+        if _LazyFitz._m is None:
+            try:
+                import pymupdf as m_
+            except ImportError:
+                import fitz as m_
+            _LazyFitz._m = m_
+        return _LazyFitz._m
+
+    def __getattr__(self, k):
+        return getattr(self._load(), k)
+
+
+fitz = _LazyFitz()
 
 AREA_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:m\s*[²2]|㎡|m\^2|sqm)", re.I)
 NET_RE = re.compile(r"\bnet\b[^0-9\n]{0,25}(\d+(?:[.,]\d+)?)", re.I)
@@ -2494,6 +2507,25 @@ def installed_version():
         return ()
 
 
+def _precompile(folder):
+    """Write the compiled (.pyc) form of every program file in folder, using only Python's own import machinery (always in the installer)."""
+    try:
+        import importlib.machinery as _im
+        old_ = sys.dont_write_bytecode
+        sys.dont_write_bytecode = False
+        try:
+            for fn_ in os.listdir(folder):
+                if fn_.endswith(".py"):
+                    try:
+                        _im.SourceFileLoader(fn_[:-3], os.path.join(folder, fn_)).get_code(fn_[:-3])
+                    except Exception:
+                        pass
+        finally:
+            sys.dont_write_bytecode = old_
+    except Exception:
+        pass
+
+
 def code_update_dir():
     return os.path.join(_user_data_dir(), "code_update")
 
@@ -2883,13 +2915,21 @@ def set_autostart(on):
 
 
 def save_settings():
+    """Written to a new file first and then swapped in, so a crash or a full disk can never leave half a settings file."""
     try:
         os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
-        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
-            json.dump(SETTINGS, f, indent=2)
+        tmp_ = SETTINGS_PATH + ".tmp"
+        with open(tmp_, "w", encoding="utf-8") as f:
+            json.dump(SETTINGS, f, separators=(",", ":"))
+        os.replace(tmp_, SETTINGS_PATH)
         return True
     except Exception:
-        return False
+        try:
+            with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+                json.dump(SETTINGS, f)
+            return True
+        except Exception:
+            return False
 
 
 # (model id, label, $ per million tokens in, out). Prices are from a third-party price page and can change: check console.anthropic.com.
@@ -13389,6 +13429,7 @@ class MainWindow(QMainWindow):
                 if "meta.json" not in names or "mot_xa_energy.py" not in names:
                     raise RuntimeError("The update file is not complete.")
                 z.extractall(tmp)
+            _precompile(tmp)                                          # compile once now, so every later start reads the ready-made files (much faster)
             shutil.rmtree(d, ignore_errors=True)
             os.rename(tmp, d)
         except Exception as ex:
@@ -13536,6 +13577,7 @@ class MainWindow(QMainWindow):
         if dn_ is not None and hasattr(dn_, "LIGHT"):
             dn_.LIGHT[0] = bool(light())
         self.setUpdatesEnabled(False)                # one repaint at the end instead of one per widget
+        mode_palette(app)
         if studio():
             pass                                     # the look is on each page: only the one on screen is restyled now
         else:
@@ -22860,8 +22902,44 @@ def _zoom_bubble(win, toggle=False):
     b._t.start(2600)
 
 
+def mode_palette(app=None):
+    """The colours Qt uses behind the style sheet (page backgrounds, plain labels, lists), set to the program's own light or dark look.
+    Without this they follow Windows' own setting, so dark mode on a light Windows showed white pages with pale, unreadable labels."""
+    try:
+        from PySide6.QtGui import QPalette
+        app = app or QApplication.instance()
+        if app is None:
+            return
+        dark = not light()
+        c = (dict(win="#16171a", text="#eceef0", base="#1b1d21", alt="#1f2125", btn="#262a2f", tip="#24262b", mute="#858b94",
+                  light="#3a3f46", mid="#2a2e34", dk="#0f1012", link="#ff6b7d")
+             if dark else
+             dict(win="#f3f4f6", text="#1c1f24", base="#ffffff", alt="#f6f7f9", btn="#ffffff", tip="#ffffff", mute="#8a8f98",
+                  light="#ffffff", mid="#c9ccd2", dk="#9aa0a8", link="#b0102a"))
+        pal = QPalette()
+        R = QPalette.ColorRole
+        for role, key in ((R.Window, "win"), (R.WindowText, "text"), (R.Base, "base"), (R.AlternateBase, "alt"), (R.Text, "text"),
+                          (R.Button, "btn"), (R.ButtonText, "text"), (R.ToolTipBase, "tip"), (R.ToolTipText, "text"), (R.PlaceholderText, "mute"),
+                          (R.Light, "light"), (R.Midlight, "light"), (R.Mid, "mid"), (R.Dark, "dk"), (R.Shadow, "dk"), (R.Link, "link"),
+                          (R.BrightText, "text")):
+            pal.setColor(role, QColor(c[key]))
+        pal.setColor(R.Highlight, QColor("#d8132b"))
+        pal.setColor(R.HighlightedText, QColor("#ffffff"))
+        G = QPalette.ColorGroup.Disabled
+        for role in (R.WindowText, R.Text, R.ButtonText):
+            pal.setColor(G, role, QColor(c["mute"]))
+        app.setPalette(pal)
+        try:
+            app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 def apply_glass_theme(app, win):
     app.setStyle("Fusion")
+    mode_palette(app)
     if studio():
         app.setStyleSheet(_APP_BASE)         # the look itself sits on the window's parts, so light/dark can switch at once
         win.theme_now()
@@ -23540,6 +23618,7 @@ def sign_in_gate(app):
     except Exception:
         pass
     app.setStyle("Fusion")
+    mode_palette(app)
     app.setStyleSheet(_final_qss())
     dlg = LoginDialog()
     if dlg.exec() == QDialog.DialogCode.Accepted:

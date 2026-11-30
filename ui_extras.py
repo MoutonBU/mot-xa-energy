@@ -10006,6 +10006,12 @@ class BoardPage(QWidget):
         self.who_btn.setToolTip("Sign out of the board")
         self.who_btn.clicked.connect(self._sign_out)
         top.addWidget(self.who_btn)
+        from PySide6.QtWidgets import QSizePolicy as _QSP
+        for i_ in range(top.count()):                               # buttons keep their own width (they stretched across the page while signed out)
+            w_ = top.itemAt(i_).widget()
+            if isinstance(w_, QPushButton):
+                w_.setSizePolicy(_QSP.Policy.Maximum, _QSP.Policy.Fixed)
+        top.insertStretch(top.indexOf(self.search) + 1, 0)            # takes the empty width while the search box is hidden (signed out)
         root.addLayout(top)
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)

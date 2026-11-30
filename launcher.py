@@ -51,6 +51,7 @@ def _start_overlay():
         if not inst or _ver(meta.get("base")) != inst or _ver(meta.get("ver")) <= inst:
             return None
         finder = _Overlay(d)
+        sys.dont_write_bytecode = False                     # the update's compiled files are kept, so later starts skip compiling
         sys.meta_path.insert(0, finder)
         os.environ["MOT_CODE_VER"] = str(meta["ver"])
         os.environ["MOT_CODE_DIR"] = d
