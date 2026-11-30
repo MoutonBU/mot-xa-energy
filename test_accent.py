@@ -23,7 +23,8 @@ from PySide6.QtGui import QColor as _QC
 w = M.MainWindow(); w.show()
 w.main_tabs.setCurrentIndex(w._tab_index("Costing"))
 for _ in range(10): app.processEvents()
-assert bf.GLOW == (139, 92, 246), bf.GLOW
+_c = _QC(sh.TOOL_COL["costing"])                                 # Costing's own colour, whatever it is set to
+assert bf.GLOW == (_c.red(), _c.green(), _c.blue()), bf.GLOW
 w.main_tabs.setCurrentIndex(w._tab_index("Start"))
 for _ in range(10): app.processEvents()
 assert bf.GLOW == (216, 19, 43), bf.GLOW

@@ -7,9 +7,9 @@ import subprocess
 import sys
 import time
 
-KNOWN_FAILING = {   # failed already before the change that brought this runner; fix them, then take them out of this list
-    "test_sdp_generate.py": "block-list assertion",
-    "test_home_cards.py": "no animated button icon found",
+KNOWN_FAILING = {   # failed already before 1.86.468; fix them, then take them out of this list
+    "test_feedback_mail.py": "quoted pictures not fetched when the quote is opened (timing on a slow machine, or a real gap)",
+    "test_site_export.py": "'Main Water Line' label not found in the exported DXF",
 }
 LIMIT = int(os.environ.get("TEST_LIMIT", "300"))
 

@@ -12620,10 +12620,11 @@ class MainWindow(QMainWindow):
             self._spin_timer.start()
         while box.count():
             it = box.takeAt(0)
-            if it.widget() is not None:
-                it.widget().hide()
-                it.widget().setParent(None)
-                it.widget().deleteLater()
+            w_ = it.widget() if it is not None else None
+            if w_ is not None:                       # keep the widget: after setParent(None) the item no longer knows it
+                w_.hide()
+                w_.setParent(None)
+                w_.deleteLater()
         lst = [p for p in self._recent_load() if os.path.exists(p)][:8]
         for col_ in range(4):
             box.setColumnStretch(col_, 1)
