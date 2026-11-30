@@ -7317,7 +7317,13 @@ class MailPage(_QW):
             self._clear_thread()
             if err:
                 self.thread_lay.addWidget(_QL("Could not open it: " + err))
+                n_ = self.__dict__.setdefault("_open_retry", {})
+                if ("catching up" in err or "limit" in err) and n_.get(tid, 0) < 8:       # Gmail asked for a moment: it is tried again by itself, the person does not have to click again
+                    n_[tid] = n_.get(tid, 0) + 1
+                    self.thread_lay.addWidget(_QL("Trying again in a few seconds..."))
+                    QTimer.singleShot(3000, lambda: self.cur == tid and self.stack.currentIndex() == 1 and self.open_thread(tid, subject))
                 return
+            self.__dict__.setdefault("_open_retry", {}).pop(tid, None)
             self.say("Opened in %.1f s (Gmail)" % (_time.time() - _t_open))
             th, msgs = res
             self.thread_view = th

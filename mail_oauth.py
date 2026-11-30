@@ -264,7 +264,8 @@ GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
 import collections as _col
 import time as _time
 _UNITS = _col.deque()                 # (time, Gmail quota units) spent in the last minute
-_BUDGET = [2500.0]                    # units per minute we allow ourselves; learned down if Google ever says no
+_BUDGET = [12000.0]                   # units per minute we allow ourselves (Google allows 250 a second per user, about 15000 a minute); learned down if Google ever says no
+_PER_SEC = 180.0                      # and never more than this in any one second
 _BLOCK = [0.0]                        # until when Google asked us to wait
 _ULOCK = threading.Lock()
 
@@ -315,20 +316,21 @@ def _spend(units, max_wait=25.0):
             while _UNITS and now - _UNITS[0][0] > 60:
                 _UNITS.popleft()
             used = sum(u for _t, u in _UNITS)
+            sec = sum(u for _t, u in _UNITS if now - _t < 1.0)
             if bg and (now < _BLOCK[0] or used + units > _BUDGET[0] * 0.4):
                 raise RuntimeError("busy")
-            if now >= _BLOCK[0] and used + units <= _BUDGET[0]:
+            if now >= _BLOCK[0] and used + units <= _BUDGET[0] and (sec + units <= _PER_SEC or sec == 0):
                 _UNITS.append((now, units))
                 return
         if now - t0 >= max_wait:
             raise RuntimeError("Gmail is catching up (its per-minute limit); this carries on by itself in a moment")
-        _time.sleep(0.4)
+        _time.sleep(0.05)
 
 
 def _learned(S):
     try:
-        b = float(S.get("gmail_budget") or 0)
-        if b >= 1000:                                   # a lower number was learned from an old burst; the program no longer needs to stay that low
+        b = float(S.get("gmail_budget2") or 0)                 # (the old, much lower number learned by earlier versions is not used any more)
+        if b >= 4000:                                   # a lower number was learned from an old burst; the program no longer needs to stay that low
             _BUDGET[0] = min(_BUDGET[0], b)
     except Exception:
         pass
@@ -338,11 +340,11 @@ def _quota_hit(S=None):
     now = _time.time()
     with _ULOCK:
         used = sum(u for t, u in _UNITS if now - t <= 60)
-        _BUDGET[0] = max(1000.0, min(_BUDGET[0], used * 0.6))     # learn: stay well under what just failed
+        _BUDGET[0] = max(4000.0, min(_BUDGET[0], used * 0.6))     # learn: stay well under what just failed
         _BLOCK[0] = now + 30
         _UNITS.clear()
     if S is not None:
-        S["gmail_budget"] = _BUDGET[0]            # remembered, so the next start already stays under what Google allows
+        S["gmail_budget2"] = _BUDGET[0]            # remembered, so the next start already stays under what Google allows
 
 
 _POOL = []

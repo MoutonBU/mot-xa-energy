@@ -250,9 +250,9 @@ except RuntimeError as e:
     assert "catching up" in str(e)
 mo._UNITS.clear(); mo._UNITS.append((_t.time(), 1000)); mo._BUDGET[0] = 8000.0; _Sb = {}
 mo._quota_hit(_Sb)
-assert mo.gmail_blocked() > 20 and mo._BUDGET[0] == 1000.0, (mo.gmail_blocked(), mo._BUDGET[0])
-assert _Sb["gmail_budget"] == 1000.0
-mo._BUDGET[0] = 8000.0; mo._learned(_Sb); assert mo._BUDGET[0] == 1000.0
+assert mo.gmail_blocked() > 20 and mo._BUDGET[0] == 4000.0, (mo.gmail_blocked(), mo._BUDGET[0])
+assert _Sb["gmail_budget2"] == 4000.0
+mo._BUDGET[0] = 8000.0; mo._learned(_Sb); assert mo._BUDGET[0] == 4000.0
 mo._BLOCK[0] = 0.0; mo._BUDGET[0] = 8000.0; mo._UNITS.clear()
 assert mo.gmail_cost("GET", "threads/abc?format=full") == 10 and mo.gmail_cost("GET", "profile") == 1
 
@@ -540,7 +540,7 @@ print("ok28")
 # background reading never queues in front of a click: it may use 40 percent of the allowance and gives up at once; a click waits for nothing
 import threading as _thr9
 mo._UNITS.clear(); mo._BLOCK[0] = 0.0
-mo._UNITS.append((time.time(), int(mo._BUDGET[0] * 0.45)))
+mo._UNITS.append((time.time() - 2, int(mo._BUDGET[0] * 0.45)))
 _res9 = {}
 def _bgtry():
     mo.background(True)
