@@ -3972,6 +3972,7 @@ class MailScheduledDialog(_QD):
 class MailCompose(_QD):
     """New email, reply, reply to all or forward, with my signature. Sends through the Gmail account that is signed in."""
     _prog = _Signal(int, str)
+    _ai_done = _Signal()
 
     def __init__(self, page, to="", cc="", subject="", html_body="", in_reply_to="", references="", thread_id="", quote=None):
         super().__init__(page)
@@ -4033,6 +4034,11 @@ class MailCompose(_QD):
         self.sig.toggled.connect(self.sig_pick.setEnabled)
         bar.addWidget(self.sig_pick)
         bar.addWidget(self.sig_edit)
+        self.ai_btn = _QPB("Improve with Claude")
+        self.ai_btn.setToolTip("Claude proof-reads what you typed (spelling and grammar only). You see every change and accept or cancel. Needs Online and your key in Settings.")
+        self.ai_btn.clicked.connect(self._ai_fix)
+        self._ai_done.connect(self._ai_finish)
+        bar.addWidget(self.ai_btn)
         bar.addStretch(1)
         v.addLayout(bar)
         self.att_lbl = _QL("")
@@ -4177,6 +4183,74 @@ class MailCompose(_QD):
         if b.clickedButton() is att:
             self._attach()
         return b.clickedButton() is anyway
+
+    def _ai_fix(self):
+        import ai_helper as _AH
+        if not _AH.available():
+            self.status.setText("Turn Online on and add your key in Settings first: this uses your own Claude (or OpenAI) key.")
+            return
+        text = self.body.toPlainText().strip()
+        if not text:
+            self.status.setText("Type something first.")
+            return
+        if not self.S.get("ai_mail_ok"):
+            from PySide6.QtWidgets import QMessageBox as _MB
+            if _MB.question(self, "Improve with Claude", "This sends the text you typed (not the quoted email, not attachments) to your AI provider using your own key, to fix spelling and grammar. Continue?") != _MB.StandardButton.Yes:
+                return
+            self.S["ai_mail_ok"] = True
+            try:
+                self.page.get_M().save_settings()
+            except Exception:
+                pass
+        self.ai_btn.setEnabled(False)
+        self.status.setText("Claude is reading it...")
+        box = {}
+
+        def work():
+            try:
+                box["out"] = _AH.fix_text(text)
+            except Exception as e:
+                box["err"] = str(e)
+            self._ai_done.emit()
+        self._ai_box = box
+        self._ai_text = text
+        _th.Thread(target=work, daemon=True).start()
+
+    def _ai_finish(self):
+        import ai_helper as _AH
+        self.ai_btn.setEnabled(True)
+        box = self._ai_box
+        if "err" in box:
+            self.status.setText("Could not check: %s" % box["err"])
+            return
+        new = box.get("out", "")
+        if new.strip() == self._ai_text.strip():
+            self.status.setText("Nothing to fix. It reads well.")
+            return
+        self.status.setText("")
+        d = _QD(self)
+        d.setWindowTitle("Claude's changes")
+        d.resize(620, 420)
+        lv = _VB(d)
+        lv.addWidget(_QL("Red is removed, green is added. Accept to put the corrected text in your email."))
+        tb = QTextBrowser()
+        tb.setHtml("<div style='font-size:14px'>%s</div>" % _AH.diff_html(self._ai_text, new, _html.escape))
+        lv.addWidget(tb, 1)
+        r = _HB()
+        ok = _QPB("Accept")
+        no = _QPB("Cancel")
+        ok.clicked.connect(d.accept)
+        no.clicked.connect(d.reject)
+        r.addStretch(1)
+        r.addWidget(ok)
+        r.addWidget(no)
+        lv.addLayout(r)
+        if d.exec() == _QD.DialogCode.Accepted:
+            if self.body.pics:
+                self.status.setText("The email has pictures in the typed part, so the corrected text was not put in. Copy it from the review if you want it.")
+                return
+            self.body.setPlainText(new)
+            self.status.setText("Corrected text placed in your email.")
 
     def _add_dict_word(self, w):
         lst = list(self.S.get("mail_dict") or ())

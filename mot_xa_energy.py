@@ -2742,6 +2742,9 @@ class _GhThread(QThread):
             self.done.emit(None, str(ex))
 
 
+import ui_theme as _UT                                  # the colours the person chose (the original black, white and red unless changed)
+
+
 def studio():
     """True for the flat Dark Studio look (default); False for the older liquid-glass look."""
     return SETTINGS.get("theme", "studio") != "glass"
@@ -2787,7 +2790,7 @@ def _accent_rules(col):
     k = (col, bool(light()))
     r = _ACC_RULES.get(k)
     if r is None:
-        base = _final_qss()
+        base = _final_qss(True)
         keep = [m for m in re.findall(r"[^{}]+\{[^{}]*\}", base) if any(h in m.lower() for h in ("#d8132b", "#ee1d36", "#ff4056", "#c4161c"))]
         r = _ACC_RULES[k] = accent_qss("\n".join(keep), col)
     return r
@@ -2814,16 +2817,25 @@ def theme_widget(w, extra=""):
     return True
 
 
-def _final_qss():
-    key_ = "light" if light() else "dark"
+def _final_qss(raw=False):
+    """The program's style sheet in the chosen colours. raw: without the accent swap (the per-tool colour rules are cut out of it and get their own colour)."""
+    key_ = ("light" if light() else "dark") + ("r" if raw else "")
     qc_ = _QSS_CACHE.get(key_)
     if qc_ is None:
         qc_ = light_qss(STUDIO_QSS) if light() else STUDIO_QSS
+        if _UT.ACTIVE[0] is not None:
+            qc_ = _UT.transform(qc_, light(), raw=raw)
         qc_ = _QSS_CACHE[key_] = qc_.replace("@TICK@", _tick_png()).replace("@UP@", _arrow_png(True)).replace("@DOWN@", _arrow_png(False))
     return qc_
 
 
 def _lt(txt):
+    """Colours written inside a label or style sheet: readable on the light theme, and in the colours the person chose."""
+    t_ = _lt0(txt)
+    return _UT.transform(t_, light()) if _UT.ACTIVE[0] is not None else t_
+
+
+def _lt0(txt):
     """Make colours written inside a label or style sheet readable on the light theme (white-ish -> dark-ish)."""
     if not isinstance(txt, str) or not light():
         return txt
@@ -2949,11 +2961,12 @@ def _image_b64(img, max_side=2000):
     return base64.b64encode(bytes(ba)).decode()
 
 
-def ai_request(prompt, images_b64=(), max_tokens=4096):
+def ai_request(prompt, images_b64=(), max_tokens=4096, model=None, system=None, history=None):
     """Send a prompt (and pictures) to the chosen provider; returns the reply text."""
     prov = SETTINGS.get("provider", "Claude (Anthropic)")
     key = SETTINGS.get("api_key", "").strip()
-    model = (SETTINGS.get("model") or "").strip() or PROVIDERS.get(prov, "")
+    model = (model or SETTINGS.get("model") or "").strip() or PROVIDERS.get(prov, "")
+    hist = [{"role": h[0], "content": h[1]} for h in (history or ())]
     if prov.startswith("Claude"):
         url = "https://api.anthropic.com/v1/messages"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
@@ -2962,7 +2975,9 @@ def ai_request(prompt, images_b64=(), max_tokens=4096):
                                                  "data": b}} for b in images_b64]
         content.append({"type": "text", "text": prompt})
         body = {"model": model, "max_tokens": max_tokens,
-                "messages": [{"role": "user", "content": content}]}
+                "messages": hist + [{"role": "user", "content": content}]}
+        if system:
+            body["system"] = system
     else:
         url = "https://api.openai.com/v1/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "content-type": "application/json"}
@@ -2970,7 +2985,7 @@ def ai_request(prompt, images_b64=(), max_tokens=4096):
         content += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}}
                     for b in images_b64]
         body = {"model": model, "max_completion_tokens": max_tokens,
-                "messages": [{"role": "user", "content": content}]}
+                "messages": ([{"role": "system", "content": system}] if system else []) + hist + [{"role": "user", "content": content}]}
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=180) as resp:
@@ -3097,6 +3112,10 @@ def online_rooms(images, known_tags=None):
 
 
 load_settings()
+try:
+    _UT.activate(SETTINGS)                              # the chosen colours (the original black, white and red unless the person changed them)
+except Exception:
+    pass
 
 from PySide6 import QtWidgets as _QtW
 
@@ -9534,6 +9553,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1100, 700)
+        QTimer.singleShot(0, self._add_help_bubble)
         self.current_file = None
         self.results = []
         self._worker = None
@@ -11786,6 +11806,8 @@ class MainWindow(QMainWindow):
         vm.addSeparator()
         add(vm, "Dark Studio (flat, crisp)" + ("   \u2713" if studio() else ""), lambda: self.set_theme("studio"))
         add(vm, "Liquid glass (old look)" + ("" if studio() else "   \u2713"), lambda: self.set_theme("glass"))
+        vm.addSeparator()
+        add(vm, "Colours - make it yours..." + ("   \u2713" if _UT.ACTIVE[0] is not None else ""), self.colours_dialog)
         m.addSeparator()
         add(m, "Release notes...", self.show_release_notes)
         add(m, "Report a bug or request a feature...", self.send_feedback)
@@ -13509,6 +13531,13 @@ class MainWindow(QMainWindow):
         self.setUpdatesEnabled(True)
         self.update()
 
+    def colours_dialog(self):
+        """Choose the accent colour, the warmth of the background and the colour of each tool; the original MCP look is locked and one click away."""
+        d = _UT.ThemeDialog(self, SETTINGS, None)
+        if d.exec() and d.save():
+            save_settings()
+            self.restart_app(seamless=True)
+
     def set_theme(self, name):
         if SETTINGS.get("theme", "studio") == name:
             return
@@ -13604,6 +13633,15 @@ class MainWindow(QMainWindow):
                 st_.go(st_.i, emit=False)
         finally:
             self._accent_busy = False
+
+    def _add_help_bubble(self):
+        """The little ? guide in the corner (can be hidden in Settings: help_bubble off)."""
+        try:
+            if SETTINGS.get("help_bubble", True):
+                import help_chat
+                self._help = help_chat.HelpBubble(self)
+        except Exception:
+            pass
 
     def restart_app(self, seamless=False):
         """Save the current work, relaunch the program and load the work back in.
@@ -14834,6 +14872,7 @@ class MainWindow(QMainWindow):
     def _build_launcher(self):
         TILE_COL = {"Drawing register": "#36b3a6", "Orders": "#e2a93f", "Invoicing": "#55b57a", "Detail tool": "#5b9be6", "Costing": "#a587e0", "SANS": "#ff4056",
                     "Site and areas": "#c08e5c", "SDP Creator": "#c08e5c", "Guidelines review": "#93a0b4", "Light & Ventilation": "#e8b84a", "Energy (XA)": "#f0795a", "Coverage & FAR": "#d9628f", "Mail": "#4aa3df", "Projects": "#9bc53d"}      # muted, one hue per tool
+        TILE_COL = _UT.tile_colors(TILE_COL)                 # the colours chosen in Appearance > Colours
         """The start screen: four big squares and nothing else. The left bar and the ribbon only show once you are inside one."""
         def tile(title, sub, ico, target):
             b = QPushButton()

@@ -20,6 +20,7 @@ LV_SUBS = [(0, "Windows", "window"), (1, "Doors", "door"), (2, "Rooms", "room"),
 
 
 ACC = [None]          # the colour of the tool that is open (None: the program's red)
+CUSTOM = [None]       # the chosen look (ui_theme.shell_palette), None for the original black, white and red
 
 
 def _mix(c1, c2, t):
@@ -42,10 +43,12 @@ def _palette(is_light):
 
 def _palette0(is_light):
     if is_light:
-        return dict(rail="#eceef1", ribbon="#f3f4f6", line="#d4d7dc", text="#1c1f24", muted="#59616b", hover="#e1e4e8",
-                    sel="#fbe3e6", accent="#c4162a", hot="#fbe3e6", hotline="#e8a7af", card="#ffffff")
-    return dict(rail="#131316", ribbon="#131316", line="#26262c", text="#eceef0", muted="#b0b6be", hover="#1f1f24",
-                sel="#241619", accent="#e0243a", hot="#3a161d", hotline="#7a1c29", card="#17171b")
+        p = dict(rail="#eceef1", ribbon="#f3f4f6", line="#d4d7dc", text="#1c1f24", muted="#59616b", hover="#e1e4e8",
+                 sel="#fbe3e6", accent="#c4162a", hot="#fbe3e6", hotline="#e8a7af", card="#ffffff")
+    else:
+        p = dict(rail="#131316", ribbon="#131316", line="#26262c", text="#eceef0", muted="#b0b6be", hover="#1f1f24",
+                 sel="#241619", accent="#e0243a", hot="#3a161d", hotline="#7a1c29", card="#17171b")
+    return CUSTOM[0](p, is_light) if CUSTOM[0] else p
 
 
 def _qss(p):
