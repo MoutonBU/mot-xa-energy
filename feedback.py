@@ -5,7 +5,7 @@ clicked last; no passwords or keys). Mouton answers by email, including whether 
 import os
 import time
 from email.message import EmailMessage
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox, QListWidget
 
 TO = "info@mcparchitecture.co.za"
@@ -22,7 +22,75 @@ def _sender(win):
     return None
 
 
-def build_message(kind, title, body, me, version, tab, system, attach_path="", pictures=()):
+class Mic:
+    """Records from the computer's microphone (or the headset, whichever Windows has as its recording device) with Windows' own audio interface:
+    nothing extra to install. The result is a small mono WAV file that goes with the email."""
+    ALIAS = "mcpfeedbackrec"
+    MAX_SECONDS = 300
+
+    def __init__(self):
+        self.on = False
+        self.t0 = 0.0
+
+    @staticmethod
+    def available():
+        return os.name == "nt"
+
+    def mci(self, cmd):
+        import ctypes
+        buf = ctypes.create_unicode_buffer(256)
+        rc = ctypes.windll.winmm.mciSendStringW(cmd, buf, 255, 0)
+        if rc:
+            eb = ctypes.create_unicode_buffer(256)
+            ctypes.windll.winmm.mciGetErrorStringW(rc, eb, 255)
+            raise RuntimeError(eb.value or "audio error %d" % rc)
+        return buf.value
+
+    def start(self):
+        a = self.ALIAS
+        try:
+            self.mci("close %s" % a)
+        except Exception:
+            pass
+        self.mci("open new type waveaudio alias %s" % a)
+        try:
+            self.mci("set %s time format ms bitspersample 16 channels 1 samplespersec 16000 format tag pcm" % a)
+        except Exception:
+            pass                                                  # the driver's own format is then used
+        try:
+            self.mci("record %s" % a)
+        except Exception:
+            try:
+                self.mci("close %s" % a)
+            except Exception:
+                pass
+            raise
+        self.on, self.t0 = True, time.time()
+
+    def stop(self, path):
+        a = self.ALIAS
+        self.on = False
+        try:
+            self.mci("stop %s" % a)
+            self.mci('save %s "%s" wait' % (a, path))
+        finally:
+            try:
+                self.mci("close %s" % a)
+            except Exception:
+                pass
+        return os.path.exists(path) and os.path.getsize(path) > 100
+
+    def play(self, path):
+        a = "mcpfeedbackplay"
+        try:
+            self.mci("close %s" % a)
+        except Exception:
+            pass
+        self.mci('open "%s" type waveaudio alias %s' % (path, a))
+        self.mci("play %s" % a)
+
+
+def build_message(kind, title, body, me, version, tab, system, attach_path="", pictures=(), voices=()):
     m = EmailMessage()
     tag = {"bug": "Bug", "feature": "Feature request", "improve": "Improvement"}.get(kind, "Feedback")
     m["From"], m["To"], m["Subject"] = me, TO, "[%s] %s" % (tag, title)
@@ -32,6 +100,12 @@ def build_message(kind, title, body, me, version, tab, system, attach_path="", p
     if attach_path and os.path.exists(attach_path):
         with open(attach_path, "rb") as f:
             m.add_attachment(f.read(), maintype="application", subtype="zip", filename=os.path.basename(attach_path))
+    for pth in voices or ():
+        try:
+            with open(pth, "rb") as f:
+                m.add_attachment(f.read(), maintype="audio", subtype="wav", filename=os.path.basename(pth))
+        except Exception:
+            continue
     for pth in pictures or ():
         try:
             with open(pth, "rb") as f:
@@ -74,6 +148,28 @@ class FeedbackDialog(QDialog):
             pr.addWidget(b_)
         pr.addStretch(1)
         v.addLayout(pr)
+        self.voices = []
+        self.mic = Mic()
+        vr = QHBoxLayout()
+        self.rec_btn = QPushButton("\u25cf Say it with my voice (microphone or headset)")
+        self.rec_btn.setToolTip("Speak instead of typing: press, talk, press again. Windows uses the recording device you have set (the headset when it is plugged in). Up to 5 minutes.")
+        self.rec_btn.clicked.connect(self.toggle_rec)
+        vr.addWidget(self.rec_btn)
+        self.play_btn = QPushButton("Play it back")
+        self.play_btn.clicked.connect(self.play_voice)
+        self.play_btn.setVisible(False)
+        vr.addWidget(self.play_btn)
+        vr.addStretch(1)
+        v.addLayout(vr)
+        self.rec_timer = QTimer(self)
+        self.rec_timer.setInterval(500)
+        self.rec_timer.timeout.connect(self._rec_tick)
+        self.voicelist = QListWidget()
+        self.voicelist.setMaximumHeight(50)
+        self.voicelist.setToolTip("Double-click a recording to remove it")
+        self.voicelist.itemDoubleClicked.connect(self.remove_voice)
+        self.voicelist.setVisible(False)
+        v.addWidget(self.voicelist)
         self.piclist = QListWidget()
         self.piclist.setMaximumHeight(70)
         self.piclist.setToolTip("Double-click a picture to remove it")
@@ -140,6 +236,61 @@ class FeedbackDialog(QDialog):
         if img.save(path, "PNG"):
             self._add(path)
 
+    def toggle_rec(self):
+        if not self.mic.available():
+            self.status.setText("Voice recording works on Windows only. Please type it here instead.")
+            return
+        if self.mic.on:
+            self._stop_rec()
+            return
+        try:
+            self.mic.start()
+        except Exception as e:
+            self.status.setText("Could not use the microphone: %s. Check that a microphone or headset is plugged in and that Windows may use it (Settings > Privacy > Microphone)." % e)
+            return
+        self.rec_btn.setText("\u25a0 Stop recording  0:00")
+        self.rec_timer.start()
+        self.status.setText("Recording... talk now. Press the button again when you are done.")
+
+    def _rec_tick(self):
+        n = int(time.time() - self.mic.t0)
+        self.rec_btn.setText("\u25a0 Stop recording  %d:%02d" % (n // 60, n % 60))
+        if n >= self.mic.MAX_SECONDS:
+            self._stop_rec()
+
+    def _stop_rec(self):
+        self.rec_timer.stop()
+        self.rec_btn.setText("\u25cf Say it with my voice (microphone or headset)")
+        path = self._tmp("wav").replace("screenshot_", "voice_")
+        try:
+            ok = self.mic.stop(path)
+        except Exception as e:
+            self.status.setText("The recording could not be saved: %s" % e)
+            return
+        if not ok:
+            self.status.setText("Nothing was recorded. Check the microphone and try again.")
+            return
+        self.voices.append(path)
+        self.voicelist.addItem("%s  (%d KB)" % (os.path.basename(path), max(1, os.path.getsize(path) // 1024)))
+        self.voicelist.setVisible(True)
+        self.play_btn.setVisible(True)
+        self.status.setText("Your voice message is added and will be sent with it (double-click it in the list to remove it).")
+
+    def play_voice(self):
+        if self.voices:
+            try:
+                self.mic.play(self.voices[-1])
+            except Exception as e:
+                self.status.setText("Could not play it: %s" % e)
+
+    def remove_voice(self, it):
+        r = self.voicelist.row(it)
+        if 0 <= r < len(self.voices):
+            self.voices.pop(r)
+            self.voicelist.takeItem(r)
+            self.voicelist.setVisible(bool(self.voices))
+            self.play_btn.setVisible(bool(self.voices))
+
     def remove_pic(self, it):
         r = self.piclist.row(it)
         if 0 <= r < len(self.pics):
@@ -154,8 +305,13 @@ class FeedbackDialog(QDialog):
 
     def send(self):
         title, body = self.title.text().strip(), self.body.toPlainText().strip()
+        if self.mic.on:
+            self._stop_rec()
+        if self.voices:
+            title = title or "Voice message"
+            body = body or "(spoken - see the attached voice recording)"
         if not title or not body:
-            self.status.setText("Please fill in both the few words and the details.")
+            self.status.setText("Please fill in both the few words and the details, or record your voice.")
             return
         kind = self.kind.currentData()
         path = ""
@@ -171,8 +327,8 @@ class FeedbackDialog(QDialog):
         except Exception:
             pass
         me = str((S or {}).get("mail_address") or "")
-        msg = build_message(kind, title, body, me, self.version, tab, self.system, path, list(self.pics))
-        entry = {"when": time.strftime("%Y-%m-%d %H:%M"), "kind": kind, "title": title, "body": body, "pictures": len(self.pics)}
+        msg = build_message(kind, title, body, me, self.version, tab, self.system, path, list(self.pics), list(self.voices))
+        entry = {"when": time.strftime("%Y-%m-%d %H:%M"), "kind": kind, "title": title, "body": body, "pictures": len(self.pics), "voice": len(self.voices)}
         if S is None:
             self.status.setText("The Mail tab has no account set up, so I saved it for you to send by email.")
             self._fallback(msg, path, entry)
@@ -199,9 +355,12 @@ class FeedbackDialog(QDialog):
             self.fill_hist()
             self.title.clear()
             self.body.clear()
-            self.pics = []
+            self.pics, self.voices = [], []
             self.piclist.clear()
             self.piclist.setVisible(False)
+            self.voicelist.clear()
+            self.voicelist.setVisible(False)
+            self.play_btn.setVisible(False)
             self.status.setText("Sent. Thank you - I will answer by email.")
         mp.run(work, done)
 
@@ -221,6 +380,6 @@ class FeedbackDialog(QDialog):
         except Exception:
             pass
         self.fill_hist()
-        extra = "\n".join(self.pics)
+        extra = "\n".join(list(self.pics) + list(self.voices))
         if path or extra:
             QMessageBox.information(self, "Feedback", "Attach these files to the email:\n%s" % "\n".join(x for x in (path, extra) if x))

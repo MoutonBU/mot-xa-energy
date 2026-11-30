@@ -3995,6 +3995,116 @@ class MailPulse(_QW):
 MAIL_ACC_COLS = ("#4aa3df", "#e2a93f", "#55b57a", "#a587e0", "#d9628f", "#f0795a", "#36b3a6", "#c08e5c")
 
 
+MAIL_DRAG = "application/x-mcp-mail-threads"
+
+
+class _MailDragList(_QLW):
+    """The conversation list: pick a row up (or several ticked ones) and the row follows the pointer as a see-through ghost, to be dropped on a folder or label."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setDragEnabled(True)
+        self.setDragDropMode(_AIV.DragDropMode.DragOnly)
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)
+
+    def startDrag(self, actions):
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDrag
+        it = self.currentItem() or (self.selectedItems() or [None])[0]
+        if it is None:
+            return
+        ids = self.page.checked_ids() if it.data(ROLE_CHECK) else [it.data(ROLE_THREAD)]
+        ids = [t for t in ids if t]
+        if not ids:
+            return
+        rect = self.visualItemRect(it)
+        src = self.viewport().grab(rect)
+        d = src.devicePixelRatio() or 1.0
+        gh = QPixmap(src.size())
+        gh.setDevicePixelRatio(d)
+        gh.fill(Qt.GlobalColor.transparent)
+        p = QPainter(gh)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setOpacity(0.62)                                          # the ghost: the row itself, see-through
+        p.drawPixmap(0, 0, src)
+        p.setOpacity(1.0)
+        p.setPen(QPen(QColor(self.page._accent()), 2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(1, 1, rect.width() - 2, rect.height() - 2), 8, 8)
+        if len(ids) > 1:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(self.page._accent()))
+            p.drawEllipse(QRectF(rect.width() - 30, 2, 26, 26))
+            p.setPen(QColor("#ffffff"))
+            p.drawText(QRectF(rect.width() - 30, 2, 26, 26), Qt.AlignmentFlag.AlignCenter, str(len(ids)))
+        p.end()
+        mime = QMimeData()
+        mime.setData(MAIL_DRAG, ",".join(ids).encode("utf-8"))
+        mime.setText(it.data(ROLE_SUBJECT) or "")
+        dr = QDrag(self)
+        dr.setMimeData(mime)
+        dr.setPixmap(gh)
+        dr.setHotSpot(self.viewport().mapFromGlobal(QCursor.pos()) - rect.topLeft())
+        dr.exec(Qt.DropAction.CopyAction)
+        self.page._drag_end()
+
+
+class _MailDropSide(_QLW):
+    """The folders and labels: they light up under a dragged email and take it when it is let go."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+        self.setDropIndicatorShown(False)
+        self._hl = None
+
+    def _clear_hl(self):
+        if self._hl is not None:
+            try:
+                self._hl.setBackground(QBrush())
+            except RuntimeError:
+                pass
+            self._hl = None
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat(MAIL_DRAG):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        plan = self.page._drop_plan(it) if it is not None and e.mimeData().hasFormat(MAIL_DRAG) else None
+        if it is not self._hl:
+            self._clear_hl()
+        if plan is None:
+            e.ignore()
+            return
+        if it is not self._hl:
+            c = QColor(self.page._accent())
+            c.setAlpha(70)
+            it.setBackground(QBrush(c))
+            self._hl = it
+        e.acceptProposedAction()
+
+    def dragLeaveEvent(self, e):
+        self._clear_hl()
+        super().dragLeaveEvent(e)
+
+    def dropEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        self._clear_hl()
+        if it is None or not e.mimeData().hasFormat(MAIL_DRAG):
+            e.ignore()
+            return
+        ids = bytes(e.mimeData().data(MAIL_DRAG)).decode("utf-8").split(",")
+        e.acceptProposedAction()
+        self.page._drop_on(it, [t for t in ids if t])
+
+
 class MailAcct:
     """The settings as one Gmail account of the Mail tab sees them: that account's own sign-in, address and change marker; everything else is shared.
     The main account (the one the rest of the program uses) is passed straight through, so nothing changes for it."""
@@ -4758,7 +4868,7 @@ class MailPage(_QW):
         self.compose_btn.setStyleSheet("QPushButton{background:#4aa3df;color:#ffffff;font-weight:700;font-size:14px;padding:14px 22px;border-radius:14px;text-align:left;}")
         self.compose_btn.clicked.connect(lambda: self.compose())
         lv.addWidget(self.compose_btn)
-        self.side = _QLW()
+        self.side = _MailDropSide(self)
         self.side.setFrameShape(_QF.Shape.NoFrame)
         self.side.setIconSize(_QSize(14, 14))
         self.side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # long label names are cut with ... instead of a sideways bar
@@ -4830,7 +4940,7 @@ class MailPage(_QW):
         self.cats.setExpanding(False)
         self.cats.currentChanged.connect(self._cat_changed)
         lpv.addWidget(self.cats)
-        self.list = _QLW()
+        self.list = _MailDragList(self)
         self.list.setFrameShape(_QF.Shape.NoFrame)
         self.list.setMouseTracking(True)
         self.list.setItemDelegate(_MailRow(self))
@@ -5756,6 +5866,45 @@ class MailPage(_QW):
                 break
         self.side.blockSignals(False)
 
+    def _drag_end(self):
+        try:
+            self.side._clear_hl()
+        except Exception:
+            pass
+
+    def _drop_plan(self, it):
+        """What dropping an email on this folder or label does: (add, remove, trash, words), or None when it cannot take one."""
+        lid = it.data(Qt.ItemDataRole.UserRole)
+        if lid == "INBOX":
+            return (["INBOX"], ["TRASH", "SPAM"], False, "Moved back to the Inbox")
+        if lid == "TRASH":
+            return ([], [], True, "Moved to the Trash")
+        if lid == "SPAM":
+            return (["SPAM"], ["INBOX"], False, "Moved to Spam")
+        if lid == "STARRED":
+            return (["STARRED"], [], False, "Starred")
+        if lid and lid not in ("SENT", "DRAFT", "ALL", "__NEW__") and any(lid == x[2] for x in mail_label_tree(self.labels)):
+            return ([lid], [], False, "Labelled " + str(it.data(Qt.ItemDataRole.UserRole + 2) or ""))
+        return None
+
+    def _drop_on(self, it, ids):
+        plan = self._drop_plan(it)
+        if not plan or not ids:
+            return
+        add, remove, trash, words = plan
+        done = (lambda: self._drop_removed(ids)) if trash else (lambda: self.say(words))
+        self.modify(ids, add=add, remove=remove, trash=trash, cb=done)
+        if trash:
+            self.say(words)
+
+    def _drop_removed(self, ids):
+        for t in ids:
+            r = self._row_of(t)
+            if r >= 0:
+                self.list.takeItem(r)
+        self.rows = [x for x in self.rows if x["id"] not in ids]
+        self.update_bulk()
+
     def eventFilter(self, obj, ev):
         if obj is self.side.viewport() and ev.type() == QEvent.Type.MouseButtonPress and ev.button() == Qt.MouseButton.LeftButton:
             it = self.side.itemAt(ev.position().toPoint())
@@ -6674,6 +6823,7 @@ class MailPage(_QW):
         res = []
         todo = []
         for m in th.get("messages", []) or []:
+            self._big_text(m)
             html, plain, atts = mail_parts(m.get("payload"))
             refs = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             inline = {}
@@ -6784,6 +6934,39 @@ class MailPage(_QW):
                 inline[r] = nid[2]
         self._diag("Mail picture fallback for message %s: %d references, %d picture(s) found in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics) + len(refs) - len(left) + len(left), len([r for r in refs if r not in inline])))
         return True
+
+    def _big_text(self, m):
+        """A very long email: Gmail does not put its text in the message but leaves it as a separate download (an attachment id and no data). It is fetched
+        here and put where the text belongs, so the email shows its text and every picture it refers to instead of an empty page."""
+        parts = []
+
+        def walk(p):
+            if not p:
+                return
+            bd = p.get("body") or {}
+            if str(p.get("mimeType", "")).lower() in ("text/html", "text/plain") and bd.get("attachmentId") and not bd.get("data") and not p.get("filename"):
+                parts.append(bd)
+            for c in p.get("parts", []) or []:
+                walk(c)
+        walk(m.get("payload"))
+        if not parts:
+            return
+
+        def get(bd):
+            for _k in (0, 1):
+                try:
+                    j = self.mo.gmail_call(self.S, "GET", "messages/%s/attachments/%s" % (m["id"], bd["attachmentId"]), timeout=60)
+                    if j.get("data"):
+                        bd["data"] = j["data"]
+                    return
+                except Exception as e:
+                    if _k:
+                        self._diag("Mail text part not fetched for message %s: %s" % (m.get("id"), e))
+        ws = [_th.Thread(target=get, args=(bd,), daemon=True) for bd in parts]
+        for w in ws:
+            w.start()
+        for w in ws:
+            w.join()
 
     @staticmethod
     def _dupkey(k, size):

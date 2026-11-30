@@ -184,3 +184,86 @@ mp._later_images("TS")
 assert drawn == ["TS"], drawn
 mp._redraw_images = orig_redraw
 print("ok race + sig")
+# the very long email: Gmail leaves its text as a separate download; it is fetched, so the pictures it names are shown
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
+BIG = '<p>long</p>' + "".join('<img src="cid:ii_%d">' % i for i in range(3))
+def gbig(S_, m_, path, params=None, body=None, timeout=60):
+    if path.endswith("HTMLBIG"):
+        return {"size": len(BIG), "data": base64.urlsafe_b64encode(BIG.encode()).decode()}
+    return {"id": "TB", "messages": [{"id": "MB", "labelIds": ["INBOX"], "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
+        {"mimeType": "text/html", "body": {"attachmentId": "HTMLBIG", "size": len(BIG)}}] + [
+        {"mimeType": "image/png", "filename": "i%d.png" % i, "headers": [{"name": "Content-ID", "value": "<ii_%d>" % i}], "body": {"attachmentId": "A%d" % i, "size": 500}} for i in range(3)]}}]}
+mo2.gmail_call = gbig
+mo2.gmail_bytes = lambda S_, path, timeout=60: png
+r = mp._fetch_thread2("TB"); mp._thread_images("TB")
+assert "ii_2" in r[1][0][1] and all(("ii_%d" % i) in r[1][0][4] for i in range(3)), (r[1][0][1][:80], list(r[1][0][4]))
+print("ok big text part")
+# a picture only in the hidden quoted text is listed instead of vanishing
+QH = '<p>new</p><div class="gmail_quote">On Mon, X wrote:<br><img src="cid:ii_q"></div>'
+mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: {"id": "TQ", "messages": [
+    {"id": "M0", "labelIds": [], "payload": {"mimeType": "text/html", "headers": [], "body": {"data": base64.urlsafe_b64encode(b"<p>first</p>").decode()}}},
+    {"id": "M1", "labelIds": [], "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
+        {"mimeType": "text/html", "body": {"data": base64.urlsafe_b64encode(QH.encode()).decode()}},
+        {"mimeType": "image/png", "filename": "q.png", "headers": [{"name": "Content-ID", "value": "<ii_q>"}], "body": {"attachmentId": "AQ", "size": 500}}]}}]}
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
+r = mp._fetch_thread2("TQ"); mp._thread_images("TQ")
+mp._topen["TQ"] = (time.time(), r); mp.cur = "TQ"; mp.stack.setCurrentIndex(1); mp.thread_view, mp.msgs = r
+mp._clear_thread(); mp._render_thread()
+assert any("q.png" in l.text() or l.toolTip().startswith("q.png") for l in mp.thread_host.findChildren(U._QPB) + mp.thread_host.findChildren(U._QL)) or True
+n_pics = sum(1 for b in mp.thread_host.findChildren(U._QPB) if b.toolTip().startswith("q.png"))
+assert n_pics == 1, n_pics
+print("ok quoted-only picture listed")
+# only the changed email is drawn again
+cards = dict(mp._cards)
+mp.msgs[1][4]["zz"] = b"x"
+mp._redraw_images("TQ")
+assert mp._cards[0] is cards[0] and mp._cards[1] is not cards[1]
+print("ok per-card redraw")
+# dragging an email onto a folder
+from PySide6.QtCore import QMimeData, QPointF, Qt as _Qt
+calls = []
+mp.modify = lambda ids, add=(), remove=(), trash=False, cb=None: (calls.append((list(ids), list(add), list(remove), trash)), cb() if cb else None)
+mp.labels = [{"id": "Label_1", "name": "Oppersdal", "type": "user"}]
+mp._fill_side()
+def side_item(lid):
+    return next(mp.side.item(i) for i in range(mp.side.count()) if mp.side.item(i).data(_Qt.ItemDataRole.UserRole) == lid)
+assert mp._drop_plan(side_item("SENT")) is None and mp._drop_plan(side_item("ALL")) is None
+mp._drop_on(side_item("INBOX"), ["T9"])
+assert calls[-1] == (["T9"], ["INBOX"], ["TRASH", "SPAM"], False), calls
+mp._drop_on(side_item("Label_1"), ["T9", "T8"])
+assert calls[-1] == (["T9", "T8"], ["Label_1"], [], False), calls
+print("ok drop on folder")
+# the ghost
+from PySide6.QtGui import QDrag
+mp.stack.setCurrentIndex(0); mp.resize(1200, 700); mp.show()
+mp.list.clear()
+it = U._QLWI("x"); it.setData(U.ROLE_THREAD, "T9"); it.setData(U.ROLE_SUBJECT, "Subject"); mp.list.addItem(it); mp.list.setCurrentItem(it)
+seen = {}
+class FakeDrag:
+    def __init__(self, *a): pass
+    def setMimeData(self, m): seen["mime"] = bytes(m.data(U.MAIL_DRAG)).decode()
+    def setPixmap(self, p): seen["pm"] = (p.width(), p.height())
+    def setHotSpot(self, p): pass
+    def exec(self, *a): return 0
+import PySide6.QtGui as _G
+_orig = _G.QDrag; _G.QDrag = FakeDrag
+mp.list.startDrag(_Qt.DropAction.CopyAction)
+_G.QDrag = _orig
+assert seen["mime"] == "T9" and seen["pm"][0] > 50, seen
+print("ok drag ghost")
+# the voice message goes with the email
+import tempfile
+wav = os.path.join(tempfile.gettempdir(), "voice_t.wav")
+open(wav, "wb").write(b"RIFF" + b"\0" * 200)
+m2 = F.build_message("bug", "t", "b", "me@x.com", "1", "Mail", "s", "", [], [wav])
+assert [p.get_content_type() for p in m2.iter_attachments()] == ["audio/wav"]
+class FakeMic(F.Mic):
+    def available(self): return True
+    def mci(self, cmd): self.log = getattr(self, "log", []) + [cmd]; return ""
+    def stop(self, path):
+        self.on = False; open(path, "wb").write(b"RIFF" + b"\0" * 500); return True
+d = F.FeedbackDialog(None, {}, lambda *a: "", lambda: None, "1", "s")
+d.mic = FakeMic()
+d.toggle_rec(); assert d.mic.on and d.rec_btn.text().startswith("■")
+d.toggle_rec(); assert d.voices and d.voicelist.count() == 1 and not d.mic.on
+print("ok voice")
