@@ -95,7 +95,7 @@ class Rail(QFrame):
         hb_ = QPushButton("\u2039  Home")
         hb_.setObjectName("railNav")
         hb_.setCursor(Qt.CursorShape.PointingHandCursor)
-        hb_.setToolTip("Back to the four squares")
+        hb_.setToolTip("Back to the home screen")
         hb_.clicked.connect(lambda _c=False: win.main_tabs.setCurrentIndex(win.launcher_idx[0]))
         sw_ = QPushButton("Switch tool  \u25BE")
         sw_.setObjectName("railNav")
@@ -231,7 +231,7 @@ class Rail(QFrame):
                                 ("Light && Ventilation", 1, "lightvent"), ("Energy (XA)", 2, "bolt"), ("Coverage && FAR", 3, "building"), (None, None, None),
                                 ("Building lines", 8, "land"), ("House placing", 12, "land"), ("SDP Creator", 15, "plan"), ("Guidelines review", 9, "clipboard"), (None, None, None),
                                 ("Mail", "Mail", "mail"), ("Projects", "Projects", "board"), (None, None, None),
-                                ("Home (the four squares)", -1, "home")):
+                                ("Home (start screen)", -1, "home")):
             if label is None:
                 m.addSeparator()
                 continue
@@ -329,6 +329,7 @@ class Ribbon(QFrame):
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setProperty("hot", "true" if hot else "false")
         b.setProperty("iconName", icon)
+        b.setMinimumWidth(max(60, max(b.fontMetrics().horizontalAdvance(ln) for ln in (text or " ").split("\n")) + 26))   # a label is never cut short ("Ad...")
         b.clicked.connect(lambda _c=False, f=fn: f())
         return b
 

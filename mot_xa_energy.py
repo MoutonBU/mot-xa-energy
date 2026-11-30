@@ -9646,6 +9646,12 @@ class MainWindow(QMainWindow):
             more_menu.addAction(wa_)
         more_btn.setMenu(more_menu)
         top.addWidget(more_btn)
+        qa_btn = QPushButton("✚ Quick add")
+        qa_btn.setToolTip("The easy way in: pick a room, window or door, fill in two or three boxes, and the program sets the rest.")
+        qa_btn.setProperty("simple_keep", True)
+        qa_btn.clicked.connect(lambda: __import__("quick_start").quick_add(self))
+        top.addWidget(qa_btn)
+        self.lv_quick_btn = qa_btn
         top.addStretch()
         top2 = FlowLayout()
         mlab = QLabel("<b>Model source:</b>")

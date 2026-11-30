@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.461
+Current version: 1.86.462
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Quick add for Light & ventilation, clearer tour and ribbon (1.86.462).** New '✚ Quick add' button: choose a room, window or door, fill in two or three boxes (room type and size, or a standard window or door size and how many) and the program sets glazing, openable area and the rest. The Quick tour no longer talks about 'four squares' and points to the guide and right-click help. Ribbon buttons are never cut short any more (no more 'Ad…').
 - **Recommended settings (1.86.461).** Open 'More settings' in any simplified section and there is now '↺ Use the recommended settings': one click puts every technical setting of that section back to the value the program recommends. A new user never has to touch them, and nobody can get lost in them.
 - **Less in your face, more behind the scenes (1.86.460).** Simple view now also covers Energy (XA). Each section shows only what you click; the technical settings keep working quietly with their usual values and wait behind 'More settings'. Form-style tabs (Costing, Invoicing, Orders, Mail, Projects, Drawing register) still show every field, because filling them in is the job.
 - **Simple view: easier for a first-time user, and right-click help (1.86.459).** The tools show what to DO (the buttons and the plan) and tuck the technical settings of each section behind a 'More settings (n)' link, so a screen like SDP Creator > Parking goes from about 60 controls to the handful that matter (Draw a road, Draw a pathway, Park along the roads, Generate a layout...). Nothing is removed or reset: the values keep working, the program uses sensible defaults, and one click on 'More settings' opens just that section. Appearance > Simple view switches it off or on for everything, live. It is on by default for SDP Creator, Building lines, House placing and Site services (the other tools follow, one at a time, so none loses a field it needs). Right-click any button, tick box or section title for 'what is this' (its description), 'Ask the guide about this', and the Simple view switches. The guide also takes you there: type 'simple view'.

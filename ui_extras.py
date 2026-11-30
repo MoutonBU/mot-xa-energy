@@ -677,11 +677,12 @@ def icon_group(title):
 class WelcomeTour(QDialog):
     """A short first-run tour: what the four squares are, how the step bars work, and the keyboard shortcuts."""
     PAGES = [
-        ("Welcome", "This program has four squares on the home screen: Drawing register, Detail tool, Costing and SANS "
-                    "(Light & ventilation, Energy XA and Coverage & FAR). Click a square to open that tool. The left bar then shows "
-                    "only that tool, and Home takes you back."),
+        ("Welcome", "Start from the home screen and click the tool you need: Drawing register, Detail tool, Costing, SDP Creator, "
+                    "the SANS tools (Light & ventilation, Energy XA, Coverage & FAR) and more. The left bar then shows only that tool, "
+                    "and Home takes you back. Stuck? Click the chat bubble at the bottom right and just ask, for example 'take me to costing'. "
+                    "Right-click any button to see what it does."),
         ("Work one step at a time", "Each tool has numbered step buttons along the top, with a short hint under them. Do step 1, "
-                                    "press Next, and carry on. You can click any step to jump to it. Less common options are under 'More options'."),
+                                    "press Next, and carry on. You can click any step to jump to it. Technical settings are tucked behind 'More settings', and the program already uses sensible values for them."),
         ("Everything is saved for you", "The drawing register and the costing save themselves as you work. The line at the bottom "
                                         "shows what is open and whether it is saved. 'Switch tool' in the left bar moves between tools."),
         ("Keyboard shortcuts", "Alt+Right / Alt+Left: next / previous step.\nF5: run the check.\nCtrl+S: save.   Ctrl+K: search commands.\n"
