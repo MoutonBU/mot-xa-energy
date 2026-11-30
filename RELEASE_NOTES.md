@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.436
+Current version: 1.86.437
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: pictures inside emails, faster and with a safety net (1.86.437).** (1) A picture that has been fetched once is kept on disk (up to about 300 MB, oldest removed first), so opening the same email again shows its pictures at once. (2) When the email's parts do not give a picture its text points to, the program now reads the whole email in one request and takes the picture from it (by its Content-ID, its file name, or in order). (3) 'Loading pictures...' now appears only on the emails that really are still waiting for a picture, and goes away as soon as they are in. (4) When a picture cannot be matched, what the email contained (types, names, ids, sizes, no text) is written to the program's log, and the bug report carries that log, so a picture that still will not show can be found from one report.
 - **Mail: the list row has two rounded blocks (1.86.436).** The first block shows the label the email is filed under, in the label's colour and with its name (for example 'Albertsdal x 46'; with more labels it shows the first name, '+1' and the colours in bands). It stays empty for mail that is not in a coloured label. The second block holds who the email is from and to (the senders and receivers, with the number of emails in the conversation). The subject and the start of the text follow, and the tick box and star keep their place.
 - **Mail: pictures inside an email are fetched reliably (1.86.435).** The program loads the emails of the list ahead of time, and when Gmail's per-minute allowance was busy that read-ahead gave up on the pictures and left them unfetched, so an email opened with 'Loading pictures...' or a missing picture. Now the read-ahead puts them back, and every time you open an email any picture that failed or was never fetched is fetched again, shown as soon as it arrives. A picture fetch gives up after 45 s instead of 2 minutes. Right-click a picture in an email for Save picture as... and Copy picture; click a picture attachment to see it in the program.
 - **Mail: rounded label colour on the list (1.86.434).** The label colour block at the front of a row now has rounded corners, sits slightly in from the row's edges, and matches the curved look of the rest of the program.

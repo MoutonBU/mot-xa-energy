@@ -2,6 +2,9 @@ import os, time, base64, json
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
+import shutil as _sh, os as _os
+for _d in (_os.path.join(_os.path.expanduser('~'), 'MCP_LightVent', 'mailpics'), _os.path.join(_os.path.expanduser('~'), 'MCP_XA_Energy', 'mailpics')):
+    _sh.rmtree(_d, ignore_errors=True)
 import ui_extras as U, mot_xa_energy as M, mail_oauth as mo
 
 b64 = lambda t: base64.urlsafe_b64encode(t.encode()).decode().rstrip("=")

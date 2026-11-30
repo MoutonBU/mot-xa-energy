@@ -2,6 +2,9 @@ import os, base64, time
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
+import shutil as _sh, os as _os
+for _d in (_os.path.join(_os.path.expanduser('~'), 'MCP_LightVent', 'mailpics'), _os.path.join(_os.path.expanduser('~'), 'MCP_XA_Energy', 'mailpics')):
+    _sh.rmtree(_d, ignore_errors=True)
 import feedback as F, ui_extras as U
 # message
 m = F.build_message("feature", "Dark map", "please", "me@x.com", "1.86.430", "Mail", "linux 3")
@@ -88,3 +91,21 @@ for _ in range(100):
     if inl.get("ii_1"): break
 assert inl.get("ii_1") == png and len(calls_) == 2, (inl.keys(), calls_)
 print("ok busy retry")
+# a picture the parts do not give is taken from the raw email
+import email.message as _em2
+mm = _em2.EmailMessage(); mm["Subject"] = "x"; mm.set_content("hi"); mm.add_alternative('<img src="cid:ghost@x">', subtype="html")
+mm.get_payload()[1].add_related(png, maintype="image", subtype="png", cid="<ghost@x>")
+rawb = base64.urlsafe_b64encode(bytes(mm)).decode()
+def gc(S_, m_, path, params=None, body=None, timeout=60):
+    if params and params.get("format") == "raw":
+        return {"raw": rawb}
+    return thread([], '<p>a</p><img src="cid:ghost@x">')
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
+mo2.gmail_call = gc
+r = mp._fetch_thread2("TR"); mp._thread_images("TR")
+assert r[1][0][4].get("ghost@x") == png, r[1][0][4].keys()
+# the disk cache gives the picture back without asking Gmail
+n_ = [0]
+def fn(): n_[0] += 1; return b"DATA"
+assert mp._pcache("k1", fn) == b"DATA" and mp._pcache("k1", fn) == b"DATA" and n_[0] == 1
+print("ok raw fallback + cache")

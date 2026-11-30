@@ -6571,7 +6571,13 @@ class MailPage(_QW):
                         todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:]: self._fetch_att_keys(p, inline, ks)))
             for u in mail_web_images(html)[:8]:
                 if self.S.get("mail_images") or mail_trusted_image(u):
-                    todo.append((inline, "url:" + u, lambda u=u: _web_picture(u)))
+                    todo.append((inline, "url:" + u, lambda u=u: self._pcache("url|" + u, lambda: _web_picture(u))))
+            got_ = {k for ks in keysof for k in ks}
+            miss_ = [r for r in dict.fromkeys(x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")) if r not in got_]
+            if miss_ and not self.S.get("imap_host"):
+                self._diag("Mail picture not matched: message %s references %s; the email's parts are: %s" % (
+                    m.get("id"), miss_, [(a_["mime"], a_["name"], a_["cid"], a_.get("xid", ""), a_["size"], bool(a_["id"]), bool(a_["data"])) for a_ in atts]))
+                todo.append((inline, "_raw:" + str(m.get("id")), lambda mid=m.get("id"), r_=miss_, inl=inline: self._raw_fill(mid, inl, r_)))
             if not any(t_[0] is inline for t_ in todo):
                 inline["_done"] = True                                # nothing is on its way for this email: a picture not found is said so, not left as a gap
             res.append((m, html, plain, atts, inline))
@@ -6587,8 +6593,74 @@ class MailPage(_QW):
                 self._tall.pop(next(iter(self._tall)))
         return out
 
+    def _pcache(self, key, fn):
+        """A picture that was fetched once is kept on disk, so the second time an email is opened it is there at once."""
+        import hashlib
+        import os as _o
+        try:
+            d = _o.path.join(_o.path.dirname(self.get_M().SETTINGS_PATH), "mailpics")
+            _o.makedirs(d, exist_ok=True)
+            fp = _o.path.join(d, hashlib.sha1(("%s|%s" % (self.S.get("mail_address", ""), key)).encode()).hexdigest() + ".bin")
+            if _o.path.exists(fp):
+                with open(fp, "rb") as f:
+                    v = f.read()
+                if v:
+                    return v
+        except Exception:
+            fp = ""
+        v = fn()
+        if v and fp:
+            try:
+                with open(fp, "wb") as f:
+                    f.write(v)
+                if _time.time() - self.__dict__.get("_pc_trim", 0) > 600:         # the folder stays under about 300 MB: the oldest go first
+                    self._pc_trim = _time.time()
+                    fl = sorted(((_o.path.getmtime(_o.path.join(d, n)), _o.path.join(d, n), _o.path.getsize(_o.path.join(d, n))) for n in _o.listdir(d)))
+                    tot = sum(x[2] for x in fl)
+                    while tot > 300 * 1024 * 1024 and fl:
+                        _m, pth, sz = fl.pop(0)
+                        _o.remove(pth)
+                        tot -= sz
+            except Exception:
+                pass
+        return v
+
+    def _diag(self, text):
+        try:
+            self.get_M().diag_log(text)
+        except Exception:
+            pass
+
+    def _raw_fill(self, mid, inline, refs):
+        """Last resort for a picture the email's parts did not give: the whole email is read in one request and the pictures are taken from it by their Content-ID,
+        file name or, failing that, in order."""
+        import email as _em
+        import email.policy as _ep
+        j = self.mo.gmail_call(self.S, "GET", "messages/%s" % mid, {"format": "raw"}, timeout=60)
+        raw = mail_b64(j.get("raw", ""))
+        msg = _em.message_from_bytes(raw, policy=_ep.default)
+        pics = []
+        for part in msg.walk():
+            if part.get_content_maintype() == "image":
+                data = part.get_payload(decode=True) or b""
+                if data:
+                    pics.append(((part.get("Content-ID") or "").strip("<> ").lower(), (part.get_filename() or "").lower(), data))
+        left = []
+        for r in refs:
+            hit = next((x for x in pics if x[0] and (x[0] == r or x[0].split("@")[0] == r.split("@")[0])), None) or next((x for x in pics if x[1] and x[1] == r), None)
+            if hit:
+                inline[r] = hit[2]
+                pics.remove(hit)
+            else:
+                left.append(r)
+        for r in left:
+            if pics:
+                inline[r] = pics.pop(0)[2]
+        self._diag("Mail picture fallback for message %s: %d references, %d picture(s) found in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics) + len(refs) - len(left) + len(left), len([r for r in refs if r not in inline])))
+        return True
+
     def _fetch_att_keys(self, p, inline, ks):
-        v = self.mo.gmail_bytes(self.S, p, 45)
+        v = self._pcache(p, lambda: self.mo.gmail_bytes(self.S, p, 45))
         if v:
             for k_ in ks:
                 inline[k_] = v
@@ -6913,7 +6985,7 @@ class MailPage(_QW):
                 qb.setToolTip("The earlier email this one replies to (it is in the conversation above)")
                 qb.clicked.connect(lambda _=False, mid=m["id"]: self._show_quote(mid))
                 cv.addWidget(qb, 0, Qt.AlignmentFlag.AlignLeft)
-            if self._tpend.get(self.cur) or (lk_ := self._tlock.get("img:" + str(self.cur))) and lk_.locked():
+            if any(t_[0] is inline for t_ in (self._tpend.get(self.cur) or ())) or ((lk_ := self._tlock.get("img:" + str(self.cur))) and lk_.locked() and not inline.get("_done")):
                 wl = _QL("Loading pictures...")
                 wl.setStyleSheet("color:%s;" % mute)
                 cv.addWidget(wl)
