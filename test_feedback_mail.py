@@ -45,7 +45,7 @@ def thread(parts, html):
             "parts": [{"mimeType": "text/html", "body": {"data": b64u(html.encode())}}] + parts}}]}
 def run(parts, html):
     mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: thread(parts, html)
-    mo2.gmail_bytes = lambda S_, path: png
+    mo2.gmail_bytes = lambda S_, path, timeout=60: png
     r = mp._fetch_thread2("TT"); mp._thread_images("TT")
     return r
 # (1) only an X-Attachment-Id
@@ -70,7 +70,7 @@ print("ok feedback pictures")
 mp._topen.clear(); mp._tpend.clear(); mp._tall = {}
 PARTS = [{"mimeType": "image/png", "filename": "plan.png", "headers": [{"name": "Content-ID", "value": "<ii_1>"}], "body": {"attachmentId": "AZ", "size": 500}}]
 calls_ = []
-def gb(S_, path):
+def gb(S_, path, timeout=60):
     calls_.append(path)
     if len(calls_) == 1:
         raise RuntimeError("busy")
