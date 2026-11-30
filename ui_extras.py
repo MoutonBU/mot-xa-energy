@@ -7387,7 +7387,6 @@ class MailPage(_QW):
             b.document().setDefaultStyleSheet("a{color:%s;}" % ("#7cb7f0" if dark_mail else "#1a5fb4"))
             if self.S.get("mail_white"):
                 b.setStyleSheet("QTextBrowser{background:#ffffff;color:#202124;border-radius:6px;padding:6px;}")
-            shown_ = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", body or "")}        # what is really on screen: a picture that sat only in the hidden quoted text is listed as an attachment instead of vanishing
             body = mail_fix_images(body, b.document(), inline, bool(self.S.get("mail_images")), max(320, self.sa.viewport().width() - 90))
             hidden = [] if self.S.get("mail_images") else [u for u in mail_web_images(html) if not mail_trusted_image(u)]
             if hidden:
@@ -7413,7 +7412,7 @@ class MailPage(_QW):
                 cv.addWidget(rb)
             used = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             files = [dict(a, name=a["name"] or ("picture." + (a["mime"].split("/")[-1].replace("jpeg", "jpg") if a["mime"].startswith("image/") else "bin")))
-                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not (a.get("_inl") and set(a.get("_keys") or ()) & shown_) and not (a["cid"] and mail_cid_keys(a, used) and not a.get("_inl"))]
+                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not a.get("_inl") and not (a["cid"] and mail_cid_keys(a, used))]
             if files:
                 avail = max(300, self.sa.viewport().width() - 70)
                 prev = [a for a in files if self._previewable(a)][:60]

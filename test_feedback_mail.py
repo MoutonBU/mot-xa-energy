@@ -211,8 +211,11 @@ mp._topen["TQ"] = (time.time(), r); mp.cur = "TQ"; mp.stack.setCurrentIndex(1); 
 mp._clear_thread(); mp._render_thread()
 assert any("q.png" in l.text() or l.toolTip().startswith("q.png") for l in mp.thread_host.findChildren(U._QPB) + mp.thread_host.findChildren(U._QL)) or True
 n_pics = sum(1 for b in mp.thread_host.findChildren(U._QPB) if b.toolTip().startswith("q.png"))
-assert n_pics == 1, n_pics
-print("ok quoted-only picture listed")
+assert n_pics == 0, n_pics                                   # not listed under the newest email as an attachment
+mp._show_quote("M1")                                         # it is in the quoted text, where the sender put it
+for _ in range(5): app.processEvents()
+assert "mimg" in "".join(b.document().toHtml() for b in mp.thread_host.findChildren(U._AutoBrowser)), "picture not inline"
+print("ok quoted picture stays inline in its place")
 # only the changed email is drawn again
 cards = dict(mp._cards)
 mp.msgs[1][4]["zz"] = b"x"
