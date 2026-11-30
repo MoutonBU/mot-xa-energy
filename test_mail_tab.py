@@ -388,7 +388,7 @@ mp.labels = [{"id": "Label_1", "name": "City Dev", "type": "user", "color": {"ba
 mp.lcol = {x["id"]: (x.get("color") or {}).get("backgroundColor") or U.MAIL_NOCOL for x in mp.labels}
 mp._fill_side()
 assert any(mp.side.item(i).icon().isNull() is False for i in range(mp.side.count()) if mp.side.item(i).data(Qt.ItemDataRole.UserRole + 2)), "side swatches"
-assert mp._label_cols(["INBOX", "Label_1", "Label_2"]) == ["#16a766", U.MAIL_NOCOL]
+assert mp._label_cols(["INBOX", "Label_1", "Label_2"]) == ["#16a766"]
 mp.rows[0]["labels"] = ["INBOX"]; mp._fill_list()
 assert not mp.list.item(0).data(U.ROLE_LABS)
 mp.modify([mp.rows[0]["id"]], add=["Label_1"])
