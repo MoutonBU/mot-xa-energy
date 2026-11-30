@@ -3668,6 +3668,75 @@ class MailBody(_QTE):
             return
         super().insertFromMimeData(src)
 
+    def _image_cursor(self, pos):
+        """A cursor that has the picture under the pointer selected, or None."""
+        from PySide6.QtGui import QTextCursor
+        c = self.cursorForPosition(pos)
+        for p_ in (c.position(), c.position() - 1):
+            if p_ < 0 or p_ >= self.document().characterCount() - 1:
+                continue
+            t = QTextCursor(self.document())
+            t.setPosition(p_)
+            t.setPosition(p_ + 1, QTextCursor.MoveMode.KeepAnchor)
+            f = t.charFormat()
+            if f.isImageFormat():
+                im = f.toImageFormat()
+                t0 = QTextCursor(self.document())
+                t0.setPosition(p_)
+                r0 = self.cursorRect(t0)
+                if QRectF(r0.left() - 3, r0.top() - 3, (im.width() or 40) + 6, max(r0.height(), im.height()) + 6).contains(QPointF(pos)):
+                    return t
+        return None
+
+    def _natural(self, name):
+        data = self.pics.get(name)
+        im = QImage()
+        if data:
+            im.loadFromData(data)
+        return im
+
+    def _resize_to(self, t, width):
+        """Make the selected picture `width` pixels wide, keeping its shape."""
+        im = t.charFormat().toImageFormat()
+        nat = self._natural(im.name())
+        ratio = (nat.height() / float(nat.width())) if not nat.isNull() and nat.width() else ((im.height() / im.width()) if im.width() else 0.75)
+        width = max(24, int(width))
+        im.setWidth(width)
+        im.setHeight(width * ratio)
+        t.setCharFormat(im)
+
+    def contextMenuEvent(self, e):
+        t = self._image_cursor(e.pos())
+        m = self.createStandardContextMenu()
+        if t is not None:
+            from PySide6.QtWidgets import QInputDialog
+            im = t.charFormat().toImageFormat()
+            nat = self._natural(im.name())
+            nw = nat.width() or int(im.width() or 400)
+            avail = max(120, self.viewport().width() - 30)
+            first = m.actions()[0] if m.actions() else None
+            rm = _QMenu("Picture size", m)
+            for label, w in (("Small (25 %)", nw * 0.25), ("Medium (50 %)", nw * 0.5), ("Large (75 %)", nw * 0.75), ("Original size", nw), ("Fit to the message width", avail)):
+                rm.addAction(label, lambda w=w: self._resize_to(t, min(w, 4000)))
+            rm.addAction("Choose a width...", lambda: (lambda v: self._resize_to(t, v[0]) if v[1] else None)(QInputDialog.getInt(self, "Picture width", "Width in pixels:", int(im.width() or nw), 24, 4000)))
+            m.insertMenu(first, rm)
+            m.insertAction(first, _QAction("Delete picture", m, triggered=lambda: t.removeSelectedText()))
+            m.insertAction(first, _QAction("Copy picture", m, triggered=lambda: QApplication.clipboard().setImage(nat) if not nat.isNull() else None))
+            m.insertAction(first, _QAction("Save picture as...", m, triggered=lambda: self._save_pic(im.name())))
+            m.insertSeparator(first)
+        m.exec(e.globalPos())
+        m.deleteLater()
+
+    def _save_pic(self, name):
+        import os as _o
+        data = self.pics.get(name)
+        if not data:
+            return
+        dest, _ = _QFD.getSaveFileName(self, "Save picture", _o.path.join(_o.path.expanduser("~"), "Downloads", name))
+        if dest:
+            with open(dest, "wb") as f:
+                f.write(data)
+
     def paste_picture(self):
         cb = QApplication.clipboard()
         if cb.mimeData().hasImage():

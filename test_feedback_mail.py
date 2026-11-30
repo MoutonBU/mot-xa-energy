@@ -144,3 +144,23 @@ for pt, want in ((QPoint(lb.center().x(), 20), "Albertsdal x 46"), (QPoint(wb.ce
     assert dl.helpEvent(he, mp.list, opt, mp.list.model().index(0, 0))
     assert want in QToolTip.text(), QToolTip.text()
 print("ok bubbles")
+# compose box: find, resize and delete a pasted picture
+body = U.MailBody(); body.resize(700, 400); body.show(); body.setPlainText("Hello\n")
+big = QImage(800, 400, QImage.Format.Format_RGB32); big.fill(0xcc3333)
+body.moveCursor(body.textCursor().MoveOperation.End)
+assert body.add_picture(big)
+for _ in range(3): app.processEvents()
+im_fmt_w = lambda: body.document().begin().next().begin().fragment().charFormat().toImageFormat().width() if body.document().begin().next().begin().fragment().charFormat().isImageFormat() else None
+# locate the picture's point
+from PySide6.QtGui import QTextCursor
+tc = QTextCursor(body.document()); tc.setPosition(body.toPlainText().index("￼") if "￼" in body.toPlainText() else 6)
+r = body.cursorRect(tc)
+t = body._image_cursor(QPoint(r.left() + 20, r.top() + 10))
+assert t is not None
+assert abs(t.charFormat().toImageFormat().width() - 640) < 1
+body._resize_to(t, 200)
+assert abs(t.charFormat().toImageFormat().width() - 200) < 1 and abs(t.charFormat().toImageFormat().height() - 100) < 1
+t = body._image_cursor(QPoint(r.left() + 20, r.top() + 10))
+t.removeSelectedText()
+assert "￼" not in body.toPlainText() and 'src="pasted1.png"' not in body.toHtml()
+print("ok compose picture")
