@@ -13557,8 +13557,6 @@ class MainWindow(QMainWindow):
                 self.plan_page.refresh()
             if getattr(self, "_det_win", None) is not None:
                 self._det_win.update_theme()
-            if getattr(self, "_det_win2", None) is not None:
-                self._det_win2.update_theme()
         except Exception:
             pass
         try:
@@ -15700,18 +15698,16 @@ class MainWindow(QMainWindow):
                 w_.xa_sync_ui()
                 return w_
             w = _mk()
-            inner = QTabWidget()
-            inner.addTab(w, "Detail notes")
             try:
                 from detail_generator_ui import GeneratorPage
-                gp = GeneratorPage(_mk())
-                self._det_win2 = gp.win
-                inner.addTab(gp, "Detail generator")
+                gp = GeneratorPage(w)                        # one tool: the request panel on top (closed until wanted) and the whole Detail notes workspace below it
+                self._det_gen = gp
+                self._det_lay.addWidget(gp)
             except Exception as gex:
-                lb2 = QLabel("The Detail generator could not start:\n%s" % gex)
+                lb2 = QLabel("The 'draw from words' part could not start (%s). The Detail notes workspace is below." % gex)
                 lb2.setWordWrap(True)
-                inner.addTab(lb2, "Detail generator")
-            self._det_lay.addWidget(inner)
+                self._det_lay.addWidget(lb2)
+                self._det_lay.addWidget(w)
             self._det_win = w
             try:
                 w.update_theme()

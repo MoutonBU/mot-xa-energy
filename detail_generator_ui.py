@@ -1,4 +1,4 @@
-"""The Detail generator tab: type or dictate the detail you want, Claude draws it, you save the DXF."""
+"""The Detail tool's request panel: type or dictate the detail you want, Claude draws it into the Detail notes workspace below it."""
 import os
 import sys
 import tempfile
@@ -88,7 +88,7 @@ class GeneratorPage(QWidget):
         rl = QVBoxLayout(req_body)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(6)
-        head = QLabel("Describe the detail you need. Claude draws it below and writes its notes; then use the same tools as in Detail notes "
+        head = QLabel("Describe the detail you need. Claude draws it below and writes its notes; then use the tools below as always "
                       "(click a part to change its spec, the catalog, templates, auto note, outputs).")
         head.setWordWrap(True)
         rl.addWidget(head)
@@ -132,7 +132,7 @@ class GeneratorPage(QWidget):
         self.fold_mine = Fold("My saved details", mine_body, False)
         self._last = None
         self.refresh_mine()
-        self.fold_req = Fold("Describe the detail (click to close or open)", req_body, True)
+        self.fold_req = Fold("\u2728 Draw a detail from words: type or dictate it (click to open)", req_body, False)
         tl.addWidget(self.fold_req)
         tl.addWidget(self.fold_mine)
         self.status = QLabel("")
@@ -262,7 +262,7 @@ class GeneratorPage(QWidget):
         msg += "  Check every size and note against SANS and your Engineer before issuing."
         self.say(msg)
         self.status.setToolTip(msg)
-        self.fold_req.set_open(False, "Describe the detail (closed to give the drawing room: click to open)")
+        self.fold_req.set_open(False, "Draw another detail from words (click to open)")
 
     def add_notes(self):
         """The notes written for the detail drawn without notes: put them on the drawing now open."""
