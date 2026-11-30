@@ -18,3 +18,21 @@ assert U.mail_cid_keys(atts[0], refs) == ["image001.png@01dc"]
 assert U.mail_cid_keys({"cid": "", "name": "photo.jpg"}, {"photo.jpg"}) == ["photo.jpg"]
 assert U.mail_cid_keys({"cid": "a%40b", "name": ""}, {"a@b"}) == ["a@b"]
 print("ok")
+# pictures open inside the program; labels colour the row front
+from PySide6.QtGui import QImage
+from PySide6.QtCore import QBuffer, QByteArray
+import mot_xa_energy as M
+w = M.MainWindow(); mp = w.mail_page
+im = QImage(300, 200, QImage.Format.Format_RGB32); im.fill(0x3366ff)
+ba = QByteArray(); bf = QBuffer(ba); bf.open(QBuffer.OpenModeFlag.WriteOnly); im.save(bf, "JPG"); data = bytes(ba)
+import PySide6.QtWidgets as QW
+shown = []
+QW.QDialog.exec = lambda self: shown.append(self.windowTitle()) or 0
+a = {"name": "plan.JPG", "mime": "application/octet-stream", "size": len(data), "id": "A", "cid": "", "data": ""}
+assert mp._is_pic(a) and mp._previewable(a)
+mp._view_image(a, data)
+assert shown == ["plan.JPG"], shown
+mp.lcol = {"L1": "#16a766", "L2": U.MAIL_NOCOL}
+mp.labels = [{"id": "L1", "name": "Green", "type": "user"}, {"id": "L2", "name": "Plain", "type": "user"}]
+assert mp._label_cols(["L1", "L2", "INBOX"]) == ["#16a766"], mp._label_cols(["L1", "L2"])
+print("ok pictures+labels")

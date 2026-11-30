@@ -3360,16 +3360,19 @@ class _MailRow(_QSID):
         p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
         cb, st = self._cols(r)
         labs = idx.data(ROLE_LABS) or []
-        if labs:                                                   # one little square per label, in the label's own colour, before the tick box
+        on_lab = None
+        if labs:                                                   # the whole front of the row (tick box, star and sender) is filled with the label's colour; several labels share it in bands
             n_ = min(3, len(labs))
-            sq = 9 if n_ > 1 else 12
-            y0 = r.top() + (r.height() - (n_ * sq + (n_ - 1) * 2)) // 2
+            wlab = 92 + 190 + 4
             p.setPen(Qt.PenStyle.NoPen)
             for k_ in range(n_):
                 p.setBrush(QColor(labs[k_]))
-                p.drawRoundedRect(r.left() + 8, y0 + k_ * (sq + 2), 12, sq, 2, 2)
+                y1 = r.top() + (r.height() * k_) // n_
+                y2 = r.top() + (r.height() * (k_ + 1)) // n_
+                p.drawRect(QRect(r.left(), y1, wlab, y2 - y1))
+            on_lab = QColor(mail_text_on(labs[0]))
         checked = bool(idx.data(ROLE_CHECK))
-        p.setPen(c["pen_mute"])
+        p.setPen(QPen(on_lab, 1.6) if on_lab is not None and not checked else c["pen_mute"])
         p.setBrush(c["red"] if checked else Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(cb.adjusted(2, 2, -2, -2), 3, 3)
         if checked:
@@ -3378,14 +3381,14 @@ class _MailRow(_QSID):
             p.drawLine(cb.left() + 9, cb.center().y() + 3, cb.left() + 15, cb.center().y() - 4)
         starred = bool(idx.data(ROLE_STAR))
         p.setFont(f["star"])
-        p.setPen(c["gold"] if starred else c["mute"])
+        p.setPen(c["gold"] if starred and on_lab is None else (on_lab if on_lab is not None else c["mute"]))
         p.drawText(st, Qt.AlignmentFlag.AlignCenter, "\u2605" if starred else "\u2606")
         ft, fm = (f["b"], f["mb"]) if unread else (f["n"], f["mn"])
         x0 = r.left() + 92
         wname = 190
         mid = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
         p.setFont(ft)
-        p.setPen(c["fg"])
+        p.setPen(on_lab if on_lab is not None else c["fg"])
         p.drawText(QRect(x0, r.top(), wname, r.height()), mid, fm.elidedText(idx.data(ROLE_SENDER) or "", Qt.TextElideMode.ElideRight, wname))
         dw = 84
         p.setPen(c["fg"] if unread else c["mute"])
@@ -5763,7 +5766,7 @@ class MailPage(_QW):
 
     def _label_cols(self, ids):
         user = {l for _n, _i, l, _f in mail_label_tree(self.labels)}
-        return [self.lcol.get(i, MAIL_NOCOL) for i in (ids or []) if i in user]
+        return [self.lcol[i] for i in (ids or []) if i in user and self.lcol.get(i, MAIL_NOCOL) != MAIL_NOCOL]   # a label with no colour of its own shows nothing: no grey box on mail nobody sorted
 
     def _row_menu(self, pos):
         it = self.list.itemAt(pos)
@@ -6337,6 +6340,17 @@ class MailPage(_QW):
         if self._need_modify() or not tids:
             return
         tids = list(dict.fromkeys(tids))
+        try:
+            user_ = {l for _n, _i, l, _f in mail_label_tree(self.labels)}
+            for lid_ in add:
+                if lid_ in user_ and self.lcol.get(lid_, MAIL_NOCOL) == MAIL_NOCOL:       # the first time you put something in a label without a colour, it gets one so the row shows it
+                    hx_ = MAIL_PALETTE[sum(map(ord, lid_)) % len(MAIL_PALETTE)][1]
+                    self.lcol[lid_] = hx_
+                    nm_ = next((x.get("name") for x in self.labels if x.get("id") == lid_), "")
+                    if nm_:
+                        self.run(lambda lid_=lid_, nm_=nm_, hx_=hx_: self.mo.gmail_call(self.S, "PUT", "labels/" + lid_, body={"id": lid_, "name": nm_, "color": {"backgroundColor": hx_, "textColor": mail_text_on(hx_)}}), lambda r_, e_: None)
+        except Exception:
+            pass
         self._local_apply(tids, add, remove, trash)                 # instant: the screen does not wait for Gmail
         if cb:
             cb()
@@ -6853,7 +6867,8 @@ class MailPage(_QW):
                 rb.clicked.connect(self._retry_pictures)
                 cv.addWidget(rb)
             used = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
-            files = [a for a in atts if a["name"] and not (a["cid"] and a["cid"].lower() in used)]
+            files = [dict(a, name=a["name"] or ("picture." + (a["mime"].split("/")[-1].replace("jpeg", "jpg") if a["mime"].startswith("image/") else "bin")))
+                     for a in atts if (a["name"] or a["mime"].startswith("image/")) and not (a["cid"] and mail_cid_keys(a, used))]
             if files:
                 avail = max(300, self.sa.viewport().width() - 70)
                 prev = [a for a in files if self._previewable(a)][:60]
@@ -6867,8 +6882,12 @@ class MailPage(_QW):
                     tools.addWidget(sa_)
                 tools.addStretch(1)
                 cv.addLayout(tools)
-                if prev:                                               # PDFs and pictures: previews that fit the window; click one to open or save it
-                    cv.addWidget(self._thumb_grid(m["id"], prev, avail))
+                pics = [a for a in prev if self._is_pic(a)]
+                docs = [a for a in prev if not self._is_pic(a)]
+                if pics:                                               # pictures that came with the email are shown big, inside the email itself
+                    cv.addWidget(self._thumb_grid(m["id"], pics, avail, (max(200, min(avail, 560)), 380)))
+                if docs:                                               # PDFs: previews that fit the window; click one to open or save it
+                    cv.addWidget(self._thumb_grid(m["id"], docs, avail))
                 if others:                                             # other files stay buttons, wrapped onto as many rows as the width needs
                     fmb = _QFM(self.font())
                     rows, cur, used_w = [], [], 0
@@ -6898,7 +6917,8 @@ class MailPage(_QW):
     @staticmethod
     def _previewable(a):
         mime, nm = a.get("mime", ""), a["name"].lower()
-        return (mime in ("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp") or mime == "application/pdf" or nm.endswith(".pdf")) and a["size"] < 25000000
+        return (mime in ("image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/x-png", "image/gif", "image/webp", "image/bmp") or mime.startswith("image/") and not mime.endswith(("svg+xml", "tiff"))
+                or nm.endswith((".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")) or mime == "application/pdf" or nm.endswith(".pdf")) and a["size"] < 25000000
 
     def _att_bytes(self, mid, a):
         """An attachment's bytes: from memory when it was fetched before (a preview, an earlier open), otherwise from Gmail."""
@@ -6913,12 +6933,12 @@ class MailPage(_QW):
         c[key] = (data, hit[1] if hit else None)
         return data
 
-    def _thumb_grid(self, mid, prev, avail):
+    def _thumb_grid(self, mid, prev, avail, size=None):
         """Previews of the PDFs and pictures, wrapped to the window's width; they load at once, several at a time. Click one: Open or Save."""
         from PySide6.QtWidgets import QGridLayout
         tid = self.cur
         d = _dpr()
-        CW, TH = 140, 104
+        CW, TH = size or (140, 104)
         cols = max(1, (avail + 8) // (CW + 8))
         host = QWidget()
         g = QGridLayout(host)
@@ -7000,8 +7020,73 @@ class MailPage(_QW):
         except RuntimeError:
             pass                                                      # the email was closed before the preview arrived
 
+    def _is_pic(self, a):
+        nm = (a.get("name") or "").lower()
+        return (a.get("mime") or "").startswith("image/") or nm.endswith((".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"))
+
+    def _view_image(self, a, data):
+        """A picture attachment opens in a window of the program itself (no other program needed), fitted to the window; click it for full size."""
+        from PySide6.QtWidgets import QScrollArea
+        img = mail_qimage(data)
+        if img.isNull():
+            self._open_bytes(a.get("name") or "picture", data)
+            return
+        d = QDialog(self)
+        d.setWindowTitle(a.get("name") or "Picture")
+        d.resize(min(1100, max(480, img.width() + 40)), min(800, max(360, img.height() + 90)))
+        lay = QVBoxLayout(d)
+        sa = QScrollArea()
+        sa.setWidgetResizable(False)
+        lb = _QL()
+        lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sa.setWidget(lb)
+        lay.addWidget(sa, 1)
+        full = [False]
+
+        def fit():
+            if full[0]:
+                pm = QPixmap.fromImage(img)
+            else:
+                pm = QPixmap.fromImage(img.scaled(max(100, sa.viewport().width() - 4), max(100, sa.viewport().height() - 4), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)) if (img.width() > sa.viewport().width() or img.height() > sa.viewport().height()) else QPixmap.fromImage(img)
+            lb.setPixmap(pm)
+            lb.resize(pm.size())
+
+        def toggle(_e=None):
+            full[0] = not full[0]
+            fit()
+        lb.mousePressEvent = toggle
+        row = _HB()
+        sv = _QPB("Save as...")
+        sv.clicked.connect(lambda: self._save_attachment(a.get("_mid", ""), a) if a.get("_mid") else self._save_bytes(a.get("name") or "picture", data))
+        op = _QPB("Open in another program")
+        op.clicked.connect(lambda: self._open_bytes(a.get("name") or "picture", data))
+        cl = _QPB("Close")
+        cl.clicked.connect(d.accept)
+        row.addWidget(_QL("%d x %d   (click the picture for full size)" % (img.width(), img.height())))
+        row.addStretch(1)
+        for b_ in (sv, op, cl):
+            row.addWidget(b_)
+        lay.addLayout(row)
+        QTimer.singleShot(0, fit)
+        d.exec()
+
+    def _save_bytes(self, name, data):
+        dest, _ = _QFD.getSaveFileName(self, "Save picture", os.path.join(os.path.expanduser("~"), "Downloads", name))
+        if dest:
+            with open(dest, "wb") as f:
+                f.write(data)
+            self.say("Saved " + dest)
+
     def _thumb_menu(self, mid, a, b):
         from PySide6.QtWidgets import QMenu
+        if self._is_pic(a):                                           # one click shows the picture, here in the program
+            def got(res, err):
+                if err or not res:
+                    self.say(err or "The picture could not be loaded", True)
+                else:
+                    self._view_image(dict(a, _mid=mid), res)
+            self.run(lambda: self._att_bytes(mid, a), got)
+            return
         m = QMenu(self)
         m.addAction("Open", lambda: self.run(lambda: self._att_bytes(mid, a), lambda res, err: self._open_bytes(a["name"], res) if not err else self.say(err, True)))
         m.addAction("Save as...", lambda: self._save_attachment(mid, a))
