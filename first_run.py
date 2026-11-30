@@ -1,6 +1,6 @@
 """First-run setup: the person using this computer types their name, position, company, phone, email and (optionally) their
 registration number and photo ONCE. The email signature, new projects ('Competent person', 'Registration number',
-'Report prepared by') and invoices then use them, so nobody has to type them again in every tool.
+'Report prepared by') and Invoicing then start from them, so nobody has to type them again in every tool.
 Reopen any time from File > My details."""
 import os
 
@@ -68,8 +68,8 @@ class FirstRunDialog(QDialog):
         t = QLabel("Welcome! Tell the program who you are" if first else "My details")
         t.setStyleSheet("font-size:20px; font-weight:700;")
         v.addWidget(t)
-        sub = QLabel("Type these once. Your email signature, new projects (competent person, registration number) and invoices "
-                     "use them, so you never type them again. Only your name is needed; the rest can wait. "
+        sub = QLabel("Type these once. Your email signature, new projects (competent person, registration number) and Invoicing "
+                     "start from them, so you rarely type them again. Only your name is needed; the rest can wait. "
                      "Change them any time under File > My details.")
         sub.setWordWrap(True)
         v.addWidget(sub)
