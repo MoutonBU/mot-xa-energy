@@ -213,7 +213,7 @@ assert any("q.png" in l.text() or l.toolTip().startswith("q.png") for l in mp.th
 n_pics = sum(1 for b in mp.thread_host.findChildren(U._QPB) if b.toolTip().startswith("q.png"))
 assert n_pics == 0, n_pics                                   # not listed under the newest email as an attachment
 mp._show_quote("M1")                                         # it is in the quoted text, where the sender put it
-for _ in range(5): app.processEvents()
+for _ in range(80): app.processEvents(); time.sleep(0.02)
 assert "mimg" in "".join(b.document().toHtml() for b in mp.thread_host.findChildren(U._AutoBrowser)), "picture not inline"
 print("ok quoted picture stays inline in its place")
 # only the changed email is drawn again
@@ -346,3 +346,50 @@ d1 = _TD(); k1 = U._rd_corner(d1, 8, U.QColor("#ff0000"), None, 0, "tl")
 d2 = _TD(); k2 = U._rd_corner(d2, 8, U.QColor("#ff0000"), None, 0, "tl")
 assert k1 == k2 and not d2.resource(_TD.ResourceType.ImageResource, _QU(k2)).isNull(), "corner missing in the second document"
 print("ok rounded corners in every document")
+
+# a long chain: only what is on screen is fetched when it opens; the pictures of the hidden quotes come when it is opened
+CALLS = []
+def chain_call(S_, m_, path, params=None, body=None, timeout=60):
+    if path.startswith("threads/"):
+        msgs = []
+        for j in range(5):
+            own = ["ii_%d_%d_abcdefghijkl" % (j, k) for k in range(4)]
+            allc = [c for jj in range(j + 1) for c in ["ii_%d_%d_abcdefghijkl" % (jj, k) for k in range(4)]]
+            h = "<p>new %d</p>" % j + "".join('<img src="cid:%s">' % c for c in own)
+            if j:
+                h += '<div class="gmail_quote">On Mon, X wrote:' + "".join('<img src="cid:%s">' % c for c in allc[:-4]) + "</div>"
+            msgs.append({"id": "C%d" % j, "labelIds": [], "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
+                {"mimeType": "text/html", "body": {"data": base64.urlsafe_b64encode(h.encode()).decode()}}] + [
+                {"mimeType": "image/png", "filename": "i.png", "headers": [{"name": "Content-ID", "value": "<%s>" % c}], "body": {"attachmentId": "A%d_%s" % (j, c), "size": 500}} for c in allc]}})
+        return {"id": "TC", "messages": msgs}
+    CALLS.append(path)
+    return {}
+mo2.gmail_call = chain_call
+mo2.gmail_bytes = lambda S_, path, timeout=60: (CALLS.append(path), png)[1]
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}; mp._tlazy = {}
+rc = mp._fetch_thread2("TC"); mp._thread_images("TC")
+assert len(CALLS) <= 5 * 4, len(CALLS)                   # the 20 pictures of the five emails, not the 50 the chain carries
+mp.cur = "TC"; mp._topen["TC"] = (time.time(), rc); mp.stack.setCurrentIndex(1); mp.thread_view, mp.msgs = rc
+n0 = len(CALLS)
+mp._clear_thread(); mp._render_thread()
+mp._show_quote("C4")
+for _ in range(100): app.processEvents(); time.sleep(0.02)
+assert len(CALLS) > n0, "the quoted pictures were not fetched when the quote was opened"
+print("ok quoted pictures fetched when opened")
+# an email that is only a picture is not 'no new text'
+OI = '<div><img src="cid:ii_only"></div><div class="gmail_quote">On Mon, X wrote:<br>old</div>'
+head, _q = U.mail_split_quote(OI)
+assert "<img" in head
+mo2.gmail_call = lambda S_, m_, path, params=None, body=None, timeout=60: {"id": "TI", "messages": [
+    {"id": "I0", "labelIds": [], "payload": {"mimeType": "text/html", "headers": [], "body": {"data": base64.urlsafe_b64encode(b"<p>first</p>").decode()}}},
+    {"id": "I1", "labelIds": [], "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
+        {"mimeType": "text/html", "body": {"data": base64.urlsafe_b64encode(OI.encode()).decode()}},
+        {"mimeType": "image/png", "filename": "p.png", "headers": [{"name": "Content-ID", "value": "<ii_only>"}], "body": {"attachmentId": "AP", "size": 500}}]}}]}
+mo2.gmail_bytes = lambda S_, path, timeout=60: png
+mp._topen.clear(); mp._tpend.clear(); mp._tall = {}; mp._tlazy = {}
+r3 = mp._fetch_thread2("TI"); mp._thread_images("TI")
+mp.cur = "TI"; mp._topen["TI"] = (time.time(), r3); mp.thread_view, mp.msgs = r3
+mp._clear_thread(); mp._render_thread()
+alltxt = "".join(b.document().toPlainText() + b.document().toHtml() for b in mp.thread_host.findChildren(U._AutoBrowser))
+assert "no new text" not in alltxt and "mimg" in alltxt, alltxt[:300]
+print("ok picture-only email")

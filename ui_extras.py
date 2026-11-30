@@ -2815,7 +2815,7 @@ def mail_trim_quote(html, plain, inline, forward=False):
     inline = dict(inline or {})
     if not forward:
         top, _rest = mail_split_quote(html)
-        if re.sub(r"(?is)<[^>]+>|&nbsp;|\s", "", top or ""):
+        if re.sub(r"(?is)<[^>]+>|&nbsp;|\s", "", top or "") or re.search(r"(?i)<img\b", top or ""):
             html = top
         plain = re.split(r"(?m)^-- ?$", re.split(r"(?m)^(?:On|Op) .{0,160}(?:wrote|skryf|geskryf)\s*:?\s*$", plain or "")[0])[0]
         plain = "\n".join(x for x in plain.splitlines() if not x.lstrip().startswith(">")).strip()
@@ -6879,9 +6879,13 @@ class MailPage(_QW):
         th = self.mo.gmail_call(self.S, "GET", "threads/" + tid, {"format": "full"})
         res = []
         todo = []
-        for m in th.get("messages", []) or []:
+        lazy = []
+        for mi_, m in enumerate(th.get("messages", []) or []):
             self._big_text(m)
             html, plain, atts = mail_parts(m.get("payload"))
+            head_ = mail_split_quote(html)[0] if (mi_ > 0 and html) else html                # what is on screen: the oldest email whole, a reply without its quoted text
+            vis_ = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", head_ or "")}
+            ntodo0 = len(todo)
             refs = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             inline = {}
             keysof = [mail_cid_keys(a, refs) for a in atts]
@@ -6911,12 +6915,25 @@ class MailPage(_QW):
                 todo.append((inline, "_raw:" + str(m.get("id")), lambda mid=m.get("id"), r_=miss_, inl=inline, t_=tid, sj=mail_header(m, "Subject"), ar=sorted(refs): self._raw_fill(mid, inl, r_, t_, sj, ar)))
             if not any(t_[0] is inline for t_ in todo):
                 inline["_done"] = True                                # nothing is on its way for this email: a picture not found is said so, not left as a gap
+            rawvis = bool(set(miss_) & vis_) if miss_ else True
+            keyvis = {}
+            for a_ in atts:
+                for k_ in a_.get("_keys") or ():
+                    keyvis[k_] = bool(set(a_["_keys"]) & vis_)
+            for j_ in range(len(todo) - 1, ntodo0 - 1, -1):                           # the pictures that sit only in the hidden quoted text are fetched when it is opened, not now: a long chain carries every earlier picture again
+                if keyvis.get(todo[j_][1]) is False or (todo[j_][1].startswith("_raw:") and not rawvis):
+                    lazy.append((m.get("id"), todo.pop(j_)))
+            if not any(t_[0] is inline for t_ in todo):
+                inline["_done"] = True
             res.append((m, html, plain, atts, inline))
 
         out = (th, res)
         self._topen[tid] = (_time.time(), out)
         if len(self._topen) > 30:
             self._topen.pop(next(iter(self._topen)))
+        self.__dict__.setdefault("_tlazy", {})[tid] = lazy
+        if len(self._tlazy) > 40:
+            self._tlazy.pop(next(iter(self._tlazy)))
         if todo:
             self._tpend[tid] = todo                                  # the pictures come after the text: the email opens at once
             self.__dict__.setdefault("_tall", {})[tid] = list(todo)
@@ -7252,6 +7269,12 @@ class MailPage(_QW):
             if n != seen[0]:
                 seen[0] = n
                 self._redraw_images(tid)
+                wd[0] = _time.time()
+            lk2 = self._tlock.get("img:" + tid)
+            if self._tpend.get(tid) and not (lk2 and lk2.locked()) and _time.time() - wd[0] > 2.0 and wd[1] < 6:
+                wd[0], wd[1] = _time.time(), wd[1] + 1               # pictures are waiting and nothing is fetching them (Gmail was busy a moment ago): they are fetched again, never left on 'Loading pictures...'
+                self.run(lambda: self._thread_images(tid), lambda r_, e_: self._redraw_images(tid))
+        wd = [_time.time(), 0]
         tm.timeout.connect(step)
         tm.start()
 
@@ -7337,9 +7360,19 @@ class MailPage(_QW):
         self._qopen.add(mid)
         sb = self.sa.verticalScrollBar()
         pos = sb.value()
+        tid = self.cur
+        mine = [x for x in (self.__dict__.get("_tlazy", {}).get(tid) or []) if x[0] == mid]
+        if mine:                                                     # the pictures of the quoted text come now
+            self._tlazy[tid] = [x for x in self._tlazy[tid] if x[0] != mid]
+            for _mid, job in mine:
+                job[0].pop("_done", None)
+                self._tpend.setdefault(tid, []).append(job)
+                self.__dict__.setdefault("_tall", {}).setdefault(tid, []).append(job)
         self._clear_thread()
         self._render_thread()
         QTimer.singleShot(0, lambda: sb.setValue(pos))
+        if mine:
+            self._later_images(tid)
 
     def _refit_all(self):
         for b in self.thread_host.findChildren(_AutoBrowser):
@@ -7406,7 +7439,7 @@ class MailPage(_QW):
                 _hd, _qt = mail_split_quote(html)
                 if _qt:
                     body, cut_q = _hd, True
-                    if not re.sub(r"(?is)<[^>]+>|&nbsp;|\s", "", _hd):
+                    if not re.sub(r"(?is)<[^>]+>|&nbsp;|\s", "", _hd) and not re.search(r"(?i)<img\b", _hd):         # only a picture is not 'no text'
                         body = "<p style='color:#8a9099'>(no new text)</p>"
             page_bg = None
             if body:
