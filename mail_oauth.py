@@ -265,8 +265,9 @@ import collections as _col
 import time as _time
 _UNITS = _col.deque()                 # (time, Gmail quota units) spent in the last minute
 _BUDGET = [12000.0]                   # units per minute we allow ourselves (Google allows 250 a second per user, about 15000 a minute); learned down if Google ever says no
-_PER_SEC = 180.0                      # and never more than this in any one second
+_PER_SEC = 120.0                      # and never more than this in any one second
 _BLOCK = [0.0]                        # until when Google asked us to wait
+_SEM = threading.BoundedSemaphore(8)  # requests in flight at the same time
 _ULOCK = threading.Lock()
 
 
@@ -330,21 +331,19 @@ def _spend(units, max_wait=25.0):
 def _learned(S):
     try:
         b = float(S.get("gmail_budget2") or 0)                 # (the old, much lower number learned by earlier versions is not used any more)
-        if b >= 4000:                                   # a lower number was learned from an old burst; the program no longer needs to stay that low
+        if b >= 9000:                                   # a lower number was learned from an old burst; the program no longer needs to stay that low
             _BUDGET[0] = min(_BUDGET[0], b)
     except Exception:
         pass
 
 
-def _quota_hit(S=None):
+def _quota_hit(S=None, soft=False):
     now = _time.time()
     with _ULOCK:
-        used = sum(u for t, u in _UNITS if now - t <= 60)
-        _BUDGET[0] = max(4000.0, min(_BUDGET[0], used * 0.6))     # learn: stay well under what just failed
-        _BLOCK[0] = now + 30
-        _UNITS.clear()
+        _BUDGET[0] = max(9000.0, _BUDGET[0] * 0.9)               # a little less, never far down: one refusal must not slow the program for good
+        _BLOCK[0] = now + (1.5 if soft else 6.0)
     if S is not None:
-        S["gmail_budget2"] = _BUDGET[0]            # remembered, so the next start already stays under what Google allows
+        S["gmail_budget2"] = _BUDGET[0]
 
 
 _POOL = []
@@ -392,36 +391,41 @@ def gmail_call(S, method, path, params=None, body=None, timeout=60):
     if data is not None:
         hdr["Content-Type"] = "application/json"
     _learned(S)
-    _spend(gmail_cost(method, path))
-    try:
-        code, raw = _gmail_http(method, url, hdr, data, timeout)
-    except Exception as e:
-        raise RuntimeError("could not reach Gmail (%s)" % e)
-    if code < 400:
-        return json.loads(raw.decode("utf-8", "replace") or "{}")
-    body_ = raw.decode("utf-8", "replace").lower()
-    if code == 401:
-        for k in [k for k in _TOKS if k[0] == "gmail"]:
-            _TOKS.pop(k, None)
-    if code in (401, 403) and ("insufficient" in body_ or "scope" in body_):
-        if method != "GET":
-            S["gmail_modify"] = False
-        else:
-            S["gmail_read"] = False
-        raise RuntimeError("Google did not allow this: press Allow Gmail again in the Mail tab (%s)" % code)
-    if code == 403 and ("not been used" in body_ or "disabled" in body_ or "accessnotconfigured" in body_):
-        raise RuntimeError("The Gmail API is switched off in your Google Cloud project. Open console.cloud.google.com, APIs & Services, Library, search Gmail API and press Enable (403)")
-    if code in (403, 429) and ("quota" in body_ or "rate limit" in body_ or "ratelimit" in body_ or "too many" in body_):
-        _quota_hit(S)
-        raise RuntimeError("Gmail's per-minute limit was reached; it carries on by itself in about 30 seconds (the program now uses less)")
-    if code in (401, 403, 429):
-        why = ""
+    for _try in (0, 1, 2):
+        _spend(gmail_cost(method, path))
         try:
-            why = json.loads(body_).get("error", {}).get("message", "")[:160]
-        except Exception:
-            why = body_[:160]
-        raise RuntimeError("Gmail refused (%s): %s" % (code, why or "no reason given"))
-    raise RuntimeError("Gmail answered %s" % code)
+            with _SEM:                                           # only a few requests at the same moment: Google refuses a crowd even when the minute's total is low
+                code, raw = _gmail_http(method, url, hdr, data, timeout)
+        except Exception as e:
+            raise RuntimeError("could not reach Gmail (%s)" % e)
+        if code < 400:
+            return json.loads(raw.decode("utf-8", "replace") or "{}")
+        body_ = raw.decode("utf-8", "replace").lower()
+        if code == 401:
+            for k in [k for k in _TOKS if k[0] == "gmail"]:
+                _TOKS.pop(k, None)
+        if code in (401, 403) and ("insufficient" in body_ or "scope" in body_):
+            if method != "GET":
+                S["gmail_modify"] = False
+            else:
+                S["gmail_read"] = False
+            raise RuntimeError("Google did not allow this: press Allow Gmail again in the Mail tab (%s)" % code)
+        if code == 403 and ("not been used" in body_ or "disabled" in body_ or "accessnotconfigured" in body_):
+            raise RuntimeError("The Gmail API is switched off in your Google Cloud project. Open console.cloud.google.com, APIs & Services, Library, search Gmail API and press Enable (403)")
+        if code in (403, 429) and ("quota" in body_ or "rate limit" in body_ or "ratelimit" in body_ or "too many" in body_):
+            _quota_hit(S, soft=_try < 2)
+            if _try < 2 and not getattr(_TL, "bg", False):       # Google's 'slow down' lasts a second or two: wait a moment and ask again, instead of telling you
+                _time.sleep(1.5 + 2.5 * _try)
+                continue
+            raise RuntimeError("Gmail's per-minute limit was reached; it carries on by itself in a few seconds")
+        if code in (401, 403, 429):
+            why = ""
+            try:
+                why = json.loads(body_).get("error", {}).get("message", "")[:160]
+            except Exception:
+                why = body_[:160]
+            raise RuntimeError("Gmail refused (%s): %s" % (code, why or "no reason given"))
+        raise RuntimeError("Gmail answered %s" % code)
 
 
 def gmail_batch(S, paths, timeout=60):

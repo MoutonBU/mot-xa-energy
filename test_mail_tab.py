@@ -280,9 +280,16 @@ except RuntimeError as e:
     assert "catching up" in str(e)
 mo._UNITS.clear(); mo._UNITS.append((_t.time(), 1000)); mo._BUDGET[0] = 8000.0; _Sb = {}
 mo._quota_hit(_Sb)
-assert mo.gmail_blocked() > 20 and mo._BUDGET[0] == 4000.0, (mo.gmail_blocked(), mo._BUDGET[0])
-assert _Sb["gmail_budget2"] == 4000.0
-mo._BUDGET[0] = 8000.0; mo._learned(_Sb); assert mo._BUDGET[0] == 4000.0
+assert 4 < mo.gmail_blocked() < 8 and mo._BUDGET[0] == 9000.0, (mo.gmail_blocked(), mo._BUDGET[0])
+assert _Sb["gmail_budget2"] == 9000.0
+mo._BUDGET[0] = 12000.0; mo._learned(_Sb); assert mo._BUDGET[0] == 9000.0
+# Google's 'slow down' is waited out and asked again: the person never sees it when the second try works
+mo._BLOCK[0] = 0.0; mo._BUDGET[0] = 12000.0; mo._UNITS.clear()
+_seq = [(429, b'{"error":{"message":"User-rate limit exceeded"}}'), (200, b'{"ok": 1}')]
+import importlib.util as _iu
+_sp = _iu.spec_from_file_location("mo_copy", "mail_oauth.py"); mo2 = _iu.module_from_spec(_sp); _sp.loader.exec_module(mo2)      # a fresh copy: mo.gmail_call is faked above
+mo2._gmail_http = lambda *a, **k: _seq.pop(0); mo2.access_token = lambda *a, **k: "t"
+assert mo2.gmail_call({}, "GET", "profile") == {"ok": 1} and not _seq
 mo._BLOCK[0] = 0.0; mo._BUDGET[0] = 8000.0; mo._UNITS.clear()
 assert mo.gmail_cost("GET", "threads/abc?format=full") == 10 and mo.gmail_cost("GET", "profile") == 1
 
