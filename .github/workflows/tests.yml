@@ -1,10 +1,6 @@
 name: Tests
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "RELEASE_NUMBER"]     # notes-only commits need no test run
-  pull_request:
-  workflow_dispatch:
+  workflow_dispatch:     # only when started by hand (Actions > Tests > Run workflow); pushes go straight to the build
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true

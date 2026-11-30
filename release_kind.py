@@ -34,7 +34,8 @@ def imports_of(src):
 
 
 def tree_imports(rev=None):
-    names = [f for f in (git("ls-tree", "-r", "--name-only", rev).split("\n") if rev else git("ls-files").split("\n")) if f.endswith(".py")]
+    names = [f for f in (git("ls-tree", "-r", "--name-only", rev).split("\n") if rev else git("ls-files").split("\n")) if f.endswith(".py")
+             and not os.path.basename(f).startswith("test_") and os.path.basename(f) not in ("run_tests.py", "release_kind.py")]   # never part of the program
     s = set()
     for f in names:
         src = git("show", "%s:%s" % (rev, f)) if rev else open(f, encoding="utf-8", errors="replace").read()

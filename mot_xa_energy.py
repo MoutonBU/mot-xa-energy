@@ -23680,10 +23680,20 @@ def diag_install(app):
     def _hook(et, ev, tb):
         diag_log("Uncaught error:\n" + "".join(traceback.format_exception(et, ev, tb)) + "\nLast clicks:\n" + _recent_actions())
         try:
+            import plain_errors
+            plain_errors.on_uncaught(ev)
+        except Exception:
+            pass
+        try:
             _old(et, ev, tb)
         except Exception:
             pass
     sys.excepthook = _hook
+    try:
+        import plain_errors
+        plain_errors.install(QMessageBox)          # technical errors in every warning box are put in plain words
+    except Exception:
+        pass
     try:
         import threading
         def _thook(a):
