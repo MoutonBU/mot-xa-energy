@@ -7,6 +7,7 @@ import copy
 import json
 import math
 import time
+import os
 
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QPen, QPolygonF
@@ -26,12 +27,32 @@ COLS = ["Block", "Phase", "Type", "Storeys", "Units", "Unit area m2", "Patio m2"
 # South African parking standards the tool can apply. Sources: City of Cape Town zoning scheme (bay 5 x 2.5 m, parallel 6 x 2.5 m, accessible 3.7 x 5 m, group housing and flats 1.75 bays + 0.25 visitor
 # bays per unit), Mangaung land use scheme (bay 2.5 x 5.0 m, aisle 7.5 m, accessible 3.5 m, 0.5 visitor bay per unit, 1.5 bays for 3 habitable rooms), South African parking standards (aisle 5.4 m at 60
 # degrees, 5.2 m at 45 degrees).
+# Mossel Bay Integrated Zoning Scheme By-law (Provincial Gazette 7865, 19 January 2018): s41 table (flats), the "parking bay" definition and s45 (bay 5 x 2.5 m,
+# parallel 6 x 2.5 m, 7 m manoeuvring space), s46 (accessible bays 3.7 x 5 m; 1 for 1-50 bays ... then 1 per further 100) and s44(4)(c) (crossings: single 2.7-4.0 m,
+# combined entrance and exit 5.0-8.0 m). Visitors 0.25 bay per unit = 1 visitor bay for every 4 units.
+_MB = {"w": 2.5, "l": 5.0, "aisle": 7.0, "par_l": 6.0, "ada_w": 3.7, "entry": (2.7, 4.0, 5.0, 8.0)}
 STANDARDS = {"My rules (7 m aisle)": None,
+             "Mossel Bay - flats, normal area": dict(_MB, bays_per_unit=1.0, visitor_per=4, source="Mossel Bay zoning scheme s41: flats, normal area"),
+             "Mossel Bay - flats, PT1 area": dict(_MB, bays_per_unit=1.25, visitor_per=4, source="Mossel Bay zoning scheme s41: flats, PT1 area"),
+             "Mossel Bay - flats, PT2 area": dict(_MB, bays_per_unit=0.5, visitor_per=4, source="Mossel Bay zoning scheme s41: flats, PT2 area"),
              "City of Cape Town": {"w": 2.5, "l": 5.0, "aisle": 7.0, "par_l": 6.0, "ada_w": 3.7, "bays_per_unit": 1.75, "visitor_per": 4},
              "Mangaung (Free State)": {"w": 2.5, "l": 5.0, "aisle": 7.5, "par_l": 6.0, "ada_w": 3.5, "bays_per_unit": 1.5, "visitor_per": 2}}
 BAY_TYPES = ["Open", "Covered", "Garage", "Shade cloth", "Tandem", "Compact", "Accessible", "EV"]
 BAY_COL = {"Open": (46, 158, 91), "Covered": (74, 127, 181), "Garage": (196, 140, 50), "Shade cloth": (60, 170, 170), "Tandem": (230, 160, 90), "Compact": (120, 150, 210), "Accessible": (40, 90, 220), "EV": (150, 80, 200)}
-SCALES = ["1:200", "1:250", "1:500", "1:1000", "1:1250", "1:2000"]
+SCALES = ["Best fit", "1:100", "1:200", "1:250", "1:500", "1:1000", "1:1250", "1:2000"]
+
+
+# road widths offered on the parking step (kerb to kerb, metres). 5.5 m: the usual local residential street (Red Book); 7.0 m: the manoeuvring space in front
+# of bays (zoning scheme); 3.5 m: a one-way lane. The width box stays free to type any figure.
+ROAD_KINDS = [("Pick a type...", 0), ("Two-way road 5.5 m", 5.5), ("Road with bays along it 7.0 m", 7.0), ("One-way lane 3.5 m", 3.5), ("Pedestrian path 1.5 m", 1.5)]
+
+
+def _ss_std(page):
+    try:
+        import sdp_sheet
+        return sdp_sheet.standard_text(page)
+    except Exception:
+        return ""
 
 
 def _num(x, d=0.0):
@@ -39,8 +60,9 @@ def _num(x, d=0.0):
 
 
 def blank_site():
-    return {"project": "", "township": "", "owner": "", "drawing": "SDP-01", "scale": "1:500", "date": time.strftime("%Y-%m-%d"),
-            "max_density": 0.0, "bays_per_unit": 1.5, "visitor_per": 0, "extra_bays": 0, "walkways": 0.0, "roads": 0.0, "notes": ""}
+    return {"project": "", "township": "", "owner": "", "drawing": "SDP-01", "scale": "Best fit", "date": time.strftime("%Y-%m-%d"),
+            "max_density": 0.0, "bays_per_unit": 1.5, "visitor_per": 0, "extra_bays": 0, "walkways": 0.0, "roads": 0.0, "notes": "",
+            "paper": "A1", "rev": "", "parking_std": "", "fire_w": 0.0}
 
 
 def blank_block(name="", phase="Phase 1", typ="Standard 3-storey", storeys=3, units=0, foot=0.0, floor=0.0, cov=True, unit_m2=0.0, patio=0.0, common=0.0):
@@ -185,9 +207,13 @@ class _GenerateDialog(QDialog):
         self.count.setValue(6)
         self.count.setEnabled(False)
         f.addRow("Number of blocks", self.count)
-        self.parking = QCheckBox("Fill the rest with parking bays")
+        self.parking = QCheckBox("Add the parking the units need (and 5 % spare), nearest the blocks")
         self.parking.setChecked(True)
         f.addRow(self.parking)
+        self.all_bays = QCheckBox("Fill every free space with bays instead (more than needed)")
+        self.all_bays.setChecked(False)
+        self.parking.toggled.connect(self.all_bays.setEnabled)
+        f.addRow(self.all_bays)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
@@ -558,6 +584,14 @@ class SdpPage(SitePage):
         self.road_type = QComboBox()
         self.road_type.addItems(BAY_TYPES)
         fl.addWidget(self._pair("Width (no bays)", self.road_w))
+        self.road_kind = QComboBox()
+        for lab_, w_ in ROAD_KINDS:
+            self.road_kind.addItem(lab_, w_)
+        self.road_kind.setToolTip("Sets the width of the selected road (and of new roads). Two-way 5.5 m is the usual local residential street (kerb to kerb); "
+                                  "a road with bays along it is the 7.0 m manoeuvring space of the zoning scheme. Check the widths with the municipality's "
+                                  "engineer and fire department for your site.")
+        self.road_kind.activated.connect(lambda ix: self.road_kind.itemData(ix) and self.road_w.setValue(float(self.road_kind.itemData(ix))))
+        fl.addWidget(self._pair("Road type", self.road_kind))
         self.left_sp, self.right_sp = QSpinBox(), QSpinBox()
         for w_, tip in ((self.left_sp, "left"), (self.right_sp, "right")):
             w_.setRange(-1, 999)
@@ -878,12 +912,29 @@ class SdpPage(SitePage):
         self.f["scale"] = QComboBox()
         self.f["scale"].setEditable(True)
         self.f["scale"].addItems(SCALES)
-        self.f["scale"].setCurrentText("1:500")
+        self.f["scale"].setCurrentText("Best fit")
+        self.f["scale"].setToolTip("The scale of the plan on the council sheet. Best fit: the largest usual scale at which the whole plan fits the sheet.")
         self.f["scale"].currentTextChanged.connect(self.changed)
         fl.addRow("Scale", self.f["scale"])
         self.f["date"] = QLineEdit()
         self.f["date"].textChanged.connect(self.changed)
         fl.addRow("Date", self.f["date"])
+        self.f["rev"] = QLineEdit()
+        self.f["rev"].setPlaceholderText("for example A")
+        self.f["rev"].textChanged.connect(self.changed)
+        fl.addRow("Revision", self.f["rev"])
+        self.f["paper"] = QComboBox()
+        self.f["paper"].addItems(["A1", "A2", "A3"])
+        self.f["paper"].setToolTip("The council sheet: the plan at the scale above (or the next one that fits), the legend, site data, parking, checks and the title block.")
+        self.f["paper"].currentTextChanged.connect(self.changed)
+        fl.addRow("Sheet size", self.f["paper"])
+        self.f["parking_std"] = QLineEdit()
+        self.f["parking_std"].setVisible(False)
+        self.f["fire_w"] = sl.spin(0, 10, 0, 1, " m")
+        self.f["fire_w"].setSpecialValueText("not checked")
+        self.f["fire_w"].setToolTip("The narrowest a road may be for the fire engine. Ask the municipality's fire department for their figure; 0 = not checked.")
+        self.f["fire_w"].valueChanged.connect(self.changed)
+        fl.addRow("Fire engine road at least", self.f["fire_w"])
         for key, label in (("walkways", "Walkways to the blocks"), ("roads", "Internal roads")):
             self.f[key] = sl.spin(0, 9999999, 0, 1, " m2")
             self.f[key].valueChanged.connect(self.changed)
@@ -906,6 +957,8 @@ class SdpPage(SitePage):
                            ("extra_bays", "Bays when none are on the plan")):
             self.f[key].valueChanged.connect(self.changed)
             row.addWidget(self._pair(label, self.f[key]))
+        for key in ("bays_per_unit", "visitor_per"):                     # typed by hand: the sheet no longer names a by-law for the ratio
+            self.f[key].valueChanged.connect(lambda *_a: None if getattr(self, "_pbusy", False) else self.f["parking_std"].setText(""))
         bv.addLayout(row)
         v.addWidget(bx)
         bx, bv = self.box("The blocks", "One line for each block. The footprint comes from the buildings on the plan. Phase is just a name, for example Phase 1 and Phase 2.")
@@ -1074,7 +1127,16 @@ class SdpPage(SitePage):
         txt = ("<b>%d units in %d blocks need %d bays</b> (%.2g per unit%s).<br>On the plan: <b>%d counted bays</b> - " %
                (t["units"], t["blocks"], a["bays_needed"], site["bays_per_unit"], vis, a["bays"]))
         txt += ("<span style='color:#2e9e5b'><b>enough</b></span>" if short <= 0 else "<span style='color:#e0243a'><b>%d short</b></span>" % short)
+        rule_ = _ss_std(self)
+        if rule_:
+            txt += "<br><span style='color:#8a8f98'>Rule: %s</span>" % rule_
         bc = self.bay_counts()
+        if bc:
+            n_all_ = sum(a_ + b_ for a_, b_ in bc.values())
+            n_acc_ = sum(a_ + b_ for k_, (a_, b_) in bc.items() if k_ == "Accessible")
+            need_acc_ = sp.accessible_required(n_all_)
+            txt += "<br>Accessible bays: <b>%d of %d</b> needed for %d bays%s" % (n_acc_, need_acc_, n_all_, "" if n_acc_ >= need_acc_ else
+                                                                                   " - <span style='color:#e0243a'>press 'Accessible bays' on the ribbon</span>")
         if bc:
             txt += "<br>" + ", ".join("%d %s%s" % (ok + bad, k.lower(), " (not counted)" if k == "Tandem" else "") for k, (ok, bad) in sorted(bc.items()))
         if len(a["phases"]) > 1:
@@ -2203,7 +2265,7 @@ class SdpPage(SitePage):
                 keep = list(self.bays)
                 roads = self.road_quads_all() if (z.get("join", True) and self.roads) else None
                 got = sp.fill([tuple(p) for p in z["poly"]], site, r, z.get("angle"), keep, z["name"], roads, int(z.get("max", 0)),
-                              [self.road_angle_near(z["poly"])] if roads else (), 90 - int(z.get("bay_angle", 90)))
+                              [self.road_angle_near(z["poly"])] if roads else (), 90 - int(z.get("bay_angle", 90)), near=self._block_centres())
                 for b_ in got:
                     b_["type"] = z.get("type", "Open")
                 self.bays += got
@@ -2211,6 +2273,14 @@ class SdpPage(SitePage):
             QApplication.restoreOverrideCursor()
         self.prune_auto()
         self.refresh_parking(user=True)
+
+    def _block_centres(self):
+        out = []
+        for b in self.buildings():
+            if kind_of(b["name"]) == "block":
+                P = bpoly(b)
+                out.append((sum(q[0] for q in P) / len(P), sum(q[1] for q in P) / len(P)))
+        return out
 
     def prune_auto(self):
         """bays the program placed itself that break a rule (stand on a road, overlap, outside their area) are dropped, so moving things never leaves stray bays behind"""
@@ -2511,7 +2581,7 @@ class SdpPage(SitePage):
         self.set_hint("New plan. Set the stand first: type its sides or trace it, then place the buildings and draw the parking areas.")
 
     # ------------------------------------------------------------- accessible / EV, schemes, export
-    def assign_special(self):
+    def assign_special(self, quiet=False):
         """accessible and EV bays: the auto bays nearest a building door (the building centre) are set aside"""
         auto = [b for b in self.bays if b.get("auto") and b.get("type", "Open") != "Tandem"]
         zt = {z["name"]: z.get("type", "Open") for z in self.zones}
@@ -2525,7 +2595,8 @@ class SdpPage(SitePage):
                 P = bpoly(b)
                 cs.append((sum(q[0] for q in P) / len(P), sum(q[1] for q in P) / len(P)))
         if not auto or not cs:
-            QMessageBox.information(self, self.TITLE, "Place buildings and fill the parking first.")
+            if not quiet:
+                QMessageBox.information(self, self.TITLE, "Place buildings and fill the parking first.")
             return
         auto.sort(key=lambda b: min(math.hypot(b["x"] - c[0], b["y"] - c[1]) for c in cs))
         na = sp.accessible_required(len(self.bays)) if self.ada_tab.isChecked() else int(math.ceil(len(auto) * self.ada_pct.value() / 100.0 - 1e-9))
@@ -2533,12 +2604,26 @@ class SdpPage(SitePage):
         ne = int(math.ceil(len(auto) * self.ev_pct.value() / 100.0 - 1e-9))
         r = self.rules_now()
         gone = []
-        for i, b in enumerate(auto):
-            if i < na:
+        site_ = self.site_obj()
+        n_acc, n_ev = 0, 0
+        for b in auto:
+            if any(b is g for g in gone):
+                continue
+            if n_acc < na:
+                keep_type = b.get("type", "Open")
+                rest = [x for x in self.bays if not any(x is g for g in gone)]
+                hit = sp.widen(b, rest, r, r["ada_w"])                   # 3.7 m wide: it takes the room of the bay beside it
+                if sp.problems(b, r, site_, [x for x in rest if x is not b and not any(x is h for h in hit)]):
+                    sp.unwiden(b)                                        # too close to a building or the boundary once wide: try the next bay
+                    b["type"] = keep_type
+                    continue
                 b["type"] = "Accessible"
-                gone += sp.widen(b, [x for x in self.bays if x not in gone], r, r["ada_w"])      # 3.7 m wide: it takes the room of the bay beside it
-            elif i < na + ne:
+                gone += hit
+                n_acc += 1
+            elif n_ev < ne:
                 b["type"] = "EV"
+                n_ev += 1
+        na, ne = n_acc, n_ev
         self.bays = [b for b in self.bays if not any(b is g for g in gone) or b.get("type") == "Accessible"]
         self.refresh_parking(user=True)
         self.set_hint("%d accessible (%.1f m wide) and %d EV bays set aside, nearest the buildings." % (na, r["ada_w"], ne))
@@ -2693,6 +2778,26 @@ class SdpPage(SitePage):
             tr.write_obj(path, V, F, r["C"], r["solids"])
         self.set_hint("Terrain (%d triangles) saved to %s" % (len(F), path))
 
+    def export_png(self, path=None):
+        """a picture of the council sheet (PNG), for a quick look or an email"""
+        if path is None:
+            start = "SDP sheet.png"
+            try:
+                start = os.path.splitext(self.win.pdf_default_path(self.TITLE))[0] + ".png"
+            except Exception:
+                pass
+            path, _ = QFileDialog.getSaveFileName(self, "Save the sheet as a picture", start, "PNG picture (*.png)")
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        import sdp_sheet
+        sdp_sheet.sheet_png(self, path)
+        try:
+            self.win.toast_saved(path, "Picture saved")
+        except Exception:
+            self.set_hint("Picture saved to " + path)
+
     def export_dxf(self, path=None):
         if path is None:
             path, _ = QFileDialog.getSaveFileName(self, "Export to CAD", "sdp_layout.dxf", "DXF (*.dxf)")
@@ -2764,7 +2869,8 @@ class SdpPage(SitePage):
             if not d.exec():
                 return
             opts = {"type": d.typ.currentText(), "prefix": d.prefix.text().strip(), "phase": d.phase.text().strip(), "w": d.w.value(), "d": d.d.value(),
-                    "side": d.side.value(), "front": d.front.value(), "count": d.count.value() if d.mode.currentIndex() == 1 else 0, "parking": d.parking.isChecked()}
+                    "side": d.side.value(), "front": d.front.value(), "count": d.count.value() if d.mode.currentIndex() == 1 else 0, "parking": d.parking.isChecked(),
+                    "trim": not d.all_bays.isChecked()}
         self._last_opts = dict(opts)
         typ, pre, phase = opts["type"], opts.get("prefix") or "H", opts.get("phase") or "Phase 1"
         m = kb.module_preset(typ)
@@ -2825,7 +2931,14 @@ class SdpPage(SitePage):
             self.bays = [b for b in self.bays if not (b.get("auto") and b.get("zone") == "Whole stand")]
             self.park_roads()
             self._new_zone(v, "Whole stand")
+            if opts.get("trim", True):                                   # park what the units need (and a little spare), not the whole stand
+                a0 = self.sdp()
+                if a0["bays_needed"]:
+                    others = sum(1 for b in self.bays if b.get("type", "Open") != "Tandem")
+                    want = int(math.ceil(a0["bays_needed"] * 1.05 - 1e-9))
+                    self.zones[-1]["max"] = max(1, want - others)
             self._fill([len(self.zones) - 1])
+            self.assign_special(quiet=True)
         self.plan.fit()
         self._edited()
         a = self.sdp()
@@ -3534,7 +3647,39 @@ class SdpPage(SitePage):
         t.resizeRowsToContents()
 
     # ------------------------------------------------------------- the sheet
-    def report_html(self):
+    def extra_checks(self):
+        """checks against the parking and access rules: accessible bays, the site entrance width and (when set) the fire engine road width.
+        Each is (name, in the design, limit, ok)."""
+        out = []
+        if self.bays:
+            bc = self.bay_counts()
+            n_all = sum(a_ + b_ for a_, b_ in bc.values())
+            n_acc = sum(a_ + b_ for k_, (a_, b_) in bc.items() if k_ == "Accessible")
+            need = sp.accessible_required(n_all)
+            out.append(("Accessible parking bays", "%d (%.1f m wide)" % (n_acc, self.rules_now()["ada_w"]), "%d for %d bays" % (need, n_all), n_acc >= need))
+        std = STANDARDS.get(str(self.site().get("parking_std") or "")) or {}
+        lim = std.get("entry")
+        v = self.verts()
+        roads = [r_ for r_ in self.roads if not r_.get("path")]
+        if lim and len(v) >= 3 and roads:
+            for k_, rd in enumerate(roads):
+                pts = self.rpts(rd)
+                if not pts:
+                    continue
+                ends = [pts[0], pts[-1]]
+                near = min(min(sp.seg_pt(e_, v[i], v[(i + 1) % len(v)]) for i in range(len(v))) for e_ in ends)
+                if near > 3.0:
+                    continue                                                # not at the boundary: not an entrance
+                w_ = rd["w"]
+                ok = (lim[0] <= w_ <= lim[1]) or (lim[2] <= w_ <= lim[3])
+                out.append(("Site entrance (road %d)" % (k_ + 1), "%.1f m wide" % w_, "%.1f-%.1f m one way, %.1f-%.1f m in and out" % lim, ok))
+        fw = float(self.site().get("fire_w") or 0.0)
+        if fw and roads:
+            narrow = [r_["w"] for r_ in roads if r_["w"] < fw - 1e-6]
+            out.append(("Fire engine access", "narrowest road %.1f m" % min(r_["w"] for r_ in roads), "at least %.1f m (fire department)" % fw, not narrow))
+        return out
+
+    def report_html(self, schedules_only=False):
         rd = getattr(self.win, "rd", {}) or {}
         s = self.site()
         an = self.sdp()
@@ -3546,9 +3691,12 @@ class SdpPage(SitePage):
                 '<br><span style="font-size:10pt;">%s</span></td>'
                 '<td width="38%%" style="font-size:9pt;">Owner / applicant: %s<br>Zoning: %s<br>Stand area: %.1f m2<br>Drawing: %s &nbsp; Scale %s (at A3)<br>Date: %s</td></tr></table>'
                 % (e(name), e(erf), e(s["owner"] or "-"), e(self.zoning.text().strip() or "-"), an["area"], e(s["drawing"]), e(s["scale"]), e(s["date"] or time.strftime("%Y-%m-%d"))))
-        body += '<p align="center"><img src="plan" width="700"></p>'
-        body += ('<p style="font-size:8pt; color:#555555;">Blue: the buildings. Red dashed line: the building lines. Green: parking bays; each bay %.1f x %.1f m with %.1f m to reverse out, '
-                 '%.2f m clear of the buildings.</p>' % (self.r_w.value(), self.r_l.value(), self.r_aisle.value(), self.r_bld.value()))
+        if schedules_only:
+            body = ""
+        else:
+            body += '<p align="center"><img src="plan" width="700"></p>'
+            body += ('<p style="font-size:8pt; color:#555555;">Blue: the buildings. Red dashed line: the building lines. Green: parking bays; each bay %.1f x %.1f m with %.1f m to reverse out, '
+                     '%.2f m clear of the buildings.</p>' % (self.r_w.value(), self.r_l.value(), self.r_aisle.value(), self.r_bld.value()))
         bl = self.blocks()
         t = an["total"]
         f1 = lambda v: "%s" % "{:,.3f}".format(v)
@@ -3573,6 +3721,9 @@ class SdpPage(SitePage):
         rows = [[g["n"], k, use(k), g["storeys"], g["units"], f1(g["unit_m2"]), f1(g["patio"]), f1(g["common"]), f1(g["floor"])] for k, g in groups.items()]
         rows.append((["%d" % len(bl), "DEVELOPMENT TOTAL", "", "", t["units"], f1(t["unit_m2"]), f1(t["patio"]), f1(t["common"]), f1(t["floor"])], "#d6d6d6"))
         body += "<h3>Summary by type</h3>" + tb.table(["Count", "Module / building type", "Use", "Storeys", "Units", "Unit area m2", "Patio m2", "Common m2", "Total gross m2"], rows, aligns=al)
+        if not s["roads"]:
+            import sdp_sheet as _ss
+            s["roads"] = round(_ss.road_area(self), 1)                      # measured from the roads on the plan
         hard = s["walkways"] + s["roads"]
         sa = an["area"] or 1.0
         foot = SitePage.result(self)["cov_area"]
@@ -3593,7 +3744,8 @@ class SdpPage(SitePage):
             body += "<h3>Parking requirement (%.2g bays per unit)</h3>" % s["bays_per_unit"] + tb.table(["Item", "Value"], [
                 ["Residential units", t["units"]], ["Parking ratio (bays per unit)", "%.2g" % s["bays_per_unit"]], ["Bays required", an["bays_needed"]],
                 ["Bays provided (counted toward the ratio)", an["bays"]], ["Surplus / (shortfall)", an["bays"] - an["bays_needed"]],
-                ["Bays per unit provided", "%.2f" % (an["bays"] / float(t["units"]))], ["Extra bays not counted (tandem)", nt]], aligns=["left", "right"])
+                ["Bays per unit provided", "%.2f" % (an["bays"] / float(t["units"]))], ["Extra bays not counted (tandem)", nt],
+                ["Rule used", _ss_std(self)]], aligns=["left", "right"])
         if len(an["phases"]) > 1:
             rows = [[k, p["blocks"], p["units"], f1(p["unit_m2"]), f1(p["patio"]), f1(p["common"]), f1(p["floor"])] for k, p in an["phases"].items()]
             rows.append((["TOTAL", t["blocks"], t["units"], f1(t["unit_m2"]), f1(t["patio"]), f1(t["common"]), f1(t["floor"])], "#d6d6d6"))
@@ -3604,7 +3756,7 @@ class SdpPage(SitePage):
         for b in sb["buildings"]:
             crow.append(([b["name"] + " - building lines", "inside every building line" if not b["enc"] else "over a building line", "", "complies" if not b["enc"] else "does not comply"],
                          "#e4f4ea" if not b["enc"] else "#fbe3e6"))
-        crow += [([n, v, l, "complies" if ok else "does not comply"], "#e4f4ea" if ok else "#fbe3e6") for n, v, l, ok in an["checks"]]
+        crow += [([n, v, l, "complies" if ok else "does not comply"], "#e4f4ea" if ok else "#fbe3e6") for n, v, l, ok in an["checks"] + self.extra_checks()]
         if self.bays:
             nb = sum(1 for pr in self._bad if pr)
             crow.append((["Parking rules", "%d bays, %d break a rule" % (len(self.bays), nb), "0.5 m from buildings, %.1f m aisle" % self.r_aisle.value(),
@@ -3621,6 +3773,13 @@ class SdpPage(SitePage):
         return {"plan": self.plan.snapshot(1500, 760)}
 
     def write_report(self, path):
+        """the council sheet (plan at a true scale, legend, data, title block) and then the schedules"""
+        try:
+            import sdp_sheet
+            sdp_sheet.council_pdf(self, path)
+            return
+        except Exception:
+            pass
         d, w = tb.write_pdf(path, self.report_html(), self.TITLE, landscape=True, resources=self.report_resources())
         tb.print_doc(d, w)
 
@@ -3703,11 +3862,13 @@ class SdpPage(SitePage):
             self.r_w.setValue(d["w"]), self.r_l.setValue(d["l"]), self.r_aisle.setValue(d["aisle"]), self.r_parl.setValue(d["par_l"]), self.r_adaw.setValue(d["ada_w"])
             self.f["bays_per_unit"].setValue(d["bays_per_unit"])
             self.f["visitor_per"].setValue(d["visitor_per"])
+            self.f["parking_std"].setText(self.std_cb.currentText())
         finally:
             self._pbusy = False
         self._rules_changed()
         self.set_hint("%s: bay %.1f x %.1f m, aisle %.1f m, parallel bay %.1f m, accessible bay %.1f m wide, %.2f bays per unit and a visitor bay for every %d units." % (
             self.std_cb.currentText(), d["w"], d["l"], d["aisle"], d["par_l"], d["ada_w"], d["bays_per_unit"], d["visitor_per"]))
+        self._need_text()
 
     def _undo_baseline(self):
         self._undo, self._redo, self._ulast = [], [], None

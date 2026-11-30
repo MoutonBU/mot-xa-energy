@@ -323,7 +323,7 @@ def _layout_tilt(zone, site, r, theta, tx, ty, keep, t):
     return out
 
 
-def fill(zone, site, r=None, angle=None, keep=(), name="", connect=None, limit=0, extra_angles=(), tilt=0.0):
+def fill(zone, site, r=None, angle=None, keep=(), name="", connect=None, limit=0, extra_angles=(), tilt=0.0, near=None):
     """Park a zone full. Rows run along the longest side of the zone (or along `angle`); the pattern is shifted a little in steps
     and turned a quarter, and the layout with the most bays wins. Bays you placed by hand (`keep`) stay where they are.
     connect: road pieces; a layout whose aisles meet the road wins over one that does not. limit: keep only that many bays (the ones nearest the road), 0 = all"""
@@ -354,7 +354,9 @@ def fill(zone, site, r=None, angle=None, keep=(), name="", connect=None, limit=0
         if not problems(b, r, site, list(keep) + placed):
             placed.append(b)
     if limit and len(placed) > limit:
-        if connect:
+        if near:                                                         # the bays nearest the blocks they serve
+            placed.sort(key=lambda b: min(math.hypot(b["x"] - c[0], b["y"] - c[1]) for c in near))
+        elif connect:
             def near(b):
                 return min(math.hypot(b["x"] - (q[0][0] + q[2][0]) / 2.0, b["y"] - (q[0][1] + q[2][1]) / 2.0) for q in connect)
             placed.sort(key=near)

@@ -560,10 +560,10 @@ class Ribbon(QFrame):
             ("Reports", [T("Preview", "eye", tool("area_page", "preview"), hot=True), T("PDF", "pdf", tool("area_page", "export")),
                          T("CSV", "export", tool("area_page", "export_csv"))])])
         self.pages[8] = self._page([
-            ("Survey", [T("Load", "land", tool("site_page", "load_drawing", "site"), hot=True), T("Pick", "land", tool("site_page", "pick_shape", "site", "stand")),
-                        T("Trace", "land", tool("site_page", "start_trace", "trace_stand", "site"))]),
-            ("Footprint", [T("IFC", "cube", tool("site_page", "footprint_from_ifc")), T("Drawing", "pdf", tool("site_page", "load_drawing", "fp")),
-                           T("Trace", "land", tool("site_page", "start_trace", "trace_building", "fp"))]),
+            ("Survey", [T("Load survey", "import", tool("site_page", "load_drawing", "site"), hot=True), T("Pick stand", "pin", tool("site_page", "pick_shape", "site", "stand")),
+                        T("Trace stand", "edit", tool("site_page", "start_trace", "trace_stand", "site"))]),
+            ("Footprint", [T("From IFC", "cube", tool("site_page", "footprint_from_ifc")), T("From drawing", "pdf", tool("site_page", "load_drawing", "fp")),
+                           T("Trace building", "edit", tool("site_page", "start_trace", "trace_building", "fp"))]),
             ("Stand", [T("Rectangle", "land", tool("site_page", "make_rect")), T("Apply lines", "check_circle", tool("site_page", "apply_quick"))]),
             ("Buildings", [T("Add", "add", tool("site_page", "add_building")), T("Centre", "pin", tool("site_page", "centre_building")), T("Ruler", "ruler", tool("site_page", "place_with_ruler")),
                            T("Result", "results", step("site_page", 2))]),
@@ -575,15 +575,17 @@ class Ribbon(QFrame):
             ("Review", [T("Measure", "results", step("guidelines_page", 1), hot=True), T("Show on plan", "eye", tool("guidelines_page", "show_on_plan"))]),
             ("Reports", [T("Preview", "eye", tool("guidelines_page", "preview")), T("PDF", "pdf", tool("guidelines_page", "export"))])])
         self.pages[15] = self._page([
-            ("Survey", [T("Load", "land", tool("sdp_page", "load_drawing", "site"), hot=True), T("Pick", "land", tool("sdp_page", "pick_shape", "site", "stand")),
-                        T("Trace", "land", tool("sdp_page", "start_trace", "trace_stand", "site"))]),
-            ("Buildings", [T("Add", "add", tool("sdp_page", "add_building")), T("IFC", "cube", tool("sdp_page", "footprint_from_ifc")),
-                           T("Drawing", "pdf", tool("sdp_page", "load_drawing", "fp")), T("Trace", "land", tool("sdp_page", "start_trace", "trace_building", "fp"))]),
-            ("Parking", [T("New plan", "add", tool("sdp_page", "new_plan")), T("Generate layout", "land", tool("sdp_page", "generate"), hot=True), T("Draw road", "land", tool("sdp_page", "start_road")), T("Draw area", "pin", tool("sdp_page", "start_zone")), T("Whole stand", "land", tool("sdp_page", "zone_whole_stand")),
-                         T("Fill", "check_circle", tool("sdp_page", "fill_all")), T("Add bay", "add", tool("sdp_page", "start_add_bay")),
-                         T("Delete bay", "trash", tool("sdp_page", "delete_bay"))]),
+            ("Survey", [T("Load survey", "import", tool("sdp_page", "load_drawing", "site"), hot=True), T("Pick stand", "pin", tool("sdp_page", "pick_shape", "site", "stand")),
+                        T("Trace stand", "edit", tool("sdp_page", "start_trace", "trace_stand", "site"))]),
+            ("Buildings", [T("Add building", "add", tool("sdp_page", "add_building")), T("From IFC", "cube", tool("sdp_page", "footprint_from_ifc")),
+                           T("From drawing", "pdf", tool("sdp_page", "load_drawing", "fp")), T("Trace building", "edit", tool("sdp_page", "start_trace", "trace_building", "fp"))]),
+            ("Layout", [T("New plan", "add", tool("sdp_page", "new_plan")), T("Generate layout", "land", tool("sdp_page", "generate"), hot=True), T("Draw road", "land", tool("sdp_page", "start_road"))]),
+            ("Parking", [T("Parking area", "pin", tool("sdp_page", "start_zone")), T("Whole stand", "land", tool("sdp_page", "zone_whole_stand")),
+                         T("Fill parking", "check_circle", tool("sdp_page", "fill_all")), T("Accessible bays", "user", tool("sdp_page", "assign_special")),
+                         T("Add bay", "add", tool("sdp_page", "start_add_bay")), T("Delete bay", "trash", tool("sdp_page", "delete_bay"))]),
             ("Check", [T("Schedule", "layers", step("sdp_page", 3)), T("Result", "results", step("sdp_page", 4))]),
-            ("Reports", [T("Preview", "eye", tool("sdp_page", "preview")), T("PDF", "pdf", tool("sdp_page", "export"))])])
+            ("Council sheet", [T("Preview", "eye", tool("sdp_page", "preview"), hot=True), T("PDF", "pdf", tool("sdp_page", "export")),
+                               T("Picture", "export", tool("sdp_page", "export_png")), T("CAD (DXF)", "layers", tool("sdp_page", "export_dxf"))])])
         self.pages[12] = self._page([
             ("Stand", [T("Rectangle", "land", tool("services_page", "make_rect")), T("From Building lines", "land", tool("services_page", "from_site_page"), hot=True),
                        T("Suggest", "pin", tool("services_page", "suggest"))]),
