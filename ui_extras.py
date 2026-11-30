@@ -3282,7 +3282,8 @@ def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="
     elif sig_text:
         html_full += "<br>-- <br>" + "<br>".join(_html.escape(x) for x in sig_text.split("\n"))
         plain_full += "\n\n-- \n" + sig_text
-    if quote_html:                                                  # the original email goes below my text and signature, as it was sent (its pictures travel with it)
+    if quote_html:                                                  # the original email goes below my text and signature; its pictures stay in the original email where the sender put them, they are not copied into this one
+        quote_html = re.sub(r"(?is)<img\b[^>]*\bsrc=[\"']cid:[^\"']*[\"'][^>]*>", "<span style='color:#8a9099;font-size:11px'>[picture - see the original email]</span>", quote_html)
         html_full += quote_html
         plain_full += quote_plain
     msg.set_content(plain_full or " ")
@@ -7763,18 +7764,6 @@ class MailPage(_QW):
 
     def _reply(self, kind):
         if not getattr(self, "msgs", None):
-            return
-        lk_ = self._tlock.get("img:" + str(self.cur))
-        if (self._tpend.get(self.cur) or (lk_ and lk_.locked())) and not getattr(self, "_reply_wait", False):
-            self._reply_wait = True                                  # the quoted pictures must be in before the reply is made, or they would be missing from what is sent
-            self.say("Getting the pictures of this email first...")
-            tid_ = self.cur
-
-            def again(res, err):
-                self._reply_wait = False
-                self.say("")
-                self._reply(kind)
-            self.run(lambda: self._thread_images(tid_), again)
             return
         m, html, plain, atts, inline = self.msgs[-1]
         subj = mail_header(m, "Subject")

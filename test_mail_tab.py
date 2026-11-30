@@ -597,7 +597,8 @@ assert _dlg.body.toPlainText() == "" and _dlg.body.styleSheet().count("#202124")
 assert _dlg.qv.document().toPlainText().strip().endswith("Hello") or "Hello" in _dlg.qv.document().toPlainText()
 _dlg.body.insertPlainText("typed")
 _msg = _dlg.build(); _raw = bytes(_msg)
-assert b"typed" in _raw and b"cid:logo1" in _raw and b"image/png" in _raw and b"Content-ID: <logo1>" in _raw, _raw[:600]
+_h = _msg.get_body(("html",)).get_content()
+assert b"typed" in _raw and "cid:logo1" not in _h and b"Content-ID: <logo1>" not in _raw and "see the original email" in _h, _h[:600]      # the original's pictures stay in the original email
 _dlg.resize(700, 600); app.processEvents(); _dlg._requote()
 mp._reply("reply")
 print("ok33")

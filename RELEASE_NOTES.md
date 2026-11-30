@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.444
+Current version: 1.86.445
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: a reply or forward no longer copies the original's pictures into the new email (1.86.445).** The pictures stay in the original email, where the sender placed them; the quoted text in the new email shows '[picture - see the original email]' instead of repeating them (this replaces the picture copying added in 1.86.440). Replies and forwards also open at once again, without waiting for the pictures.
 - **Mail: pictures of a forward or reply that was sent without them are found in the original email (1.86.444).** The log of your PC showed the email 'Re: FW: FW: ABSA Feedback' names 12 pictures but carries only the signature: an earlier version of this program sent the forward without the pictures of Louis's email. Such an email now looks up the original (found by its subject, also in older threads and in Spam/Trash) and takes the pictures from it by their Content-ID, so they show in the forward as well. Forwards and replies sent from now on carry their pictures themselves.
 - **Mail: right-click 'Move to' (1.86.443).** Right-click an email (or the ticked ones) and choose Move to > Inbox (also out of Trash or Spam), Spam, or any of your labels (it goes into the label and leaves the Inbox). Dragging to a folder works the same way.
 - **Mail: very long emails show their pictures, drag an email to a folder, voice feedback (1.86.442).** Gmail does not put the text of a very long email in the message itself but leaves it as a separate download; the program ignored it, so such an email lost its text and with it every picture it referred to. It is now fetched and the email shows in full. You can pick up an email (or the ticked ones) in the list: a see-through ghost of the row follows the pointer, the folder or label under it lights up, and letting go moves it there (Inbox, Starred, Spam, Trash or any label) - for example from Sent back to the Inbox. In 'Report a bug or request a feature' a button records your voice with the microphone or headset (Windows' recording device, up to 5 minutes), plays it back, and sends it as a WAV file with the email, so you can talk instead of typing.
