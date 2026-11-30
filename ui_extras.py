@@ -2904,8 +2904,13 @@ def mail_label_tree(labels):
 def mail_rule_match(rule, row):
     """Does an auto-label rule fit this email? Every box that is filled in has to match (part of the address, name, subject)."""
     f, t, sj = (str(rule.get(k, "") or "").strip().lower() for k in ("from", "to", "subject"))
-    if not (f or t or sj):
+    words = [w.strip().lower() for w in re.split(r"[,;\n]", str(rule.get("words", "") or "")) if w.strip()]
+    if not (f or t or sj or words):
         return False
+    if words:                                                          # a project: any of its words in the subject, the first lines of the text or who it is from
+        hay = " ".join(str(row.get(k, "") or "") for k in ("subject", "snippet", "_from", "_to")).lower()
+        if not any(w in hay for w in words):
+            return False
     if f and f not in str(row.get("_from", "")):
         return False
     if t and t not in str(row.get("_to", "")):
@@ -2924,6 +2929,8 @@ def mail_rule_text(r):
         bits.append("sent to %s" % r["to"])
     if r.get("subject"):
         bits.append("with \"%s\" in the subject" % r["subject"])
+    if r.get("words"):
+        bits.append("mentioning %s" % " or ".join("\"%s\"" % w.strip() for w in re.split(r"[,;\n]", r["words"]) if w.strip()))
     return "Emails %s  \u2192  go into  %s%s%s" % (" and ".join(bits) or "(nothing chosen)", r.get("label", "?"), "  (and are marked as read)" if r.get("read") else "",
                                                "" if not r.get("acct") else "   [only for %s]" % r["acct"])
 
@@ -2941,11 +2948,11 @@ def _rules_list_style(page, w):
 class MailRuleEdit(_QD):
     """Sort emails automatically: three easy steps (who sends it, which label it goes into, mark as read), with a live line that shows how many emails it fits."""
 
-    def __init__(self, page, rule=None, sender=""):
+    def __init__(self, page, rule=None, sender="", project=False):
         super().__init__(page)
         self.page = page
         r = dict(rule or {})
-        self.setWindowTitle("Sort emails automatically")
+        self.setWindowTitle("Project label" if project else "Sort emails automatically")
         self.setMinimumWidth(560)
         v = _VB(self)
         v.setSpacing(8)
@@ -2988,6 +2995,9 @@ class MailRuleEdit(_QD):
         self.sj.setPlaceholderText("only if the subject has these words (for example an erf number)")
         self.t = _QLE(r.get("to", ""))
         self.t.setPlaceholderText("only if it was sent to this address")
+        self.wd = _QLE(r.get("words", ""))
+        self.wd.setPlaceholderText("project words, any one of them: Erf 4901, Zwartkoppies, TV5267")
+        self.wd.setToolTip("An email that mentions any of these words (in the subject, the first lines of the text, or who it is from) goes into the label")
         self.ac = _QCombo()
         self.ac.addItem("For all my email accounts", "")
         for a_ in page._accounts():
@@ -2996,10 +3006,10 @@ class MailRuleEdit(_QD):
                 self.ac.addItem("Only for " + ad, ad.lower())
         self.ac.setCurrentIndex(max(0, self.ac.findData(str(r.get("acct", "") or "").lower())))
         self._ac_ready = False
-        for w in (self.sj, self.t, self.ac):
+        for w in (self.wd, self.sj, self.t, self.ac):
             w.setMinimumHeight(30)
             mv.addWidget(w)
-        self.more.setVisible(bool(r.get("subject") or r.get("to") or r.get("acct")))
+        self.more.setVisible(bool(r.get("subject") or r.get("to") or r.get("acct") or r.get("words") or project))
         self.more_b.clicked.connect(lambda: (self.more.setVisible(not self.more.isVisible()), self.adjustSize()))
         v.addWidget(self.more)
         v.addWidget(_QL("<b>Step 2.  Which label should they go into?</b>"))
@@ -3021,6 +3031,8 @@ class MailRuleEdit(_QD):
                 self.lw.setCurrentRow(i)
         if cur and self.lw.currentRow() < 0:
             self.nl.setText(cur)
+        if project and not cur:
+            self.nl.setText("Projects/")                              # a project label sits under Projects, ready to be finished with the project's name
         self.lw.itemSelectionChanged.connect(lambda: (self.nl.clear() if self.lw.currentRow() >= 0 else None, self._pv()))
         self.nl.textChanged.connect(lambda *_: (self.lw.clearSelection(), self.lw.setCurrentRow(-1)) if self.nl.text() else None)
         self.nl.textChanged.connect(lambda *_: self._pv())
@@ -3048,7 +3060,7 @@ class MailRuleEdit(_QD):
         row.addWidget(no)
         row.addWidget(ok)
         v.addLayout(row)
-        for w in (self.sj, self.t):
+        for w in (self.sj, self.t, self.wd):
             w.textChanged.connect(lambda *_: self._pv())
         self.f.editTextChanged.connect(lambda *_: self._pv())
         self.rd.toggled.connect(lambda *_: self._pv())
@@ -3112,20 +3124,20 @@ class MailRuleEdit(_QD):
         return (it.data(Qt.ItemDataRole.UserRole) or "") if it is not None else re.sub(r"\s*/\s*", "/", self.nl.text().strip().strip("/"))
 
     def _pv(self):
-        part = {"from": self._from(), "to": self.t.text(), "subject": self.sj.text()}
+        part = {"from": self._from(), "to": self.t.text(), "subject": self.sj.text(), "words": self.wd.text()}
         lab = self._label()
-        if not (part["from"] or part["to"] or part["subject"]):
+        if not (part["from"] or part["to"] or part["subject"] or part["words"]):
             self.pvl.setText("Choose who the emails are from (step 1) and which label they go into (step 2).")
             return
         n = sum(1 for row in self.page.rows if mail_rule_match(part, row))
-        who = part["from"] or part["subject"] or part["to"]
-        self.pvl.setText("<b>What will happen:</b> every email from <b>%s</b> %s%s. Right now %d email%s in your inbox fit%s." % (
-            _html.escape(who), ("will go into <b>%s</b>" % _html.escape(lab)) if lab else "will go into the label you pick in step 2",
+        who = part["from"] or part["subject"] or part["to"] or part["words"]
+        self.pvl.setText("<b>What will happen:</b> every email %s <b>%s</b> %s%s. Right now %d email%s in your inbox fit%s." % (
+            "mentioning" if (part["words"] and not (part["from"] or part["subject"] or part["to"])) else "from", _html.escape(who), ("will go into <b>%s</b>" % _html.escape(lab)) if lab else "will go into the label you pick in step 2",
             " and be marked as read" if self.rd.isChecked() else "", n, "" if n == 1 else "s", "s" if n == 1 else ""))
 
     def _ok(self):
-        if not (self._from() or self.t.text().strip() or self.sj.text().strip()):
-            self.msg.setText("Step 1: type or pick who the emails are from.")
+        if not (self._from() or self.t.text().strip() or self.sj.text().strip() or self.wd.text().strip()):
+            self.msg.setText("Step 1: type or pick who the emails are from, or type the project words.")
             return
         if not self._label():
             self.msg.setText("Step 2: pick the label they should go into, or type a new label name.")
@@ -3133,7 +3145,7 @@ class MailRuleEdit(_QD):
         self.accept()
 
     def rule(self):
-        return {"from": self._from(), "to": self.t.text().strip(), "subject": self.sj.text().strip(), "label": self._label(),
+        return {"from": self._from(), "to": self.t.text().strip(), "subject": self.sj.text().strip(), "words": self.wd.text().strip(), "label": self._label(),
                 "read": self.rd.isChecked(), "acct": self.ac.currentData() or ""}
 
 
@@ -3164,6 +3176,10 @@ class MailRulesDialog(_QD):
         big.setStyleSheet("font-weight:700;font-size:15px;")
         big.clicked.connect(self.add)
         v.addWidget(big)
+        pj = _QPB("+  New project label  (emails that mention the project's words)")
+        pj.setMinimumHeight(38)
+        pj.clicked.connect(self.add_project)
+        v.addWidget(pj)
         row = _HB()
         for lab, fn in (("Change the selected one", self.edit), ("Delete the selected one", self.remove), ("Sort my inbox now", self.run_now)):
             b = _QPB(lab)
@@ -3199,6 +3215,12 @@ class MailRulesDialog(_QD):
 
     def add(self):
         d = MailRuleEdit(self.page)
+        if d.exec():
+            self.rules().append(d.rule())
+            self._save()
+
+    def add_project(self):
+        d = MailRuleEdit(self.page, {"label": ""}, project=True)
         if d.exec():
             self.rules().append(d.rule())
             self._save()
@@ -3252,7 +3274,7 @@ def mail_sig_html(S):
     return _SIGC[key]
 
 
-def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="", files=(), in_reply_to="", references="", signature=True, quote_html="", quote_plain="", quote_inline=None, pics=None):
+def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="", files=(), in_reply_to="", references="", signature=True, quote_html="", quote_plain="", quote_inline=None, pics=None, sig_S=None):
     """The finished email: plain and HTML, my signature picture (or my signature lines) at the end, and the attachments."""
     msg = _EmailMessage()
     me = S.get("mail_address") or S.get("sig_email") or ""
@@ -3269,13 +3291,13 @@ def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="
     sig_html, sig_jp, sig_text = "", [], ""
     if signature:
         try:
-            sig_html, sig_jp, sig_text = mail_sig_html(S)
+            sig_html, sig_jp, sig_text = mail_sig_html(sig_S or S)
         except Exception:
             sig_html, sig_jp, sig_text = "", [], ""
         if not sig_html:
             try:
                 from register_ext import signature_text
-                sig_text = signature_text(S, "")
+                sig_text = signature_text(sig_S or S, "")
             except Exception:
                 sig_text = ""
     html_full = "<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#202124\">" + html_body + "</div>"
@@ -3554,6 +3576,7 @@ class _AutoBrowser(_QTB):
             m.insertAction(first, a_save)
             m.insertAction(first, a_copy)
             m.insertSeparator(first)
+        self._spell_menu(m, e.pos())
         m.exec(e.globalPos())
         m.deleteLater()
 
@@ -3626,6 +3649,56 @@ class MailBody(_QTE):
         super().__init__(*a)
         self.pics = {}                                            # name -> png bytes, for every picture in the message
         self._n = 0
+        self._hl = None
+        self._user_words = lambda: ()
+        self._add_word = lambda w: None
+
+    def enable_spell(self, user_words, add_word):
+        """Red wavy underline under misspelled words (English and Afrikaans); right-click a word for suggestions."""
+        import spellcheck
+        spellcheck.load_async()
+        self._user_words, self._add_word = user_words, add_word
+        self._hl = spellcheck.SpellHighlighter(self.document(), user_words)
+        QTimer.singleShot(900, self._hl_when_ready)
+
+    def _hl_when_ready(self, tries=0):
+        import spellcheck
+        if self._hl is None:
+            return
+        if spellcheck.ready():
+            self._hl.rehighlight()
+        elif tries < 40:
+            QTimer.singleShot(300, lambda: self._hl_when_ready(tries + 1))
+
+    def _spell_menu(self, m, pos):
+        import spellcheck
+        if self._hl is None or not spellcheck.ready():
+            return
+        c = self.cursorForPosition(pos)
+        hit = self._hl.word_at(c.block().text(), c.positionInBlock())
+        if not hit or spellcheck.check_word(hit[0], self._user_words()):
+            return
+        word, a, b = hit
+        first = m.actions()[0] if m.actions() else None
+        sug = spellcheck.suggestions(word, self._user_words())
+
+        def fix(new):
+            t = self.textCursor()
+            t.setPosition(c.block().position() + a)
+            t.setPosition(c.block().position() + b, t.MoveMode.KeepAnchor)
+            t.insertText(new)
+        for sg in sug:
+            ac = _QAction(sg, m, triggered=lambda _=False, sg=sg: fix(sg))
+            f = ac.font()
+            f.setBold(True)
+            ac.setFont(f)
+            m.insertAction(first, ac)
+        if not sug:
+            ac = _QAction("(no suggestion)", m)
+            ac.setEnabled(False)
+            m.insertAction(first, ac)
+        m.insertAction(first, _QAction("Add \"%s\" to the dictionary" % word, m, triggered=lambda: (self._add_word(word.lower()), self._hl.rehighlight())))
+        m.insertSeparator(first)
 
     def canInsertFromMimeData(self, src):
         return src.hasImage() or self._files(src) != [] or super().canInsertFromMimeData(src)
@@ -3750,6 +3823,152 @@ class MailBody(_QTE):
         return False
 
 
+class _SigView:
+    """The settings as one chosen signature sees them: its own name, position, phone, photo and company; everything else is the account's."""
+
+    def __init__(self, S, sig, address=""):
+        self.S, self.sig, self.address = S, dict(sig or {}), address
+
+    def get(self, k, d=None):
+        if k in self.sig:
+            return self.sig[k]
+        if k == "mail_address" and self.address:
+            return self.address
+        return self.S.get(k, d)
+
+    __getitem__ = get
+
+
+MAIL_ATTACH_WORDS = re.compile(r"(?i)\b(attach(?:ed|ing|ment|ments)?|enclos(?:ed|ing|ure|ures)|aangeheg|aangehegte|heg\s+(?:dit\s+)?aan|aanhangsel|bylae|bylaes|hierby)\b")
+
+
+class MailSchedulePick(_QD):
+    """When should it go? Quick choices and an exact date and time."""
+
+    def __init__(self, parent, when=None, title="Send later"):
+        super().__init__(parent)
+        from PySide6.QtCore import QDateTime
+        from PySide6.QtWidgets import QDateTimeEdit
+        self.setWindowTitle(title)
+        v = _VB(self)
+        v.addWidget(_QL("<b>When should this email be sent?</b>"))
+        now = _dt.datetime.now()
+        self.ed = QDateTimeEdit()
+        self.ed.setCalendarPopup(True)
+        self.ed.setDisplayFormat("ddd d MMM yyyy   HH:mm")
+        first = _dt.datetime.fromtimestamp(when) if when else (now + _dt.timedelta(days=1)).replace(hour=7, minute=30, second=0, microsecond=0)
+        self.ed.setDateTime(QDateTime(first.year, first.month, first.day, first.hour, first.minute))
+        self.ed.setMinimumDateTime(QDateTime.currentDateTime().addSecs(60))
+        for label, dt in mail_schedule_presets(now):
+            b = _QPB(label)
+            b.clicked.connect(lambda _=False, dt=dt: self.ed.setDateTime(QDateTime(dt.year, dt.month, dt.day, dt.hour, dt.minute)))
+            v.addWidget(b)
+        v.addWidget(_QL("Or choose the exact day and time:"))
+        v.addWidget(self.ed)
+        note = _QL("The program sends it at that time, so it has to be open (the computer on) then. If it was closed, you are asked first when it opens again.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#8a9099;")
+        v.addWidget(note)
+        row = _HB()
+        ok, no = _QPB("Schedule it"), _QPB("Cancel")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        no.clicked.connect(self.reject)
+        row.addStretch(1)
+        row.addWidget(no)
+        row.addWidget(ok)
+        v.addLayout(row)
+
+    def when(self):
+        return float(self.ed.dateTime().toSecsSinceEpoch())
+
+
+def mail_schedule_presets(now):
+    """The usual times: tomorrow morning and afternoon, Monday morning, in a minute."""
+    tm = (now + _dt.timedelta(days=1)).replace(second=0, microsecond=0)
+    mon = (now + _dt.timedelta(days=(7 - now.weekday()) % 7 or 7)).replace(hour=7, minute=30, second=0, microsecond=0)
+    return [("Tomorrow morning  (%s 07:30)" % tm.strftime("%a %d %b"), tm.replace(hour=7, minute=30)),
+            ("Tomorrow afternoon  (%s 13:00)" % tm.strftime("%a %d %b"), tm.replace(hour=13, minute=0)),
+            ("Monday morning  (%s 07:30)" % mon.strftime("%a %d %b"), mon)]
+
+
+def mail_schedule_text(it):
+    when = _dt.datetime.fromtimestamp(float(it.get("when", 0))).strftime("%a %d %b %H:%M")
+    st = {"waiting": "", "overdue": "   [time passed while the program was closed - press Send now or change the time]",
+          "failed": "   [could not be sent: %s]" % str(it.get("err", ""))[:90]}.get(it.get("state"), "")
+    return "%s   to %s   \u2022   %s%s%s" % (when, str(it.get("to", ""))[:50], str(it.get("subject", "") or "(no subject)")[:60],
+                                         "" if not it.get("acct") else "   (" + str(it["acct"]) + ")", st)
+
+
+class MailScheduledDialog(_QD):
+    """The emails waiting to be sent at their time."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.setWindowTitle("Scheduled emails")
+        self.resize(820, 400)
+        v = _VB(self)
+        v.addWidget(_QL("<h3>Scheduled emails</h3>These go out by themselves at the time shown, while the program is open."))
+        self.lw = _QLW()
+        _rules_list_style(page, self.lw)
+        v.addWidget(self.lw, 1)
+        row = _HB()
+        for lab, fn in (("Send now", self.send_now), ("Change the time...", self.change), ("Cancel this email", self.remove)):
+            b = _QPB(lab)
+            b.setMinimumHeight(32)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        c = _QPB("Close")
+        c.clicked.connect(self.accept)
+        row.addWidget(c)
+        v.addLayout(row)
+        self.refill()
+
+    def items(self):
+        return sorted(self.page.G.get("mail_scheduled") or [], key=lambda x: x.get("when", 0))
+
+    def refill(self):
+        self.lw.clear()
+        for it in self.items():
+            self.lw.addItem(mail_schedule_text(it))
+        if not self.items():
+            self.lw.addItem("Nothing is scheduled. In a new email press Send later.")
+
+    def cur(self):
+        i = self.lw.currentRow()
+        its = self.items()
+        return its[i] if 0 <= i < len(its) else None
+
+    def send_now(self):
+        it = self.cur()
+        if it:
+            it.update(when=_time.time(), next=0, state="waiting", tries=0, err="")
+            self.page._sched_save()
+            self.page._sched_tick()
+            self.refill()
+
+    def change(self):
+        it = self.cur()
+        if not it:
+            return
+        d = MailSchedulePick(self, it.get("when"), "Change the time")
+        if d.exec():
+            it.update(when=d.when(), next=0, state="waiting", tries=0, err="")
+            self.page._sched_save()
+            self.refill()
+
+    def remove(self):
+        it = self.cur()
+        if not it:
+            return
+        from PySide6.QtWidgets import QMessageBox
+        if QMessageBox.question(self, "Cancel this email", "Cancel this scheduled email? It will not be sent and is deleted.") == QMessageBox.StandardButton.Yes:
+            self.page._sched_drop(it)
+            self.refill()
+
+
 class MailCompose(_QD):
     """New email, reply, reply to all or forward, with my signature. Sends through the Gmail account that is signed in."""
     _prog = _Signal(int, str)
@@ -3802,6 +4021,18 @@ class MailCompose(_QD):
         bar.addWidget(att)
         bar.addWidget(pst)
         bar.addWidget(self.sig)
+        from PySide6.QtWidgets import QComboBox as _QCB
+        self.sig_pick = _QCB()
+        self.sig_pick.setToolTip("Which signature goes at the end of this email")
+        self.sig_pick.setMinimumWidth(190)
+        self.sig_edit = _QPB("Edit")
+        self.sig_edit.setToolTip("Change or delete this saved signature")
+        self.sig_edit.clicked.connect(self._sig_edit_menu)
+        self._sig_fill("default")
+        self.sig_pick.activated.connect(self._sig_changed)
+        self.sig.toggled.connect(self.sig_pick.setEnabled)
+        bar.addWidget(self.sig_pick)
+        bar.addWidget(self.sig_edit)
         bar.addStretch(1)
         v.addLayout(bar)
         self.att_lbl = _QL("")
@@ -3809,6 +4040,8 @@ class MailCompose(_QD):
         v.addWidget(self.att_lbl)
         self.body = MailBody()
         self.body.setAcceptRichText(True)
+        if self.S.get("mail_spell", True):
+            self.body.enable_spell(lambda: set(self.S.get("mail_dict") or ()), self._add_dict_word)
         if html_body:
             self.body.setStyleSheet("QTextEdit{background:#ffffff;color:#202124;border:1px solid #d9dde2;border-radius:8px;padding:6px;}")   # a quoted email is drawn on white: typed text is dark on it
             self.body.setHtml(html_body)
@@ -3864,6 +4097,10 @@ class MailCompose(_QD):
         cl = _QPB("Discard")
         cl.clicked.connect(self.reject)
         row.addWidget(self.send_btn)
+        self.later_btn = _QPB("Send later  \u25be")
+        self.later_btn.setToolTip("Choose a day and time: the program sends this email then")
+        self.later_btn.clicked.connect(self._later_menu)
+        row.addWidget(self.later_btn)
         row.addWidget(cl)
         row.addStretch(1)
         v.addLayout(row)
@@ -3886,6 +4123,70 @@ class MailCompose(_QD):
             return
         self._qw = w
         self.qv.setHtml(mail_fix_images(q["html"], self.qv.document(), q["inline"], bool(self.S.get("mail_images")), w))
+
+    # ---- the signature chooser
+    def _sig_fill(self, select):
+        self.sig_pick.blockSignals(True)
+        self.sig_pick.clear()
+        for label, key in self.page._sig_options():
+            self.sig_pick.addItem(label, key)
+        self.sig_pick.addItem("New signature...", "new")
+        i = self.sig_pick.findData(select)
+        self.sig_pick.setCurrentIndex(max(0, i))
+        self.sig_pick.blockSignals(False)
+        self._sig_key = self.sig_pick.currentData()
+        self.sig_edit.setVisible(str(self._sig_key).startswith("p:"))
+
+    def _sig_changed(self, _i=0):
+        key = self.sig_pick.currentData()
+        if key == "new":
+            made = self.page._sig_new(self)
+            self._sig_fill(made or self._sig_key)
+            return
+        self._sig_key = key
+        self.sig_edit.setVisible(str(key).startswith("p:"))
+
+    def _sig_edit_menu(self):
+        from PySide6.QtWidgets import QMenu
+        key = str(self._sig_key)
+        if not key.startswith("p:"):
+            return
+        m = QMenu(self)
+        m.addAction("Change this signature...", lambda: (self.page._sig_new(self, key), self._sig_fill(key)))
+        m.addAction("Delete this signature", lambda: (self.page._sig_delete(key), self._sig_fill("default")))
+        m.exec(self.sig_edit.mapToGlobal(self.sig_edit.rect().bottomLeft()))
+
+    def _sig_source(self):
+        return self.page._sig_view(self._sig_key, self.S)
+
+    def _missing_attachment(self):
+        """True when the text says something is attached and nothing is: no file, no pasted picture."""
+        txt = (self.body.toPlainText() + " " + self.subject.text()).strip()
+        return bool(MAIL_ATTACH_WORDS.search(txt)) and not self.files and not self.body.pics
+
+    def _confirm_attach(self):
+        """Asked before sending: False when the person wants to go back and attach something."""
+        from PySide6.QtWidgets import QMessageBox
+        b = QMessageBox(self)
+        b.setWindowTitle("Nothing attached")
+        b.setText("You wrote that something is attached, but this email has no attachment (aangeheg / attached).")
+        att = b.addButton("Attach a file...", QMessageBox.ButtonRole.AcceptRole)
+        anyway = b.addButton("Send anyway", QMessageBox.ButtonRole.DestructiveRole)
+        b.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        b.exec()
+        if b.clickedButton() is att:
+            self._attach()
+        return b.clickedButton() is anyway
+
+    def _add_dict_word(self, w):
+        lst = list(self.S.get("mail_dict") or ())
+        if w not in lst:
+            lst.append(w)
+            self.S["mail_dict"] = lst
+            try:
+                self.page.get_M().save_settings()
+            except Exception:
+                pass
 
     def _show_cc(self):
         for k in ("cc", "bcc"):
@@ -3922,7 +4223,7 @@ class MailCompose(_QD):
                 html = re.sub(r"src=([\"'])%s\1" % re.escape(nm), 'src="cid:%s"' % cid, html)
                 used[cid] = png
         return mail_compose(self.S, self.to.text().strip(), self.cc.text().strip(), self.bcc.text().strip(), self.subject.text().strip(),
-                            html, self.body.toPlainText(), self.files, self.in_reply_to, self.references, self.sig.isChecked(), pics=used, **extra)
+                            html, self.body.toPlainText(), self.files, self.in_reply_to, self.references, self.sig.isChecked(), pics=used, sig_S=self._sig_source(), **extra)
 
     def _html(self):
         h = self.body.toHtml()
@@ -3932,6 +4233,8 @@ class MailCompose(_QD):
     def _send(self):
         if not self.to.text().strip():
             self.status.setText("Type who it is for in To.")
+            return
+        if self._missing_attachment() and not self._confirm_attach():
             return
         try:
             msg = self.build()
@@ -3954,6 +4257,40 @@ class MailCompose(_QD):
             deliver(self.S, msg, thread_id=self.thread_id, progress=progress)
             return True
         self.page.run(work, self._sent)
+
+    def _later_menu(self):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        for label, dt in mail_schedule_presets(_dt.datetime.now()):
+            m.addAction(label, lambda dt=dt: self._schedule(dt.timestamp()))
+        m.addSeparator()
+        m.addAction("Pick a day and time...", self._schedule_pick)
+        m.exec(self.later_btn.mapToGlobal(self.later_btn.rect().topLeft()))
+
+    def _schedule_pick(self):
+        d = MailSchedulePick(self)
+        if d.exec():
+            self._schedule(d.when())
+
+    def _schedule(self, when):
+        """Keep the finished email until its time: it is saved on this computer and the program sends it then."""
+        if not self.to.text().strip():
+            self.status.setText("Type who it is for in To.")
+            return
+        if self._missing_attachment() and not self._confirm_attach():
+            return
+        try:
+            msg = self.build()
+        except Exception as e:
+            self.status.setText(str(e))
+            return
+        try:
+            self.page._sched_add(msg, when, self.thread_id)
+        except Exception as e:
+            self.status.setText("It could not be scheduled: %s" % e)
+            return
+        self.accept()
+        self.page.say("Scheduled for %s. It is sent by itself then (the program must be open)." % _dt.datetime.fromtimestamp(when).strftime("%a %d %b at %H:%M"))
 
     def _prog_show_pct(self, pct, text):
         self._prog_show(pct, text)
@@ -5104,6 +5441,10 @@ class MailPage(_QW):
         self._ntimer.timeout.connect(self._notify_tick)
         self._ntimer.start(3000)                               # asks Gmail for new mail every 3 s (one tiny call), also while another tool is open or the window is in the tray
         QTimer.singleShot(2000, self._notify_tick)
+        self._sched_timer = QTimer(self)
+        self._sched_timer.timeout.connect(self._sched_tick)
+        self._sched_timer.start(15000)                          # scheduled emails go out at their time
+        QTimer.singleShot(9000, self._sched_tick)
         QTimer.singleShot(5000, self._startup_warm)
         self.timer.timeout.connect(self._tick)
         self.timer.start(1200)                                 # one tiny request about every second: new mail shows within a second or two of reaching Gmail
@@ -5577,11 +5918,18 @@ class MailPage(_QW):
         w_.setCheckable(True)
         w_.setChecked(bool(self.S.get("mail_white")))
         w_.toggled.connect(self._set_white)
+        sp_ = m.addAction("Check spelling when I write (English and Afrikaans)")
+        sp_.setCheckable(True)
+        sp_.setChecked(bool(self.G.get("mail_spell", True)))
+        sp_.toggled.connect(lambda on: (self.G.__setitem__("mail_spell", bool(on)), self.get_M().save_settings()))
         ar = m.addAction("Mark Promotions, Social and Updates as read by itself")
         ar.setCheckable(True)
         ar.setChecked(bool(self.G.get("mail_auto_read", True)))
         ar.toggled.connect(lambda on: (self.G.__setitem__("mail_auto_read", bool(on)), self.get_M().save_settings()))
         m.addAction("Automatic sorting (rules)...", self._rules_dialog)
+        m.addAction("New project label (sort emails by project words)...", self._project_dialog)
+        n_ = len(self.G.get("mail_scheduled") or [])
+        m.addAction("Scheduled emails (%d)..." % n_, self._scheduled_dialog)
         m.addAction("Report a bug or request a feature...", lambda: getattr(self.window(), "send_feedback", lambda: None)())
         a = m.addAction("Pop-up when new mail arrives")
         a.setCheckable(True)
@@ -5601,6 +5949,77 @@ class MailPage(_QW):
 
     def _set_notify(self, on):
         self.S["mail_notify"] = bool(on)
+        try:
+            self.get_M().save_settings()
+        except Exception:
+            pass
+
+    # ---- more than one signature to pick from in a new email
+    def _sig_options(self):
+        out = [("My signature", "default")]
+        for a in self._accounts():
+            if a is not self._act and str(a.get("address") or "") and (a.get("main") or a.get("sig")):
+                out.append(("Signature of %s" % a.get("address"), "acct:" + str(a.get("address")).lower()))
+        for p in self.G.get("mail_sigs") or []:
+            out.append((str(p.get("name") or "Signature"), "p:" + str(p.get("name"))))
+        return out
+
+    def _sig_view(self, key, S):
+        key = str(key or "default")
+        if key == "default":
+            return None
+        if key.startswith("acct:"):
+            a = self._by_addr(key[5:])
+            if a is None:
+                return None
+            if a.get("main"):
+                st = {k: self.G.get(k, "") for k in MailAcct.SIG_KEYS}
+            else:
+                st = {k: (a.get("sig") or {}).get(k, self.G.get(k, "")) for k in MailAcct.SIG_KEYS}
+            st.setdefault("sig_email", a.get("address", ""))
+            return _SigView(S, st, str(a.get("address") or ""))
+        if key.startswith("p:"):
+            for p in self.G.get("mail_sigs") or []:
+                if "p:" + str(p.get("name")) == key:
+                    return _SigView(S, p.get("sig") or {}, str((p.get("sig") or {}).get("sig_email") or ""))
+        return None
+
+    def _sig_new(self, parent, key=None):
+        """A saved signature of its own (a second company, a shorter one): made here, kept in the settings, offered in every new email. Returns its key, or None."""
+        import register_ext
+        from PySide6.QtWidgets import QInputDialog
+        lst = self.G.setdefault("mail_sigs", [])
+        cur = next((p for p in lst if "p:" + str(p.get("name")) == key), None) if key else None
+        if cur is None:
+            nm, ok = QInputDialog.getText(parent, "New signature", "Name for this signature (for example MOT Studio):")
+            nm = str(nm or "").strip()
+            if not ok or not nm:
+                return None
+            if any(str(p.get("name")).lower() == nm.lower() for p in lst):
+                self.say("There is already a signature called %s." % nm, True)
+                return None
+            base = {k: self.S.get(k, "") for k in MailAcct.SIG_KEYS}
+            cur = {"name": nm, "sig": base}
+        base = dict(cur["sig"])
+        base["mail_address"] = base.get("sig_email") or self.S.get("mail_address", "")
+
+        def keep(st):
+            cur["sig"] = {k: st.get(k, "") for k in MailAcct.SIG_KEYS}
+        tag = "_p" + re.sub(r"[^a-z0-9]+", "", str(cur["name"]).lower())
+        ok = register_ext.SignatureDialog(self.get_M(), parent, store=base, on_save=keep, title="Signature: %s" % cur["name"], tag=tag).exec()
+        if not ok:
+            return None
+        if cur not in lst:
+            lst.append(cur)
+        _SIGC.clear()
+        try:
+            self.get_M().save_settings()
+        except Exception:
+            pass
+        return "p:" + str(cur["name"])
+
+    def _sig_delete(self, key):
+        self.G["mail_sigs"] = [p for p in (self.G.get("mail_sigs") or []) if "p:" + str(p.get("name")) != key]
         try:
             self.get_M().save_settings()
         except Exception:
@@ -6599,6 +7018,17 @@ class MailPage(_QW):
 
     def _rules_dialog(self):
         MailRulesDialog(self).exec()
+
+    def _project_dialog(self):
+        d = MailRuleEdit(self, {"label": ""}, project=True)
+        if d.exec():
+            self.G.setdefault("mail_rules", []).append(d.rule())
+            try:
+                self.get_M().save_settings()
+            except Exception:
+                pass
+            self._rules_reset()
+            self._apply_rules(list(self.rows), force=True)
 
     def _force_refresh(self):
         """The Refresh button: always asks Gmail again (no cached list, no 'nothing changed' shortcut), folders and counts too."""
@@ -8047,6 +8477,95 @@ class MailPage(_QW):
 
     def compose(self):
         MailCompose(self).exec()
+
+    # ---- send later: the finished email waits on this computer and the program sends it at its time
+    def _sched_dir(self):
+        d = os.path.join(os.path.dirname(self.get_M().SETTINGS_PATH), "mail_scheduled")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def _sched_save(self):
+        try:
+            self.get_M().save_settings()
+        except Exception:
+            pass
+
+    def _sched_add(self, msg, when, thread_id=""):
+        import uuid as _uu
+        sid = _uu.uuid4().hex[:12]
+        with open(os.path.join(self._sched_dir(), sid + ".eml"), "wb") as f:
+            f.write(bytes(msg))
+        me = str(self._act.get("address") or self.G.get("mail_address") or "").lower() if getattr(self, "_act", None) is not None else str(self.G.get("mail_address") or "").lower()
+        self.G.setdefault("mail_scheduled", []).append({"id": sid, "when": float(when), "acct": me, "thread": thread_id or "", "to": str(msg["To"] or ""),
+                                                         "subject": str(msg["Subject"] or ""), "state": "waiting", "err": "", "tries": 0, "next": 0})
+        self._sched_save()
+
+    def _sched_drop(self, it):
+        self.G["mail_scheduled"] = [x for x in (self.G.get("mail_scheduled") or []) if x is not it and x.get("id") != it.get("id")]
+        try:
+            os.remove(os.path.join(self._sched_dir(), str(it.get("id")) + ".eml"))
+        except OSError:
+            pass
+        self._sched_save()
+
+    def _sched_tick(self):
+        """Every few seconds: send what is due. Anything that came due more than an hour ago (the program was closed) waits for your say."""
+        lst = self.G.get("mail_scheduled") or []
+        if not lst:
+            return
+        now = _time.time()
+        busy = self.__dict__.setdefault("_sched_busy", set())
+        for it in list(lst):
+            if it.get("state") != "waiting" or it.get("when", 0) > now or now < it.get("next", 0) or it.get("id") in busy:
+                continue
+            if now - it.get("when", 0) > 3600 and not it.get("tries"):
+                it["state"] = "overdue"
+                self._sched_save()
+                self.say("A scheduled email to %s was due while the program was closed. Open Settings > Scheduled emails to send it or change the time." % str(it.get("to", ""))[:40], True)
+                continue
+            self._sched_fire(it)
+
+    def _sched_fire(self, it):
+        busy = self.__dict__.setdefault("_sched_busy", set())
+        acc = self._by_addr(it.get("acct"))
+        if acc is None:
+            it.update(state="failed", err="the account is not in Mail any more")
+            self._sched_save()
+            return
+        S = MailAcct(self.G, acc)
+        if not self._acc_ready(acc):
+            it["next"] = _time.time() + 120
+            return
+        busy.add(it["id"])
+        path = os.path.join(self._sched_dir(), it["id"] + ".eml")
+
+        def work():
+            import email as _em
+            import email.policy as _ep
+            with open(path, "rb") as f:
+                msg = _em.message_from_bytes(f.read(), policy=_ep.default)
+            from register_ext import deliver
+            deliver(S, msg, thread_id=it.get("thread") or "")
+            return True
+
+        def done(ok, err):
+            busy.discard(it["id"])
+            if err:
+                it["tries"] = int(it.get("tries", 0)) + 1
+                it["err"] = err
+                it["next"] = _time.time() + 300
+                if it["tries"] >= 3:
+                    it["state"] = "failed"
+                self._sched_save()
+                self.say("The scheduled email to %s could not be sent yet (%s). %s" % (str(it.get("to", ""))[:40], err, "It will try again in 5 minutes." if it["tries"] < 3 else "Open Settings > Scheduled emails."), True)
+                return
+            self._sched_drop(it)
+            self.say("Scheduled email to %s was sent." % str(it.get("to", ""))[:50])
+            self.after_send()
+        self.run(work, done, any_account=True)
+
+    def _scheduled_dialog(self):
+        MailScheduledDialog(self).exec()
 
     def after_send(self):
         self._topen.pop(self.cur, None)
