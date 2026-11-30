@@ -27,7 +27,7 @@ def changed_files():
 SERIAL = {"test_imap.py", "test_mail_speed.py", "test_mail_tab.py", "test_mail_extras.py", "test_feedback_mail.py", "test_board.py"}   # local servers or timing checks: one at a time, never beside another test
 SOLO = ["test_big_lists.py", "test_theme_fast.py", "test_zoom.py"]   # they measure speed or count timer events: run alone, after the rest
 SLOW_FIRST = ["test_sewer_failsafe.py", "test_sewer_eyes.py", "test_theme_fast.py", "test_zoom.py", "test_rd_engine.py", "test_big_lists.py", "test_reg_pics.py"]
-WORKERS = int(os.environ.get("TEST_WORKERS", str(min(4, os.cpu_count() or 2))))
+WORKERS = int(os.environ.get("TEST_WORKERS", "1"))   # 1 = one test at a time (reliable). More workers are faster but several tests share outputs/ and local servers
 
 
 def run_one(t, base_env):
@@ -71,11 +71,18 @@ def main(names):
             results[t] = r
             print("  done %-32s %s" % (t, "ok" if r[1] else "not ok"), flush=True)
 
+    if WORKERS <= 1:
+        lane(rest + serial + solo)
+        return report(names, results, before, t_start)
     with ThreadPoolExecutor(max_workers=max(WORKERS, 2)) as ex:
         futs = [ex.submit(lane, serial)] + [ex.submit(lane, [t]) for t in rest]
         for f in futs:
             f.result()
     lane(solo)
+    return report(names, results, before, t_start)
+
+
+def report(names, results, before, t_start):
     bad, rows = [], []
     print()
     for t in names:
