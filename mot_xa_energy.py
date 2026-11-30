@@ -2626,10 +2626,13 @@ def gh_latest_release(repo, token, timeout=15, base=()):
                 rec["base"] = tuple(int(x) for x in re.findall(r"\d+", mb.group(1))) if mb else ()
                 if best_code is None or v > best_code["ver"]:
                     best_code = dict(rec, kind="code")
-    if best_code and base and best_code["base"] == base and (not best_full or best_code["ver"] > best_full["ver"]):
+    code_ok = bool(best_code and base and best_code["base"] == base and best_code["ver"] > base)
+    if code_ok and (not best_full or best_code["ver"] > best_full["ver"]):
         return best_code
     if best_full:
-        return best_full
+        # a full release can carry a quick variant for this installer: offer both, the full one first
+        alt = best_code if code_ok and best_code["ver"] >= best_full["ver"] else None
+        return dict(best_full, alt=alt) if alt else best_full
     raise RuntimeError("The latest release has no installer file.")
 
 
@@ -13287,7 +13290,7 @@ class MainWindow(QMainWindow):
             if res["ver"] > cur and cur:
                 self._gh_new = res
                 self._update_ready = True
-                self.update_btn.setText("\u27F3  Update available (version %s%s) - click to update" % (vtext(res["ver"]), ", quick" if res.get("kind") == "code" else ""))
+                self.update_btn.setText("\u27F3  Update available (version %s%s) - click to update" % (vtext(res["ver"]), ", quick" if res.get("kind") == "code" else (", quick or full" if res.get("alt") else "")))
                 self.update_btn.show()
                 self.update_act.setText("Update available - click to install")
                 if manual:
@@ -13307,6 +13310,21 @@ class MainWindow(QMainWindow):
     def _gh_install(self):
         """Save the work, download the installer, run it quietly and leave. The new program opens with the work restored."""
         info = self._gh_new
+        if info.get("alt"):                            # this release comes both as a full installer and as a quick code update
+            mb = QMessageBox(self)
+            mb.setWindowTitle("Update to %s" % vtext(info["ver"]))
+            mb.setText("Version %s can be installed in two ways." % vtext(info["ver"]))
+            mb.setInformativeText("Full update: the new installer, with everything new in it (a few minutes, the program restarts).\n\n"
+                                  "Quick update: only the program code (about a minute). Changes that need the installer, such as a new "
+                                  "part of the program, wait until you take a full update later; the rest works at once.")
+            full_b = mb.addButton("Full update (recommended)", QMessageBox.ButtonRole.AcceptRole)
+            quick_b = mb.addButton("Quick update", QMessageBox.ButtonRole.ActionRole)
+            mb.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+            mb.exec()
+            if mb.clickedButton() is quick_b:
+                info = dict(info["alt"])
+            elif mb.clickedButton() is not full_b:
+                return
         self._upd_log("update to %s clicked (%s)" % (vtext(info["ver"]), info.get("kind", "full")))
         if info.get("kind") == "code":
             return self._code_install(info)

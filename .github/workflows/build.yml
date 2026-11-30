@@ -38,10 +38,10 @@ jobs:
           # Only program code changed since the last release -> a small code update (about a minute) instead of a new installer (about 12 minutes)
           KIND="$(python release_kind.py)"
           [ "$FORCE_FULL" = "true" ] && KIND=full
-          BASE=""
-          if [ "$KIND" = "code" ]; then
-            BASE="$(gh release list --repo "$REL_REPO" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName' | tr -d 'v\r\n')"
-            [ -z "$BASE" ] && KIND=full
+          # the installer version people have now: a code update is built for it (and a full release carries a quick variant for it too)
+          BASE="$(gh release list --repo "$REL_REPO" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName' | tr -d 'v\r\n')"
+          if [ "$KIND" = "code" ] && [ -z "$BASE" ]; then
+            KIND=full
           fi
           echo "Release kind: $KIND (installer version it applies to: $BASE)"
           echo "KIND=$KIND" >> "$GITHUB_ENV"
@@ -100,7 +100,16 @@ jobs:
           EXTRA=""
           [ "$REL_REPO" = "$GITHUB_REPOSITORY" ] && EXTRA="--target $GITHUB_SHA"
           cp "installer_out/MCP_XA_Energy_Setup_${APP_VER}.exe" installer_out/MCP_XA_Energy_Setup.exe
-          gh release create "v${APP_VER}" "installer_out/MCP_XA_Energy_Setup_${APP_VER}.exe" installer_out/MCP_XA_Energy_Setup.exe --repo "$REL_REPO" $EXTRA --title "Version ${APP_VER}" --notes "MCP Architecture and Interiors XA Energy ${APP_VER}"
+          QUICK=""
+          NOTE=""
+          if [ -n "$BASE" ] && [ "$BASE" != "$APP_VER" ]; then
+            # a quick variant for people on the previous installer: the program code only (the new parts come with the full one)
+            QUICK="MCP_XA_Energy_Code_${APP_VER}.zip"
+            echo "{\"ver\": \"${APP_VER}\", \"base\": \"${BASE}\"}" > meta.json
+            python -c "import subprocess,zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED); [z.write(f) for f in subprocess.check_output(['git','ls-files','*.py'],text=True).split() if f not in ('launcher.py','release_kind.py')]; z.write('RELEASE_NOTES.md'); z.write('meta.json')" "$QUICK"
+            NOTE=" Quick variant (code only) for installer ${BASE}. base=${BASE}"
+          fi
+          gh release create "v${APP_VER}" "installer_out/MCP_XA_Energy_Setup_${APP_VER}.exe" installer_out/MCP_XA_Energy_Setup.exe $QUICK --repo "$REL_REPO" $EXTRA --title "Version ${APP_VER}" --notes "MCP Architecture and Interiors XA Energy ${APP_VER}.${NOTE}"
       - name: Code-only update
         if: github.ref_type == 'branch' && env.KIND == 'code'
         shell: bash

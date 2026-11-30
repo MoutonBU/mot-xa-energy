@@ -6,7 +6,7 @@ TOPICS = [
     ("Projects and saving", "project save open new recent revision autosave backup file folder lose",
      "File > New project / Open project / Save project. The program also saves by itself (autosave) and keeps backups in your MCP_XA_Energy folder. File > Revisions lets you save a numbered revision, compare with one, or restore one. Recent projects are listed under File > Recent projects."),
     ("Update the program", "update version new latest download restart code_update upgrade",
-     "File > Check for updates now. When an update is found it installs and the program asks you to restart (File > Restart the program does the same). File > Release notes lists what each version changed."),
+     "File > Check for updates now, or click the red update button at the bottom. Most updates are quick (only the program code, about a minute). When a version also needs a new installer, the button says 'quick or full' and you choose: Full update (recommended, everything) or Quick update (the code only; the new part waits for a later full update). The program restarts by itself. File > Release notes lists what each version changed."),
     ("Restart the program", "restart close reopen hang frozen stuck slow",
      "File > Restart the program saves your work, closes and opens it again at the same place. If it is slow or stuck, restart first; your work is autosaved."),
     ("Report a bug", "bug problem report feedback request feature broken error crash log send",
