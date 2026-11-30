@@ -79,3 +79,56 @@ def quick_add(win):
     except Exception:
         pass
     return spec
+
+
+class CoverQuick(QDialog):
+    """Coverage and FAR in four boxes: the stand, its two limits and one building."""
+    def __init__(self, parent=None, stand=0.0, cov=0.0, far=0.0):
+        super().__init__(parent)
+        self.setWindowTitle("Quick start: coverage and FAR")
+        self.setMinimumWidth(440)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("Answer these and the program does the sums. The limits come from the zoning scheme or title deed (leave 0 if there is none)."))
+        f = QFormLayout()
+        self.stand = QDoubleSpinBox(); self.stand.setRange(0, 10_000_000); self.stand.setDecimals(1); self.stand.setSuffix(" m2"); self.stand.setValue(stand)
+        self.cov = QDoubleSpinBox(); self.cov.setRange(0, 100); self.cov.setDecimals(1); self.cov.setSuffix(" %"); self.cov.setSpecialValueText("no limit"); self.cov.setValue(cov)
+        self.far = QDoubleSpinBox(); self.far.setRange(0, 20); self.far.setDecimals(2); self.far.setSpecialValueText("no limit"); self.far.setValue(far)
+        self.fp = QDoubleSpinBox(); self.fp.setRange(0, 100000); self.fp.setDecimals(1); self.fp.setSuffix(" m2")
+        self.st = QSpinBox(); self.st.setRange(1, 60); self.st.setValue(1)
+        f.addRow("Size of the stand (erf)", self.stand); f.addRow("Maximum coverage", self.cov); f.addRow("Maximum FAR", self.far)
+        f.addRow("Building footprint (what it covers on the ground)", self.fp); f.addRow("Number of storeys", self.st)
+        v.addLayout(f)
+        self.msg = QLabel(""); self.msg.setWordWrap(True)
+        v.addWidget(self.msg)
+        for w in (self.stand, self.cov, self.far, self.fp, self.st):
+            w.valueChanged.connect(self.update_msg)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText("Use these")
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.update_msg()
+
+    def update_msg(self, *_):
+        s, fp, n = self.stand.value(), self.fp.value(), self.st.value()
+        if s <= 0 or fp <= 0:
+            self.msg.setText("Fill in the stand and the footprint to see the answer here.")
+            return
+        c, fa = fp / s * 100.0, fp * n / s
+        bad = []
+        if self.cov.value() > 0 and c > self.cov.value():
+            bad.append("coverage is over the limit")
+        if self.far.value() > 0 and fa > self.far.value():
+            bad.append("FAR is over the limit")
+        self.msg.setText("Coverage %.1f %%, FAR %.2f. %s" % (c, fa, ("Careful: " + " and ".join(bad) + ".") if bad else "Within your limits."))
+
+
+def cover_quick(win):
+    d = CoverQuick(win, win.cov_stand.value(), win.cov_maxcov.value(), win.cov_maxfar.value())
+    if not d.exec():
+        return None
+    win.cov_stand.setValue(d.stand.value()); win.cov_maxcov.setValue(d.cov.value()); win.cov_maxfar.setValue(d.far.value())
+    if d.fp.value() > 0:
+        win.cov_blocks.setRowCount(0)
+        win._cov_add_block("House", "%.1f" % d.fp.value(), d.st.value())
+    win._cov_refresh()
+    return (d.stand.value(), d.cov.value(), d.far.value(), d.fp.value(), d.st.value())

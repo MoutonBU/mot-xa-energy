@@ -24,3 +24,12 @@ for _ in range(3): Q.quick_add(w)
 assert w.room_table.rowCount() == r0 + 1 and w.room_table.item(r0, 0).text() == "Kitchen" and w.room_table.item(r0, 1).text() == "14.5"
 assert w.sched_table.rowCount() == w0 + 2 and w.door_table.rowCount() == d0 + 2
 print("ok quick add")
+class _C(Q.CoverQuick):
+    def exec(self):
+        self.stand.setValue(600); self.cov.setValue(50); self.far.setValue(0.6); self.fp.setValue(240); self.st.setValue(2)
+        assert "Careful" in self.msg.text() and "FAR" in self.msg.text(), self.msg.text()
+        return 1
+Q.CoverQuick = _C
+Q.cover_quick(w)
+assert w.cov_stand.value() == 600 and w.cov_maxcov.value() == 50 and w.cov_blocks.rowCount() == 1 and w.cov_blocks.item(0, 1).text() == "240.0"
+print("ok cover quick")

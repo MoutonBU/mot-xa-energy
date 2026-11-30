@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.462
+Current version: 1.86.463
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Quick start for Coverage & FAR (1.86.463).** On the first step there is a '✚ Quick start' button: the size of the stand, the two limits and one building (footprint and storeys). While you type it says the coverage and FAR and whether you are inside the limits, and 'Use these' fills the tool in.
 - **Quick add for Light & ventilation, clearer tour and ribbon (1.86.462).** New '✚ Quick add' button: choose a room, window or door, fill in two or three boxes (room type and size, or a standard window or door size and how many) and the program sets glazing, openable area and the rest. The Quick tour no longer talks about 'four squares' and points to the guide and right-click help. Ribbon buttons are never cut short any more (no more 'Ad…').
 - **Recommended settings (1.86.461).** Open 'More settings' in any simplified section and there is now '↺ Use the recommended settings': one click puts every technical setting of that section back to the value the program recommends. A new user never has to touch them, and nobody can get lost in them.
 - **Less in your face, more behind the scenes (1.86.460).** Simple view now also covers Energy (XA). Each section shows only what you click; the technical settings keep working quietly with their usual values and wait behind 'More settings'. Form-style tabs (Costing, Invoicing, Orders, Mail, Projects, Drawing register) still show every field, because filling them in is the job.

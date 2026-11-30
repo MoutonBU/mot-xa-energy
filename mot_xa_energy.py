@@ -15749,6 +15749,12 @@ class MainWindow(QMainWindow):
             cov_stack.addWidget(w_)
             return l_
         lay = cov_page_()
+        _qb = QPushButton("✚ Quick start: just answer four questions")
+        _qb.setToolTip("The easy way: the size of the stand, its two limits and one building. The program does the rest.")
+        _qb.setProperty("simple_keep", True)
+        _qb.clicked.connect(lambda: __import__("quick_start").cover_quick(self))
+        _ql = QHBoxLayout(); _ql.addWidget(_qb); _ql.addStretch()
+        lay.addLayout(_ql)
         top = QHBoxLayout()
         top2 = QHBoxLayout()
         self.cov_stand = QDoubleSpinBox(); self.cov_stand.setRange(0, 10_000_000); self.cov_stand.setDecimals(2)
