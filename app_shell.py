@@ -655,6 +655,7 @@ def install_shell(win, make_icon, light_fn):
     win.tabs.tabBar().hide()
     win.shell_rail, win.shell_ribbon, win.shell_body = rail, ribbon, body
     win.shell_restyle = lambda: restyle()
+    win.shell_reset = lambda: (state.update(light=None, acc=None), restyle(), ribbon.icon_names(), rail.icons())
     state = {"light": None}
 
     def restyle():

@@ -1,39 +1,42 @@
-"""The little guide in the corner of the window: a round ? button that opens a small chat. Offline notes answer first; Claude answers the rest when Online is on."""
+"""The little guide in the corner of the window: a round chat button that opens a small chat.
+Newest exchange on top. 'Take me to Costing' goes there. Offline it answers from built-in notes and the release history;
+switched to Online it asks Claude (with your own API key), giving it the relevant notes so it answers about this program."""
+import re
+import sys
 import threading
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
-
-import re
-import sys
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget, QLineEdit as _LE)
 
 import ai_helper
 import help_kb
+import help_nav
 import help_topics
-import help_write
 
-SUGGEST = ("Change the colours", "Send an email later", "Spell check", "Where is Costing?")
+SUGGEST = ("Take me to Costing", "Send an email later", "Change the colours", "Translate to Afrikaans")
+
+
+def _mod():
+    return sys.modules.get("mot_xa_energy") or sys.modules.get("__main__")
 
 
 def _icon(name, color, size):
     try:
-        m = sys.modules.get("mot_xa_energy") or sys.modules.get("__main__")
-        return m.icon_pixmap(name, color, size)
+        return _mod().icon_pixmap(name, color, size)
     except Exception:
         from PySide6.QtGui import QPixmap
         return QPixmap()
 
 
 class _Bridge(QObject):
-    got = Signal(str, bool)
+    got = Signal(object, str, bool)
 
 
 class HelpPanel(QFrame):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("helpPanel")
-        self.setFixedSize(360, 480)
+        self.setFixedSize(380, 520)
         self.setStyleSheet("#helpPanel{background:#1b1d21;border:1px solid #d8132b;border-radius:12px;}QLabel{color:#e8e8ea;}"
                            "QLineEdit{background:#121316;color:#ffffff;border:1px solid #3a3f46;border-radius:8px;padding:6px;}"
                            "QPushButton{background:#2a2e34;color:#ffffff;border:1px solid #3a3f46;border-radius:8px;padding:5px 10px;}QPushButton:hover{border-color:#d8132b;}")
@@ -42,15 +45,20 @@ class HelpPanel(QFrame):
         top = QHBoxLayout()
         ic = QLabel()
         ic.setPixmap(_icon("chat", "#d8132b", 22))
-        t = QLabel("<b>Guide</b>  <span style='color:#9aa0a6'>works offline too</span>")
+        t = QLabel("<b>Guide</b>")
+        self.mode_b = QPushButton()
+        self.mode_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mode_b.clicked.connect(self.toggle_mode)
         clr = QPushButton("Clear")
         clr.setToolTip("Clear the whole chat")
         clr.clicked.connect(self.clear)
-        x = QPushButton("\u00d7")
+        x = QPushButton("×")
         x.setFixedWidth(30)
         x.clicked.connect(self.hide)
         top.addWidget(ic)
-        top.addWidget(t, 1)
+        top.addWidget(t)
+        top.addStretch(1)
+        top.addWidget(self.mode_b)
         top.addWidget(clr)
         top.addWidget(x)
         v.addLayout(top)
@@ -74,7 +82,7 @@ class HelpPanel(QFrame):
         v.addLayout(sg)
         row = QHBoxLayout()
         self.inp = QLineEdit()
-        self.inp.setPlaceholderText("Ask how something works...")
+        self.inp.setPlaceholderText("Ask, or say: take me to Costing...")
         self.inp.returnPressed.connect(lambda: self.ask(self.inp.text()))
         go = QPushButton("Ask")
         go.clicked.connect(lambda: self.ask(self.inp.text()))
@@ -85,16 +93,73 @@ class HelpPanel(QFrame):
         self.br = _Bridge()
         self.br.got.connect(self._reply)
         self.busy = None
+        self._mode_look()
         self.clear()
 
-    def _say(self, text, me):
+    # ---- mode: offline notes, or Claude with your own key
+    def _win(self):
+        return self.window()
+
+    def online(self):
+        return ai_helper.guide_online()
+
+    def _mode_look(self):
+        on = self.online()
+        self.mode_b.setText("● Online" if on else "○ Offline")
+        self.mode_b.setStyleSheet("QPushButton{color:%s;font-weight:700;}" % ("rgb(90,210,140)" if on else "rgb(190,195,202)"))
+        self.mode_b.setToolTip("Online: Claude answers, using your own API key (a few cents a day).\nOffline: answers come from the program's built-in notes. Click to switch.")
+
+    def toggle_mode(self):
+        m = _mod()
+        if self.online():
+            m.SETTINGS["help_mode"] = "offline"
+            m.save_settings()
+            self._mode_look()
+            self._note("Offline: answering from the built-in notes. Nothing leaves your computer.")
+            return
+        if not ai_helper.has_key():
+            txt, ok = QInputDialog.getText(self, "Guide: go online",
+                                           "Online, the guide asks Claude (or OpenAI) to think about your question, using your own API key.\n"
+                                           "A free Claude chat account does not include an API key: keys are made at console.anthropic.com and are charged per use (the guide uses the cheapest model, a few cents a day).\n\n"
+                                           "Paste your API key:", QLineEdit.EchoMode.Password)
+            if not ok or not txt.strip():
+                return
+            m.SETTINGS["api_key"] = txt.strip()
+        m.SETTINGS["help_mode"] = "online"
+        m.save_settings()
+        self._mode_look()
+        self._note("Online: Claude answers, with the program's notes as background. Navigation ('take me to ...') and writing commands still work.")
+
+    # ---- the chat: the newest exchange sits on top
+    def _label(self, text, me):
         l = QLabel(text)
         l.setWordWrap(True)
         l.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         l.setStyleSheet("background:%s;border-radius:8px;padding:7px;" % ("#3a1217" if me else "#262a2f"))
-        self.lay.addWidget(l)
-        self.sa.verticalScrollBar().setValue(self.sa.verticalScrollBar().maximum() + 200)
         return l
+
+    def _note(self, text):
+        """A line from the guide itself (a welcome, a mode change), on top."""
+        blk = QWidget()
+        bl = QVBoxLayout(blk)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(self._label(text, False))
+        self.lay.insertWidget(0, blk)
+        self.sa.verticalScrollBar().setValue(0)
+        return blk
+
+    def _exchange(self, q):
+        """The question with its answer under it, placed at the top; returns the answer label."""
+        blk = QWidget()
+        bl = QVBoxLayout(blk)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(3)
+        bl.addWidget(self._label(q, True))
+        a = self._label("...", False)
+        bl.addWidget(a)
+        self.lay.insertWidget(0, blk)
+        self.sa.verticalScrollBar().setValue(0)
+        return a
 
     def clear(self):
         """Empty the chat (and what the guide remembers of it) and start again."""
@@ -104,13 +169,13 @@ class HelpPanel(QFrame):
                 it.widget().deleteLater()
         self.hist = []
         self.busy = None
-        self._say("Hi! Ask me how anything in the suite works, or where a button is. I also work without the internet. "
-                  "To write: type  translate to Afrikaans: your text  or  less AI: your text.", False)
+        self._note("Hi! Ask how anything in the suite works, or say where you want to go: 'take me to Costing', 'SANS XA', 'colours'. "
+                   "To write: 'translate to Afrikaans: your text' or 'less AI: your text'. The newest answer is always on top.")
 
     _TR = re.compile(r"^\s*(?:translate(?: this| it)?(?: in)?\s*to|vertaal(?: dit)?\s*(?:na|in))\s+(afrikaans|english|engels)\s*[:\-]\s*(.+)$", re.I | re.S)
     _HU = re.compile(r"^\s*(?:(?:make (?:this|it) )?(?:sound )?less (?:like )?(?:ai|chatgpt)|humani[sz]e)\s*[:\-]\s*(.+)$", re.I | re.S)
 
-    def _writing(self, q):
+    def _writing(self, q, a):
         """'translate to Afrikaans: ...' and 'less AI: ...' typed into the guide."""
         m = self._TR.match(q)
         if m:
@@ -118,78 +183,84 @@ class HelpPanel(QFrame):
         else:
             m = self._HU.match(q)
             if not m:
-                return None
+                return False
             mode, body = "human", m.group(1).strip()
-        if ai_helper.available():
-            self.busy = self._say("Working on it...", False)
+        if ai_helper.available() or self.online():
+            self.busy = a
 
             def work():
                 try:
-                    self.br.got.emit(ai_helper.run(mode, body), False)
+                    self.br.got.emit(a, ai_helper.run(mode, body), False)
                 except Exception as e:
-                    self.br.got.emit("I could not reach the AI: %s" % e, False)
-            import threading as _t
-            _t.Thread(target=work, daemon=True).start()
+                    self.br.got.emit(a, "I could not reach the AI: %s" % e, False)
+            threading.Thread(target=work, daemon=True).start()
             return True
         out, note = ai_helper.run_offline(mode, body)
-        self._say("%s\n\n(%s)" % (out, note), False)
+        a.setText("%s\n\n(%s)" % (out, note))
         return True
+
+    def _offline_answer(self, q):
+        """The best answer from the built-in notes, the release history and the buttons on screen; None when there is none."""
+        win = self._win()
+        top = help_topics.find(q, 1, scored_out=True)
+        if top and top[0][0] >= 2:
+            return "%s\n\n%s" % (top[0][1], top[0][2])
+        notes = help_kb.search(q, 1)
+        if top and not notes:
+            return "%s\n\n%s" % (top[0][1], top[0][2])
+        if notes:
+            sc, ver, title, text = notes[0]
+            return "%s%s\n\n%s" % (title, (" (version %s)" % ver) if ver else "", help_kb.excerpt(text, q))
+        hits = help_kb.where_is(win, q)
+        if hits:
+            return "These buttons look related:\n" + "\n".join("%s  >  %s" % (w, l) for _s, w, l in hits)
+        return None
 
     def ask(self, q):
         q = (q or "").strip()
         if not q or self.busy is not None:
             return
         self.inp.clear()
-        self._say(q, True)
-        if self._writing(q):
+        a = self._exchange(q)
+        if self._writing(q, a):
             return
-        win = self.window()
-        low = q.lower()
-        if re.match(r"^(where|waar|find|how do i (?:find|open|get to))\b", low):                # "where is ...": the buttons and menus that are on screen
-            hits = help_kb.where_is(win, q)
-            if hits:
-                self._say("Found:\n" + "\n".join("%s  >  %s" % (w, l) for _s, w, l in hits), False)
-                return
-        top = help_topics.find(q, 1, scored_out=True)
-        if top and top[0][0] >= 2:
-            self._say("%s\n\n%s" % (top[0][1], top[0][2]), False)
+        tgt = help_nav.resolve(q)                           # 'take me to ...': go there
+        if tgt:
+            a.setText(help_nav.go(self._win(), tgt))
             return
-        notes = help_kb.search(q, 1)
-        if top and not notes:
-            self._say("%s\n\n%s" % (top[0][1], top[0][2]), False)
+        if not self.online():
+            r = self._offline_answer(q)
+            a.setText(r or "I do not have a note on that. Try other words (the name of the tool or the button), or click Offline at the top to switch to Online so Claude can think about it.")
             return
-        if notes and (not ai_helper.available() or notes[0][0] >= 7):
-            sc, ver, title, text = notes[0]
-            self._say("%s%s\n\n%s" % (title, (" (version %s)" % ver) if ver else "", help_kb.excerpt(text, q)), False)
-            return
-        hits = help_kb.where_is(win, q)
-        if hits and not ai_helper.available():
-            self._say("These buttons look related:\n" + "\n".join("%s  >  %s" % (w, l) for _s, w, l in hits), False)
-            return
-        if not ai_helper.available():
-            self._say("I do not have a note on that. Try other words (for example the name of the tool or the button), or turn Online on in Tools > Online mode so I can ask Claude.", False)
-            return
-        self.busy = self._say("Thinking...", False)
+        # online: Claude, given the notes that match the question
+        self.busy = a
         hist = list(self.hist[-6:])
         self.hist += [("user", q)]
-        extra = "\n".join("- %s (%s)" % (t_, v_) for _s, v_, t_, _x in notes) if notes else ""
+        ctx = [help_topics.all_text()]
+        extra = help_kb.search(q, 3)
+        if extra:
+            ctx.append("RELATED RELEASE NOTES:\n" + "\n".join("- %s (v%s): %s" % (t_, v_, help_kb.excerpt(x_, q, 700)) for _s, v_, t_, x_ in extra))
+        wi = help_kb.where_is(self._win(), q, 6)
+        if wi:
+            ctx.append("BUTTONS AND MENUS ON SCREEN:\n" + "\n".join("- %s > %s" % (w, l) for _s, w, l in wi))
 
         def work():
             try:
-                ctx = help_topics.all_text() + ("\nRELATED RELEASE NOTES:\n" + extra if extra else "")
-                self.br.got.emit(ai_helper.ask(q, hist, ctx), True)
+                self.br.got.emit(a, ai_helper.ask(q, hist, "\n".join(ctx)), True)
             except Exception as e:
-                self.br.got.emit("I could not reach the AI: %s" % e, False)
+                fb = self._offline_answer(q)
+                self.br.got.emit(a, ("I could not reach the AI (%s).%s" % (e, ("\n\nFrom the built-in notes:\n" + fb) if fb else "")), False)
         threading.Thread(target=work, daemon=True).start()
 
-    def _reply(self, text, ok):
-        if self.busy is not None:
-            self.busy.setText(text)
+    def _reply(self, label, text, ok):
+        label.setText(text)
+        if self.busy is label:
             self.busy = None
         if ok:
             self.hist.append(("assistant", text))
         else:
-            self.hist = self.hist[:-1]
+            self.hist = self.hist[:-1] if self.hist and self.hist[-1][0] == "user" else self.hist
+        self.sa.verticalScrollBar().setValue(0)
 
 
 class HelpBubble(QObject):
@@ -204,7 +275,7 @@ class HelpBubble(QObject):
         self.btn.setIconSize(QSize(24, 24))
         self.btn.setFixedSize(44, 44)
         self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn.setToolTip("Guide: ask how things work")
+        self.btn.setToolTip("Guide: ask how things work, or say where you want to go")
         self.btn.setStyleSheet("QPushButton{background:#d8132b;color:#ffffff;font-size:20px;font-weight:700;border-radius:22px;border:2px solid #ffffff;}QPushButton:hover{background:#ee1d36;}")
         self.btn.clicked.connect(self.toggle)
         self.panel = HelpPanel(win)
@@ -219,12 +290,13 @@ class HelpBubble(QObject):
         self.place()
         if self.panel.isVisible():
             self.panel.raise_()
+            self.panel._mode_look()
             self.panel.inp.setFocus()
 
     def place(self):
         w, h = self.win.width(), self.win.height()
         self.btn.move(w - 60, h - 60)
-        self.panel.move(max(8, w - 376), max(8, h - 68 - self.panel.height()))
+        self.panel.move(max(8, w - 396), max(8, h - 68 - self.panel.height()))
         self.btn.raise_()
 
     def eventFilter(self, o, e):

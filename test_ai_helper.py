@@ -59,24 +59,42 @@ c.body.setPlainText("I hope this email finds you well! We utilize robust tools."
 c._ai_fix("human"); assert "utilize" not in c.body.toPlainText() and "hope" not in c.body.toPlainText(), c.body.toPlainText()
 c.body.setPlainText("x"); c._ai_fix("short"); assert "Online" in c.status.text()
 S["online"] = True
-# chat panel: offline answer, then AI answer
-b = w._help if hasattr(w, "_help") else None
+# chat panel
 assert wait(lambda: hasattr(w, "_help")), "bubble"
 p = w._help.panel
+def top_exchange():
+    blk = p.lay.itemAt(0).widget()
+    return [blk.layout().itemAt(i).widget().text() for i in range(blk.layout().count())]
+S["help_mode"] = "offline"; S["api_key"] = ""
 p.ask("how to schedule later")
-assert p.lay.count() >= 3
-p.ask("when was the spell check added")
-txt = p.lay.itemAt(p.lay.count() - 1).widget().text()
-assert "spell" in txt.lower(), txt
-p.ask("where is Costing"); assert "Costing" in p.lay.itemAt(p.lay.count() - 1).widget().text()
-S["online"] = False
-p.ask("translate to Afrikaans: Thank you for your email."); assert "Dankie vir jou e-pos" in p.lay.itemAt(p.lay.count() - 1).widget().text()
-p.ask("zzzz qqqq"); assert "do not have a note" in p.lay.itemAt(p.lay.count() - 1).widget().text()
-n_ = p.lay.count(); p.clear(); assert p.lay.count() == 1 and n_ > 3, (p.lay.count(), n_)
-S["online"] = True
+q_, a_ = top_exchange(); assert q_ == "how to schedule later" and "Send later" in a_, (q_, a_)
+p.ask("when was the spell check added")                       # newest on top
+q_, a_ = top_exchange(); assert q_ == "when was the spell check added" and "spell" in a_.lower(), (q_, a_)
+assert p.lay.count() == 3
+# navigation moves the window
+p.ask("where is costing"); assert w.main_tabs.tabText(w.main_tabs.currentIndex()).startswith("Costing"), w.main_tabs.tabText(w.main_tabs.currentIndex())
+p.ask("take me to SANS XA"); assert w.main_tabs.tabText(w.main_tabs.currentIndex()) == "Energy (XA)"
+p.ask("light and ventilation"); assert w.main_tabs.tabText(w.main_tabs.currentIndex()).startswith("Light")
+p.ask("home"); assert w.main_tabs.currentIndex() == w.launcher_idx[0]
+p.ask("how do I use costing to add a product")                # a question, not a trip
+assert w.main_tabs.currentIndex() == w.launcher_idx[0]
+p.ask("translate to Afrikaans: Thank you for your email."); assert "Dankie vir jou e-pos" in top_exchange()[1]
+p.ask("zzzz qqqq"); assert "do not have a note" in top_exchange()[1]
+n_ = p.lay.count(); p.clear(); assert p.lay.count() == 1 and n_ > 5
+# mode: online needs a key; with one it asks Claude and keeps answering offline-able commands
+import PySide6.QtWidgets as QW
+QW.QInputDialog.getText = staticmethod(lambda *a, **k: ("sk-test", True))
+p.toggle_mode(); assert S["help_mode"] == "online" and S["api_key"] == "sk-test" and p.online()
+assert "Online" in p.mode_b.text()
+M.ai_request = lambda pr, **k: "Hello world."
 p.ask("what is the meaning of life in this tool")
-assert wait(lambda: p.busy is None)
-assert p.lay.itemAt(p.lay.count() - 1).widget().text() == "Hello world.", p.lay.itemAt(p.lay.count() - 1).widget().text()
+assert wait(lambda: p.busy is None); assert top_exchange()[1] == "Hello world.", top_exchange()
+p.ask("take me to costing"); assert w.main_tabs.tabText(w.main_tabs.currentIndex()).startswith("Costing")
+def boom(*a, **k): raise RuntimeError("no internet")
+M.ai_request = boom
+p.ask("how do I send an email later"); assert wait(lambda: p.busy is None)
+assert "could not reach" in top_exchange()[1] and "Send later" in top_exchange()[1], top_exchange()
+p.toggle_mode(); assert S["help_mode"] == "offline" and not p.online()
 w.show(); w.resize(900, 600); app.processEvents(); app.processEvents()
 assert w._help.btn.x() == 900 - 60
 print("ok chat")

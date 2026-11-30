@@ -16,14 +16,29 @@ def available():
 
 
 def _fast_model():
-    """A cheap, quick model when the provider is Claude; otherwise the user's own model choice."""
+    """A cheap, quick model when the provider is Claude (Haiku); otherwise the person's own model choice."""
     try:
         m = _mod()
-        if str(m.SETTINGS.get("provider", "Claude (Anthropic)")).startswith("Claude"):
-            return (m.SETTINGS.get("help_model") or "").strip() or None
+        if str(m.SETTINGS.get("provider", "Claude (Anthropic)")).startswith("Claude") and not (m.SETTINGS.get("model") or "").strip():
+            return (m.SETTINGS.get("help_model") or "").strip() or "claude-haiku-5-5"
     except Exception:
         pass
     return None
+
+
+def has_key():
+    try:
+        return bool(_mod().SETTINGS.get("api_key", "").strip())
+    except Exception:
+        return False
+
+
+def guide_online():
+    """The guide's own Offline / Online switch: Online needs a key; it does not depend on the Online mode tick used for reading screenshots."""
+    try:
+        return _mod().SETTINGS.get("help_mode") == "online" and has_key()
+    except Exception:
+        return False
 
 
 FIX_SYSTEM = ("You are a careful proof-reader for business emails written by a South African architect. The text may be English, Afrikaans or a mix. "

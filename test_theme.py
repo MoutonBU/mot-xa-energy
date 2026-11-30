@@ -35,3 +35,18 @@ for k in T.PRESETS:
 S.pop("ui_theme", None); T.activate(S)
 assert M.icon_svg("mail", "#ffffff", 1.8) == base
 print("icons ok")
+# live: no restart, the squares, the left bar and the saved look follow at once
+import time
+w2 = M.MainWindow(); w2.resize(1200, 800); w2.show()
+for _ in range(20): app.processEvents()
+def tile_pix(win):
+    return [b._icl.pixmap().toImage().pixelColor(36, 36).name() + b._ttitle for b in win.main_tabs.findChildren(M.QPushButton) if b.__dict__.get("_icl") is not None]
+before = tile_pix(w2)
+S["ui_theme"] = {"preset": "ocean", "icon_mode": "accent"}
+t0 = time.perf_counter(); w2.apply_look_live(); dt = time.perf_counter() - t0
+assert dt < 3.0, dt
+mid = tile_pix(w2); assert mid != before
+S.pop("ui_theme", None); w2.apply_look_live()
+assert tile_pix(w2) == before
+assert T.ACTIVE[0] is None
+print("live ok", round(dt, 2))

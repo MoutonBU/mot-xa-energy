@@ -4599,7 +4599,7 @@ def decorate_icons(root, force=False):
     """Give every button / menu entry under root an icon, chosen from its text."""
     from PySide6.QtWidgets import QPushButton as _PB, QTableWidget as _TW, QMenu as _MN
     for b in root.findChildren(_PB):
-        if (not force and not b.icon().isNull()) or not b.text():
+        if (not force and not b.icon().isNull()) or not b.text() or (force == "existing" and b.icon().isNull()):
             continue
         par, in_table = b.parent(), False
         while par is not None:
@@ -4616,7 +4616,7 @@ def decorate_icons(root, force=False):
             b.setIconSize(QSize(18, 18))
     if isinstance(root, _MN):
         for a in root.actions():
-            if (force or a.icon().isNull()) and a.text():
+            if (force == "existing" and not a.icon().isNull() or force is True or (not force and a.icon().isNull())) and a.text():
                 n = _icon_for(a.text())
                 if n:
                     a.setIcon(make_icon(n, "#eceef0", 16))
@@ -13462,6 +13462,16 @@ class MainWindow(QMainWindow):
         SETTINGS["theme"] = "studio"
         SETTINGS["mode"] = "dark" if light() else "light"
         save_settings()
+        self._retheme()
+
+    def apply_look_live(self):
+        """The chosen colours, icons and weights take effect on the spot: nothing is restarted or reloaded."""
+        _UT.activate(SETTINGS)
+        _QSS_CACHE.clear()
+        self._retheme(live=True)
+
+    def _retheme(self, live=False):
+        global _logo_pm
         app = QApplication.instance()
         _logo_pm = None
         _ICON_CACHE.clear()
@@ -13492,9 +13502,9 @@ class MainWindow(QMainWindow):
         if studio():
             self.theme_now()
         try:
-            apply_icons(self, True)
+            apply_icons(self, "existing" if live else True)         # a live look change only repaints the icons that are already there
             for m_ in self.findChildren(QMenu):
-                decorate_icons(m_, True)
+                decorate_icons(m_, "existing" if live else True)
         except Exception:
             pass
         try:
@@ -13544,6 +13554,15 @@ class MainWindow(QMainWindow):
                 self._det_win2.update_theme()
         except Exception:
             pass
+        try:
+            self._retile()
+            fn_ = getattr(self, "shell_reset", None)
+            if fn_:
+                fn_()
+            for w_ in app.allWidgets():
+                w_.update()
+        except Exception:
+            pass
         self.setUpdatesEnabled(True)
         self.update()
 
@@ -13553,7 +13572,7 @@ class MainWindow(QMainWindow):
         if d.exec() and d.save():
             SETTINGS["ui_theme_boots"] = 0
             save_settings()
-            self.restart_app(seamless=True)
+            self.apply_look_live()
 
     def set_theme(self, name):
         if SETTINGS.get("theme", "studio") == name:
@@ -14895,10 +14914,25 @@ class MainWindow(QMainWindow):
         self.main_tabs.setCurrentIndex(1)
         self.tabs.setCurrentIndex(step)
 
-    def _build_launcher(self):
+    def _tile_cols(self):
         TILE_COL = {"Drawing register": "#36b3a6", "Orders": "#e2a93f", "Invoicing": "#55b57a", "Detail tool": "#5b9be6", "Costing": "#a587e0", "SANS": "#ff4056",
                     "Site and areas": "#c08e5c", "SDP Creator": "#c08e5c", "Guidelines review": "#93a0b4", "Light & Ventilation": "#e8b84a", "Energy (XA)": "#f0795a", "Coverage & FAR": "#d9628f", "Mail": "#4aa3df", "Projects": "#9bc53d"}      # muted, one hue per tool
-        TILE_COL = _UT.tile_colors(TILE_COL)                 # the colours chosen in Appearance > Colours
+        return _UT.tile_colors(TILE_COL)                 # the colours chosen in Appearance > Colours
+
+    def _retile(self):
+        """The squares of the start screens in the colours and icons chosen now."""
+        cols = self._tile_cols()
+        for b in self.main_tabs.findChildren(QPushButton):
+            icl = b.__dict__.get("_icl")
+            if icl is None:
+                continue
+            tcol = cols.get(b._ttitle.replace("&&", "&"), "#ff4056")
+            icl.setPixmap(icon_pixmap(b._tico, tcol, 72, 4))
+            b.setStyleSheet("QPushButton{border:1px solid transparent;border-radius:14px;} QPushButton:hover{border:1px solid %s;}" % tcol)
+            b.setProperty("glow", tcol)
+
+    def _build_launcher(self):
+        TILE_COL = self._tile_cols()
         """The start screen: four big squares and nothing else. The left bar and the ribbon only show once you are inside one."""
         def tile(title, sub, ico, target):
             b = QPushButton()
@@ -14915,6 +14949,7 @@ class MainWindow(QMainWindow):
             tcol = TILE_COL.get(title.replace("&&", "&"), "#ff4056")
             icl = QLabel()                                              # a plain, still vector icon (no spinning or hover motion)
             icl.setPixmap(icon_pixmap(ico, tcol, 72, 4))
+            b._icl, b._tico, b._ttitle = icl, ico, title
             icl.setFixedSize(104, 104)
             icl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             icl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

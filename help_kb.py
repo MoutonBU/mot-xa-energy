@@ -45,6 +45,8 @@ def load():
         ver = re.search(r"\(?(1\.\d+\.\d+)\)?", head)
         title = re.sub(r"[\s,]*\(?1\.\d+\.\d+\)?\.?\s*$", "", head).strip(" .:")
         text = re.sub(r"\*\*|`", "", body)
+        if not title or re.fullmatch(r"[\d.\s]+", title):             # a heading that was only a version number: the first words of the text name it
+            title = re.split(r"(?<=[.!?:])\s", text.strip(" :"), 1)[0][:80]
         toks = _tokens(title + " " + title + " " + text)          # the title counts double
         tf = {}
         for w in toks:
