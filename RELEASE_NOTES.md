@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.435
+Current version: 1.86.436
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: the list row has two rounded blocks (1.86.436).** The first block shows the label the email is filed under, in the label's colour and with its name (for example 'Albertsdal x 46'; with more labels it shows the first name, '+1' and the colours in bands). It stays empty for mail that is not in a coloured label. The second block holds who the email is from and to (the senders and receivers, with the number of emails in the conversation). The subject and the start of the text follow, and the tick box and star keep their place.
 - **Mail: pictures inside an email are fetched reliably (1.86.435).** The program loads the emails of the list ahead of time, and when Gmail's per-minute allowance was busy that read-ahead gave up on the pictures and left them unfetched, so an email opened with 'Loading pictures...' or a missing picture. Now the read-ahead puts them back, and every time you open an email any picture that failed or was never fetched is fetched again, shown as soon as it arrives. A picture fetch gives up after 45 s instead of 2 minutes. Right-click a picture in an email for Save picture as... and Copy picture; click a picture attachment to see it in the program.
 - **Mail: rounded label colour on the list (1.86.434).** The label colour block at the front of a row now has rounded corners, sits slightly in from the row's edges, and matches the curved look of the rest of the program.
 - **Mail: embedded pictures always found, and screenshots in bug reports (1.86.433).** (1) A picture the sender put inside the email is now matched to its place even when the sender's program named it differently, gave it only an attachment id, or gave it no name at all (then the pictures the text does not name are matched to the unanswered places in order); such a picture is no longer listed again as an attachment. (2) 'Report a bug or request a feature' now has 'Screenshot of the program' (takes a picture of the program window), 'Add a picture...' and 'Paste a picture' (for a Win+Shift+S screenshot); the pictures go with the email to Mouton, and a double-click removes one from the list.

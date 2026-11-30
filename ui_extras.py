@@ -1987,6 +1987,7 @@ MAIL_SYSTEM = [("INBOX", "Inbox"), ("STARRED", "Starred"), ("SENT", "Sent"), ("D
 MAIL_AUTO_READ = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
 MAIL_CATEGORIES = [("CATEGORY_PERSONAL", "Primary"), ("CATEGORY_PROMOTIONS", "Promotions"), ("CATEGORY_SOCIAL", "Social"), ("CATEGORY_UPDATES", "Updates")]
 ROLE_THREAD, ROLE_SENDER, ROLE_SUBJECT, ROLE_SNIP, ROLE_DATE, ROLE_UNREAD, ROLE_STAR, ROLE_CHECK, ROLE_CLIP = [Qt.ItemDataRole.UserRole + i for i in range(1, 10)]
+ROLE_LABN = Qt.ItemDataRole.UserRole + 11          # the names of those labels, in the same order
 ROLE_LABS = Qt.ItemDataRole.UserRole + 10          # the colours of the user labels on a conversation
 # Gmail only accepts colours from its own palette
 MAIL_PALETTE = [("Red", "#fb4c2f"), ("Orange", "#ffad47"), ("Yellow", "#fad165"), ("Green", "#16a766"), ("Mint", "#43d692"), ("Blue", "#4a86e8"),
@@ -3362,26 +3363,39 @@ class _MailRow(_QSID):
         cb, st = self._cols(r)
         labs = idx.data(ROLE_LABS) or []
         on_lab = None
-        if labs:                                                   # the whole front of the row (tick box, star and sender) is filled with the label's colour; several labels share it in bands
+        names = idx.data(ROLE_LABN) or []
+        WLAB, WWHO, GAP = 150, 190, 6
+        xl = r.left() + 92
+        xw = xl + WLAB + GAP
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if labs:                                                   # first block: the label the email is filed under, in the label's own colour and with its name
             n_ = min(3, len(labs))
-            wlab = 92 + 190 + 4
             p.setPen(Qt.PenStyle.NoPen)
-            blk = QRect(r.left() + 5, r.top() + 4, wlab - 5, r.height() - 8)         # rounded like the rest of the program, a little in from the row's edges
+            blk = QRect(xl, r.top() + 4, WLAB, r.height() - 8)
             clip = QPainterPath()
             clip.addRoundedRect(blk, 11, 11)
             p.save()
             p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             for k_ in range(n_):
                 p.setBrush(QColor(labs[k_]))
                 y1 = blk.top() + (blk.height() * k_) // n_
                 y2 = blk.top() + (blk.height() * (k_ + 1)) // n_
                 p.drawRect(QRect(blk.left(), y1, blk.width(), y2 - y1 + 1))
             p.restore()
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             on_lab = QColor(mail_text_on(labs[0]))
+            p.setFont(f["b"] if unread else f["n"])
+            p.setPen(on_lab)
+            more = " +%d" % (len(labs) - 1) if len(labs) > 1 else ""
+            p.drawText(blk.adjusted(10, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       (f["mb"] if unread else f["mn"]).elidedText((names[0] if names else "") + more, Qt.TextElideMode.ElideRight, WLAB - 18))
+        wb = QRect(xw, r.top() + 4, WWHO, r.height() - 8)             # second block: who it is from and to
+        who_bg = QColor(c["fg"])
+        who_bg.setAlpha(26)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(who_bg)
+        p.drawRoundedRect(wb, 11, 11)
         checked = bool(idx.data(ROLE_CHECK))
-        p.setPen(QPen(on_lab, 1.6) if on_lab is not None and not checked else c["pen_mute"])
+        p.setPen(c["pen_mute"])
         p.setBrush(c["red"] if checked else Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(cb.adjusted(2, 2, -2, -2), 3, 3)
         if checked:
@@ -3390,19 +3404,19 @@ class _MailRow(_QSID):
             p.drawLine(cb.left() + 9, cb.center().y() + 3, cb.left() + 15, cb.center().y() - 4)
         starred = bool(idx.data(ROLE_STAR))
         p.setFont(f["star"])
-        p.setPen(c["gold"] if starred and on_lab is None else (on_lab if on_lab is not None else c["mute"]))
+        p.setPen(c["gold"] if starred else c["mute"])
         p.drawText(st, Qt.AlignmentFlag.AlignCenter, "\u2605" if starred else "\u2606")
         ft, fm = (f["b"], f["mb"]) if unread else (f["n"], f["mn"])
-        x0 = r.left() + 92
-        wname = 190
+        x0 = xw + 10
+        wname = WWHO - 18
         mid = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
         p.setFont(ft)
-        p.setPen(on_lab if on_lab is not None else c["fg"])
+        p.setPen(c["fg"])
         p.drawText(QRect(x0, r.top(), wname, r.height()), mid, fm.elidedText(idx.data(ROLE_SENDER) or "", Qt.TextElideMode.ElideRight, wname))
         dw = 84
         p.setPen(c["fg"] if unread else c["mute"])
         p.drawText(QRect(r.right() - dw - 12, r.top(), dw, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, idx.data(ROLE_DATE) or "")
-        sx = x0 + wname + 12
+        sx = xw + WWHO + 12
         if idx.data(ROLE_CLIP):
             p.setFont(f["n"])
             p.setPen(c["mute"])
@@ -5773,6 +5787,14 @@ class MailPage(_QW):
                 self.run(lambda: self.mo.gmail_call(self.S, "DELETE", "labels/" + lid),
                          lambda res, err: (self.say(err, True) if err else (self.say("Label deleted"), self.load_labels(quiet=True))))
 
+    def _set_labs(self, it, ids):
+        it.setData(ROLE_LABS, self._label_cols(ids))
+        it.setData(ROLE_LABN, self._label_names(ids))
+
+    def _label_names(self, ids):
+        user = {l: f for _n, _i, l, f in mail_label_tree(self.labels)}
+        return [user[i].split("/")[-1] for i in (ids or []) if i in user and self.lcol.get(i, MAIL_NOCOL) != MAIL_NOCOL]
+
     def _label_cols(self, ids):
         user = {l for _n, _i, l, _f in mail_label_tree(self.labels)}
         return [self.lcol[i] for i in (ids or []) if i in user and self.lcol.get(i, MAIL_NOCOL) != MAIL_NOCOL]   # a label with no colour of its own shows nothing: no grey box on mail nobody sorted
@@ -5976,7 +5998,7 @@ class MailPage(_QW):
                     it = self.list.item(i)
                     r_ = self.rows[i] if i < len(self.rows) else None
                     if r_:
-                        it.setData(ROLE_LABS, self._label_cols(r_.get("labels")))
+                        self._set_labs(it, r_.get("labels"))
                 self.list.viewport().update()
             self._apply_counts()
         self.run(work, done)
@@ -6271,7 +6293,7 @@ class MailPage(_QW):
             it.setData(ROLE_STAR, r["starred"])
             it.setData(ROLE_CHECK, False)
             it.setData(ROLE_CLIP, r["attach"])
-            it.setData(ROLE_LABS, self._label_cols(r.get("labels")))
+            self._set_labs(it, r.get("labels"))
             it.setSizeHint(_QSize(400, _ZSH.zn(_MailRow.H)))
             self.list.addItem(it)
         self.list.setUpdatesEnabled(True)
@@ -6340,7 +6362,7 @@ class MailPage(_QW):
                     r_["starred"] = "STARRED" in ls
                     k_ = self._row_of(r_["id"])
                     if k_ >= 0:
-                        self.list.item(k_).setData(ROLE_LABS, self._label_cols(r_["labels"]))
+                        self._set_labs(self.list.item(k_), r_["labels"])
             self.list.viewport().update()
         for t in ts:
             self._topen.pop(t, None)
