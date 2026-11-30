@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-CODE_OK = re.compile(r"^(.*\.py|RELEASE_NOTES\.md|RELEASE_NUMBER|FULL_BASE|README\.md|.*\.sql)$")
+CODE_OK = re.compile(r"^(.*\.py|RELEASE_NOTES\.md|RELEASE_NUMBER|FULL_BASE|README\.md|.*\.sql|\.github/.*)$")   # workflows never go into the installer
 
 
 def git(*a):

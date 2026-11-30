@@ -1,0 +1,59 @@
+"""Runs every test_*.py on its own (headless), with a time limit, and prints one line per test.
+Exit code 1 when a test fails that is not in KNOWN_FAILING, or when a test left files behind in the project.
+Used by .github/workflows/tests.yml; works the same on a PC:  python run_tests.py   (or: python run_tests.py test_x.py test_y.py)"""
+import glob
+import os
+import subprocess
+import sys
+import time
+
+KNOWN_FAILING = {   # failed already before the change that brought this runner; fix them, then take them out of this list
+    "test_sdp_generate.py": "block-list assertion",
+    "test_home_cards.py": "no animated button icon found",
+}
+LIMIT = int(os.environ.get("TEST_LIMIT", "300"))
+
+
+def changed_files():
+    try:
+        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True).stdout
+        return {l[3:] for l in out.splitlines() if l.strip()}
+    except Exception:
+        return set()
+
+
+def main(names):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
+    before = changed_files()
+    bad, rows = [], []
+    for t in names:
+        t0 = time.time()
+        try:
+            p = subprocess.run([sys.executable, t], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=LIMIT)
+            ok, tail = p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-12:]
+        except subprocess.TimeoutExpired:
+            ok, tail = False, ["timed out after %d s (often an exception loop in a QTimer)" % LIMIT]
+        dt = time.time() - t0
+        known = t in KNOWN_FAILING
+        state = "ok" if ok else ("known failure" if known else "FAILED")
+        rows.append((t, state, dt))
+        print("%-32s %-14s %5.1f s" % (t, state, dt), flush=True)
+        if not ok:
+            for l in tail:
+                print("    | " + l)
+            if not known:
+                bad.append(t)
+        elif known:
+            print("    passes now: take it out of KNOWN_FAILING in run_tests.py")
+    left = sorted(f for f in changed_files() - before if not f.startswith("__pycache__") and "/__pycache__/" not in f)
+    if left:
+        print("\nTests left files behind (they must clean up after themselves):")
+        for f in left:
+            print("    " + f)
+    print("\n%d tests: %d ok, %d failed, %d known failures" % (len(rows), sum(r[1] == "ok" for r in rows), len(bad),
+                                                            sum(r[1] == "known failure" for r in rows)))
+    return 1 if bad or left else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:] or sorted(glob.glob("test_*.py"))))
