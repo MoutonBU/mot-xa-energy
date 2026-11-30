@@ -58,7 +58,7 @@ assert len(st.f["INBOX"]) == before + 1
 # gmail: the reply's conversation gets the inbox label
 import mail_oauth as mo, register_ext as R
 calls = []
-mo.send = lambda S_, k, msg, tid="": {"id": "s1", "threadId": "T9"}
+mo.send = lambda S_, k, msg, tid="", progress=None: {"id": "s1", "threadId": "T9"}
 mo.gmail_call = lambda S_, meth, path, params=None, body=None, timeout=60: calls.append((path, body)) or {}
 R.deliver({"mail_provider": "gmail", "mail_address": "me@x.com"}, m, thread_id="T1")
 assert ("threads/T1/modify", {"addLabelIds": ["INBOX"], "removeLabelIds": []}) in calls and any(c[0] == "threads/T9/modify" for c in calls), calls
