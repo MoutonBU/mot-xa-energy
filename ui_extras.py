@@ -1987,6 +1987,7 @@ MAIL_SYSTEM = [("INBOX", "Inbox"), ("STARRED", "Starred"), ("SENT", "Sent"), ("D
 MAIL_AUTO_READ = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
 MAIL_CATEGORIES = [("CATEGORY_PERSONAL", "Primary"), ("CATEGORY_PROMOTIONS", "Promotions"), ("CATEGORY_SOCIAL", "Social"), ("CATEGORY_UPDATES", "Updates")]
 ROLE_THREAD, ROLE_SENDER, ROLE_SUBJECT, ROLE_SNIP, ROLE_DATE, ROLE_UNREAD, ROLE_STAR, ROLE_CHECK, ROLE_CLIP = [Qt.ItemDataRole.UserRole + i for i in range(1, 10)]
+ROLE_LABI = Qt.ItemDataRole.UserRole + 12          # the ids of those labels
 ROLE_LABN = Qt.ItemDataRole.UserRole + 11          # the names of those labels, in the same order
 ROLE_LABS = Qt.ItemDataRole.UserRole + 10          # the colours of the user labels on a conversation
 # Gmail only accepts colours from its own palette
@@ -3324,6 +3325,37 @@ class _MailRow(_QSID):
     def _cols(self, r):
         return QRect(r.left() + 26, r.top() + 12, 20, 20), QRect(r.left() + 56, r.top() + 10, 24, 24)
 
+    WLAB, WWHO, GAP = 150, 190, 6
+
+    def _blocks(self, r):
+        """(the label block, the sender block) of a row."""
+        xl = r.left() + 92
+        xw = xl + self.WLAB + self.GAP
+        return QRect(xl, r.top() + 4, self.WLAB, r.height() - 8), QRect(xw, r.top() + 4, self.WWHO, r.height() - 8)
+
+    def _local(self, opt, pos):
+        """The row's rectangle and the pointer in the row's own (unzoomed) coordinates."""
+        z = _ZSH.ZOOM[0]
+        rr = opt.rect
+        if z != 1.0:
+            return QRect(0, 0, int(rr.width() / z), int(rr.height() / z)), pos.__class__(int((pos.x() - rr.left()) / z), int((pos.y() - rr.top()) / z))
+        return rr, pos
+
+    def helpEvent(self, ev, view, opt, idx):
+        """A bubble with the whole name when the pointer rests on the label block or on who it is from."""
+        from PySide6.QtWidgets import QToolTip
+        if ev.type() == QEvent.Type.ToolTip and idx.isValid():
+            r, pos = self._local(opt, ev.pos())
+            lb, wb = self._blocks(r)
+            labs = idx.data(ROLE_LABI) or []
+            if labs and lb.contains(pos):
+                QToolTip.showText(ev.globalPos(), "\n".join(f for _i, f in labs) + "\n(click to open this label)", view)
+                return True
+            if wb.contains(pos):
+                QToolTip.showText(ev.globalPos(), idx.data(ROLE_SENDER) or "", view)
+                return True
+        return super().helpEvent(ev, view, opt, idx)
+
     def _st(self, opt):
         z = _ZSH.ZOOM[0]
         key = (opt.font.toString(), self.page.is_light(), z)
@@ -3364,9 +3396,9 @@ class _MailRow(_QSID):
         labs = idx.data(ROLE_LABS) or []
         on_lab = None
         names = idx.data(ROLE_LABN) or []
-        WLAB, WWHO, GAP = 150, 190, 6
-        xl = r.left() + 92
-        xw = xl + WLAB + GAP
+        WLAB, WWHO, GAP = self.WLAB, self.WWHO, self.GAP
+        _lb, _wb = self._blocks(r)
+        xl, xw = _lb.left(), _wb.left()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if labs:                                                   # first block: the label the email is filed under, in the label's own colour and with its name
             n_ = min(3, len(labs))
@@ -3451,6 +3483,13 @@ class _MailRow(_QSID):
                 return True
             if st.adjusted(-4, -4, 4, 4).contains(pos):
                 self.page.toggle_star(idx.data(ROLE_THREAD), not bool(idx.data(ROLE_STAR)), idx.row())
+                return True
+            labs = idx.data(ROLE_LABI) or []
+            blk_ = self._blocks(QRect(0, 0, int(rr.width() / z), int(rr.height() / z)) if z != 1.0 else rr)[0]
+            if labs and blk_.contains(pos):
+                n_ = min(3, len(labs))                            # with several labels the band that was clicked is the one that opens
+                k_ = max(0, min(n_ - 1, (pos.y() - blk_.top()) * n_ // max(1, blk_.height())))
+                self.page.open_label(labs[k_][0])
                 return True
         return False
 
@@ -5790,6 +5829,21 @@ class MailPage(_QW):
     def _set_labs(self, it, ids):
         it.setData(ROLE_LABS, self._label_cols(ids))
         it.setData(ROLE_LABN, self._label_names(ids))
+        user = {l: f for _n, _i, l, f in mail_label_tree(self.labels)}
+        it.setData(ROLE_LABI, [(i, user[i]) for i in (ids or []) if i in user and self.lcol.get(i, MAIL_NOCOL) != MAIL_NOCOL])
+
+    def open_label(self, lid):
+        """Go to that label's own list (a click on the label block of a row)."""
+        for i in range(self.side.count()):
+            if self.side.item(i).data(Qt.ItemDataRole.UserRole) == lid:
+                self.side.setCurrentRow(i)
+                self.side.scrollToItem(self.side.item(i))
+                return
+        self.label = lid
+        self.search.clear()
+        self.query = ""
+        self.stack.setCurrentIndex(0)
+        self.load_list(reset=True)
 
     def _label_names(self, ids):
         user = {l: f for _n, _i, l, f in mail_label_tree(self.labels)}

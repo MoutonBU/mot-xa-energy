@@ -109,3 +109,38 @@ n_ = [0]
 def fn(): n_[0] += 1; return b"DATA"
 assert mp._pcache("k1", fn) == b"DATA" and mp._pcache("k1", fn) == b"DATA" and n_[0] == 1
 print("ok raw fallback + cache")
+# label block: bubble and click
+from PySide6.QtCore import QRect, QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+mp.stack.setCurrentIndex(0)
+mp.lcol = {"L1": "#8a1c12", "L3": "#4a86e8"}
+mp.labels = [{"id": "L1", "name": "Albertsdal x 46", "type": "user"}, {"id": "L3", "name": "Cosmo/Blue", "type": "user"}]
+mp.rows = [dict(id="a", sender="Louis Bosch, me", count=1, subject="s", snippet="x", date=0, unread=False, starred=False, attach=False, labels=["L1", "L3"])]
+mp._fill_list()
+dl = mp.list.itemDelegate()
+it = mp.list.item(0)
+assert it.data(U.ROLE_LABI) == [("L1", "Albertsdal x 46"), ("L3", "Cosmo/Blue")], it.data(U.ROLE_LABI)
+rect = QRect(0, 0, 900, 44)
+lb, wb = dl._blocks(rect)
+assert lb.width() == 150 and wb.left() > lb.right()
+# click the top band: label 1; the bottom band: label 2
+opened = []
+mp.open_label = lambda lid: opened.append(lid)
+from PySide6.QtWidgets import QStyleOptionViewItem
+opt = QStyleOptionViewItem(); opt.rect = rect
+mp.list.setCurrentRow(0)
+def click(pt):
+    ev = QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(pt), QPointF(pt), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+    return dl.editorEvent(ev, mp.list.model(), opt, mp.list.model().index(0, 0))
+assert click(QPoint(lb.center().x(), lb.top() + 3)) and click(QPoint(lb.center().x(), lb.bottom() - 3))
+assert opened == ["L1", "L3"], opened
+assert not click(QPoint(wb.center().x(), wb.center().y())) or opened == ["L1", "L3"]
+print("ok label click")
+from PySide6.QtGui import QHelpEvent
+from PySide6.QtWidgets import QToolTip
+for pt, want in ((QPoint(lb.center().x(), 20), "Albertsdal x 46"), (QPoint(wb.center().x(), 20), "Louis Bosch, me")):
+    QToolTip.hideText()
+    he = QHelpEvent(QEvent.Type.ToolTip, pt, pt)
+    assert dl.helpEvent(he, mp.list, opt, mp.list.model().index(0, 0))
+    assert want in QToolTip.text(), QToolTip.text()
+print("ok bubbles")
