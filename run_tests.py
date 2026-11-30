@@ -24,7 +24,7 @@ def changed_files():
         return set()
 
 
-SERIAL = {"test_imap.py", "test_mail_speed.py", "test_mail_tab.py", "test_mail_extras.py", "test_feedback_mail.py", "test_board.py"}   # local servers: one at a time
+SERIAL = {"test_big_lists.py", "test_zoom.py", "test_imap.py", "test_mail_speed.py", "test_mail_tab.py", "test_mail_extras.py", "test_feedback_mail.py", "test_board.py"}   # local servers or timing checks: one at a time, never beside another test
 SLOW_FIRST = ["test_sewer_failsafe.py", "test_sewer_eyes.py", "test_theme_fast.py", "test_zoom.py", "test_rd_engine.py", "test_big_lists.py", "test_reg_pics.py"]
 WORKERS = int(os.environ.get("TEST_WORKERS", str(min(4, os.cpu_count() or 2))))
 

@@ -198,8 +198,7 @@ top = dlg.tree.topLevelItem(0)
 dlg.tree.setCurrentItem(top)
 dlg.addbox.setText("Kitchen plugs"); dlg._tadd()
 assert wait(lambda: dlg.tree.topLevelItem(0).childCount() == 1, 4)
-kid = dlg.tree.topLevelItem(0).child(0)
-kid.setCheckState(0, B.Qt.CheckState.Checked)
+dlg.tree.topLevelItem(0).child(0).setCheckState(0, B.Qt.CheckState.Checked)   # fetched fresh: a refresh rebuilds the tree and frees old items
 assert wait(lambda: B.board_progress(pa.rows, pj["id"]) == (1, 1), 4), B.board_progress(pa.rows, pj["id"])
 assert wait(lambda: any(r["title"] == "Kitchen plugs" and r["status"] == "done" for r in DB["projects"]), 6)   # it reached the shared database
 assert pa.cols["todo"].count() == 3                                  # the to-dos are not cards on the board
