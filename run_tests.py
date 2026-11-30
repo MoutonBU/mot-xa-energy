@@ -24,7 +24,8 @@ def changed_files():
         return set()
 
 
-SERIAL = {"test_big_lists.py", "test_zoom.py", "test_imap.py", "test_mail_speed.py", "test_mail_tab.py", "test_mail_extras.py", "test_feedback_mail.py", "test_board.py"}   # local servers or timing checks: one at a time, never beside another test
+SERIAL = {"test_imap.py", "test_mail_speed.py", "test_mail_tab.py", "test_mail_extras.py", "test_feedback_mail.py", "test_board.py"}   # local servers or timing checks: one at a time, never beside another test
+SOLO = ["test_big_lists.py", "test_theme_fast.py", "test_zoom.py"]   # they measure speed or count timer events: run alone, after the rest
 SLOW_FIRST = ["test_sewer_failsafe.py", "test_sewer_eyes.py", "test_theme_fast.py", "test_zoom.py", "test_rd_engine.py", "test_big_lists.py", "test_reg_pics.py"]
 WORKERS = int(os.environ.get("TEST_WORKERS", str(min(4, os.cpu_count() or 2))))
 
@@ -60,7 +61,8 @@ def main(names):
     before = changed_files()
     t_start = time.time()
     serial = [t for t in names if t in SERIAL]
-    rest = sorted((t for t in names if t not in SERIAL), key=lambda t: (t not in SLOW_FIRST, SLOW_FIRST.index(t) if t in SLOW_FIRST else 0, t))
+    solo = [t for t in names if t in SOLO]
+    rest = sorted((t for t in names if t not in SERIAL and t not in SOLO), key=lambda t: (t not in SLOW_FIRST, SLOW_FIRST.index(t) if t in SLOW_FIRST else 0, t))
     results = {}
 
     def lane(ts):
@@ -73,6 +75,7 @@ def main(names):
         futs = [ex.submit(lane, serial)] + [ex.submit(lane, [t]) for t in rest]
         for f in futs:
             f.result()
+    lane(solo)
     bad, rows = [], []
     print()
     for t in names:
