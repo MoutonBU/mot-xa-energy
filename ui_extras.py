@@ -4462,30 +4462,66 @@ class MailCompose(_QD):
 
     def _ai_menu(self):
         import ai_helper as _AH
+        import local_ai as _LA
         m = _QMenu(self)
         on = _AH.available()
+        loc = bool(_LA.installed())
         for k, (label, _s) in _AH.MODES.items():
             offline = k in _AH.OFFLINE
-            a = m.addAction(label + ("" if on else ("   (works offline, standard wording)" if k in ("af", "en") else "   (works offline)" if offline else "   (needs Online)")))
-            a.setEnabled(on or offline)
+            a = m.addAction(label + ("" if (on or loc) else ("   (works offline, standard wording)" if k in ("af", "en") else "   (works offline)" if offline else "   (needs Online or the offline AI)")))
+            a.setEnabled(on or offline or loc)
             a.triggered.connect(lambda _=False, k=k: self._ai_fix(k))
+        m.addSeparator()
+        m.addAction("Offline AI (Gemma): set up, test, choose online or offline...").triggered.connect(self._ai_setup)
         m.exec(self.ai_btn.mapToGlobal(self.ai_btn.rect().bottomLeft()))
 
-    def _ai_fix(self, mode="fix"):
+    def _ai_setup(self):
+        import local_ai_ui as _LU
+        _LU.OfflineAIDialog(self, self.S, self.page.get_M().save_settings).exec()
+
+    def _ai_fix(self, mode="fix", force=None):
         import ai_helper as _AH
+        import local_ai as _LA
         text = self.body.toPlainText().strip()
         if not text:
             self.status.setText("Type something first.")
             return
-        self._ai_mode, self._ai_note = mode, ""
-        if not _AH.available():
+        self._ai_mode, self._ai_note, self._ai_engine = mode, "", ""
+        on = _AH.available()
+        loc = bool(_LA.installed())
+        use = force
+        if use is None:
+            wr = self.S.get("writer", "auto")
+            if wr == "online":
+                use = "online" if on else ("local" if loc else None)
+            else:
+                use = "local" if loc else ("online" if on else None)
+                if use == "local" and on and wr == "auto" and self.S.get("writer_af_online") and (mode == "af" or _LA.looks_afrikaans(text)):
+                    use = "online"
+        if use == "local":
+            self._ai_engine = "local"
+            self.ai_btn.setEnabled(False)
+            self.status.setText("Gemma is working on it, on this computer (the first time it needs a minute to wake up)...")
+            box = {}
+
+            def work_l():
+                try:
+                    box["out"] = _AH.run_local(mode, text)
+                except Exception as e:
+                    box["err"] = str(e)
+                self._ai_done.emit()
+            self._ai_box, self._ai_text = box, text
+            _th.Thread(target=work_l, daemon=True).start()
+            return
+        if use != "online":
             if mode not in _AH.OFFLINE:
-                self.status.setText("Turn Online on and add your key in Settings first: this uses your own Claude (or OpenAI) key.")
+                self.status.setText("Turn Online on and add your key in Settings, or set up the offline AI (Writing menu, last item).")
                 return
             out, note = _AH.run_offline(mode, text)
             self._ai_box, self._ai_text, self._ai_note = {"out": out}, text, note
             self._ai_finish()
             return
+        self._ai_engine = "online"
         if not self.S.get("ai_mail_ok"):
             from PySide6.QtWidgets import QMessageBox as _MB
             if _MB.question(self, "Writing help", "This sends the text you typed (not the quoted email, not attachments) to your AI provider using your own key. Continue?") != _MB.StandardButton.Yes:
@@ -4525,7 +4561,9 @@ class MailCompose(_QD):
         d.setWindowTitle("Writing help: the changes")
         d.resize(620, 420)
         lv = _VB(d)
-        lv.addWidget(_QL("Red is removed, green is added. Accept to put this text in your email." + (("\n" + self._ai_note) if self._ai_note else "")))
+        _loc = getattr(self, "_ai_engine", "") == "local"
+        lv.addWidget(_QL("Red is removed, green is added. Accept to put this text in your email." + (("\n" + self._ai_note) if self._ai_note else "")
+                         + ("\nWritten offline by Gemma on this computer. Small models can slip, especially in Afrikaans: read it, or redo it with the online AI." if _loc else "")))
         tb = QTextBrowser()
         tb.setHtml("<div style='font-size:14px'>%s</div>" % _AH.diff_html(self._ai_text, new, _html.escape))
         lv.addWidget(tb, 1)
@@ -4535,10 +4573,20 @@ class MailCompose(_QD):
         ok.clicked.connect(d.accept)
         no.clicked.connect(d.reject)
         r.addStretch(1)
+        redo = None
+        if _loc and _AH.available():
+            redo = _QPB("Redo with online AI")
+            redo.setToolTip("Sends the text you typed to your AI provider (Claude) and shows its version instead.")
+            redo.clicked.connect(lambda: d.done(2))
+            r.addWidget(redo)
         r.addWidget(ok)
         r.addWidget(no)
         lv.addLayout(r)
-        if d.exec() == _QD.DialogCode.Accepted:
+        res = d.exec()
+        if res == 2:
+            self._ai_fix(self._ai_mode, force="online")
+            return
+        if res == _QD.DialogCode.Accepted:
             if self.body.pics:
                 self.status.setText("The email has pictures in the typed part, so the corrected text was not put in. Copy it from the review if you want it.")
                 return

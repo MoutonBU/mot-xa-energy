@@ -74,6 +74,13 @@ def run(mode, text):
     return out or text
 
 
+def run_local(mode, text):
+    """The same jobs with Gemma running on this computer (local_ai.py). Needs no key and no internet."""
+    import local_ai as LA
+    out = LA.chat(MODES[mode][1], text, max_tokens=min(2500, 400 + 3 * len(text)), temperature=0.2)
+    return out or text
+
+
 def fix_text(text):
     return run("fix", text)
 
