@@ -5,7 +5,7 @@ import shutil
 import threading
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout)
 
 import local_ai as LA
 import voice_input as VI
@@ -35,6 +35,19 @@ class ModelsDialog(QDialog):
             self._add("w:" + k, label, k)
         v.addSpacing(6)
         v.addWidget(self._head("Offline AI (Gemma): writes, corrects and translates without internet"))
+        self.gpu_note = self._note("")
+        v.addWidget(self.gpu_note)
+        gr = QHBoxLayout()
+        gr.addWidget(QLabel("Graphics card:"))
+        self.gpu_mode = QComboBox()
+        self.gpu_mode.addItem("Automatic (use it when it can)", "auto")
+        self.gpu_mode.addItem("Off (processor only)", "off")
+        self.gpu_mode.setCurrentIndex(0 if (self.S.get("local_gpu") or "auto") == "auto" else 1)
+        self.gpu_mode.currentIndexChanged.connect(self._gpu_changed)
+        gr.addWidget(self.gpu_mode)
+        gr.addStretch(1)
+        v.addLayout(gr)
+        self._add("e:gpu", "Graphics-card engine (Vulkan, about 50 MB): makes Gemma many times faster on NVIDIA, AMD and Intel cards", "gpu")
         for k, m in LA.MODELS.items():
             self._add("g:" + k, m[0], k)
         v.addStretch(1)
@@ -95,19 +108,38 @@ class ModelsDialog(QDialog):
             if VI._bundled(n):
                 return "included"
             return "downloaded" if VI._model_ok(os.path.join(VI._plain_dir(n), "model.bin")) else ""
+        if rid == "e:gpu":
+            return "downloaded" if LA.gpu_server_path() else ""
         return "downloaded" if LA.model_ready(key) and LA.server_path() else ""
 
     def _current(self, rid, key):
         if rid.startswith("w:"):
             return (self.S.get("voice_model") or "fast") == key
+        if rid == "e:gpu":
+            return True
         return (self.S.get("local_model") or LA.recommended()) == key
 
+    def _gpu_changed(self):
+        self.S["local_gpu"] = self.gpu_mode.currentData()
+        LA.GPU_MODE = self.gpu_mode.currentData()
+        LA.stop()
+        self.save()
+        self.refresh()
+
     def refresh(self):
+        gi = LA.gpu_info() if LA.gpu_server_path() else None
+        if gi:
+            self.gpu_note.setText("Graphics card found: %s, %.0f GB video memory. A 16 GB card runs the 26B model fully on the card; smaller models fit easily. "
+                                  "If a model is too big for the card, the rest runs on the processor." % (gi["name"], gi["total_mb"] / 1024))
+        elif LA.gpu_server_path():
+            self.gpu_note.setText("The graphics-card engine is installed but no graphics card was found, so the processor is used.")
+        else:
+            self.gpu_note.setText("Offline AI runs on the processor until the graphics-card engine below is downloaded. With a graphics card it is many times faster.")
         for rid, r in self.rows.items():
             have = self._have(rid, key := r["key"])
             busy = rid in self.busy
             cur = self._current(rid, key) and bool(have)
-            r["status"].setText({"included": "Included with the program. Ready.", "downloaded": "Downloaded. Ready."}.get(have, "Not downloaded yet.") + ("   In use now." if cur else ""))
+            r["status"].setText({"included": "Included with the program. Ready.", "downloaded": "Downloaded. Ready."}.get(have, "Not downloaded yet.") + ("   In use now." if cur and rid != "e:gpu" else ""))
             r["dl"].setVisible(not have and not busy)
             r["use"].setVisible(bool(have) and not cur and not busy)
             r["rm"].setVisible(have == "downloaded" and not busy)
@@ -130,9 +162,13 @@ class ModelsDialog(QDialog):
                 VI._model.pop(VI.MODELS[key][0], None)
             else:
                 LA.stop()
-                p = LA.model_path(key)
-                if os.path.isfile(p):
-                    os.remove(p)
+                if rid == "e:gpu":
+                    shutil.rmtree(os.path.join(LA.root(), "bin_gpu"), ignore_errors=True)
+                    LA._gpu.update(bad=False, info="unset")
+                else:
+                    p = LA.model_path(key)
+                    if os.path.isfile(p):
+                        os.remove(p)
         except Exception as e:
             QMessageBox.warning(self, "Remove", "Could not remove it: %s" % e)
         self.refresh()
@@ -148,6 +184,8 @@ class ModelsDialog(QDialog):
                 cb = lambda t, f: self.sig.prog.emit(rid, t, f)
                 if rid.startswith("w:"):
                     VI.download_model(VI.MODELS[key][0], cb)
+                elif rid == "e:gpu":
+                    LA.download_engine(cb, "gpu")
                 else:
                     LA.setup(key, cb)
                 err = ""
@@ -166,6 +204,8 @@ class ModelsDialog(QDialog):
         self.busy.pop(rid, None)
         if err:
             QMessageBox.warning(self, "Download", "The download did not finish: %s\n\nPress Download again to carry on where it stopped." % err)
+        elif rid == "e:gpu":
+            LA.gpu_info(refresh=True)
         elif rid.startswith("w:"):
             self.S["voice_model"] = self.rows[rid]["key"] if not self.S.get("voice_model") else self.S["voice_model"]
             self.save()

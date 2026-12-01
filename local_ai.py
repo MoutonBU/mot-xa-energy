@@ -18,6 +18,8 @@ MODELS = {
     "max": ("Gemma 4 31B (strongest, 18 GB, needs 32 GB RAM or a big graphics card)", "ggml-org/gemma-4-31B-it-GGUF", "gemma-4-31B-it-Q4_0.gguf", 17992313088),
     "ultra": ("Gemma 4 26B high quality (26.9 GB, needs 48 GB RAM)", "ggml-org/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-Q8_0.gguf", 26859860992),
 }
+GPU_MODE = "auto"                # "auto" = use the graphics card when its engine is installed and the card is found; "off" = processor only
+_gpu = {"bad": False, "info": "unset"}
 PREFERRED = ""                   # the model chosen in Menu > Models (set by the program from its settings)
 IDLE_STOP = 600                  # seconds without use before the engine is stopped to give the memory back
 
@@ -55,6 +57,9 @@ def ram_gb():
 
 def recommended():
     g = ram_gb()
+    gi = gpu_info()
+    if gi and gpu_usable() and gi["free_mb"] >= 14500:
+        return "strong"                                    # a 16 GB graphics card holds the 26B model
     return "strong" if g >= 23 else ("good" if g >= 7.5 else "light")
 
 
@@ -65,6 +70,56 @@ def model_path(key):
 def model_ready(key):
     p = model_path(key)
     return os.path.isfile(p) and os.path.getsize(p) >= MODELS[key][3] * 0.999
+
+
+def gpu_server_path():
+    exe = "llama-server.exe" if sys.platform == "win32" else "llama-server"
+    for dp, _dn, fn in os.walk(os.path.join(root(), "bin_gpu")):
+        if exe in fn:
+            return os.path.join(dp, exe)
+    return ""
+
+
+def gpu_usable():
+    return GPU_MODE != "off" and not _gpu["bad"] and bool(gpu_server_path())
+
+
+def gpu_info(refresh=False):
+    """The best graphics card the GPU engine can see: {'name', 'total_mb', 'free_mb'}, or None. (Asked from the engine itself, once.)"""
+    if _gpu["info"] != "unset" and not refresh:
+        return _gpu["info"]
+    info = None
+    sp = gpu_server_path()
+    if sp:
+        try:
+            kw = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "cwd": os.path.dirname(sp), "timeout": 60}
+            if sys.platform == "win32":
+                kw["creationflags"] = 0x08000000
+            out = subprocess.run([sp, "--list-devices"], **kw).stdout.decode("utf-8", "replace")
+            best = None
+            for ln in out.splitlines():
+                m = re.match(r"^\s*(\w+?\d*):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)", ln)
+                if m and not m.group(1).upper().startswith("CPU"):
+                    d = {"name": m.group(2), "total_mb": int(m.group(3)), "free_mb": int(m.group(4))}
+                    if best is None or d["total_mb"] > best["total_mb"]:
+                        best = d
+            info = best
+        except Exception:
+            info = None
+    _gpu["info"] = info
+    return info
+
+
+def _gpu_layers(key, attempt=0):
+    """How many layers to put on the graphics card for this model (0 = processor only). Everything when the model fits, else as many as fit."""
+    if not gpu_usable():
+        return 0
+    gi = gpu_info()
+    if not gi or attempt > 1:
+        return 0
+    need = MODELS[key][3] / 2 ** 20 + 700                    # the model, plus room for the working memory
+    n = 99 if gi["free_mb"] >= need else max(1, int(48 * max(0.0, gi["free_mb"] - 900) / (MODELS[key][3] / 2 ** 20)))
+    return n if attempt == 0 else max(1, n // 2 if n < 99 else 30)
 
 
 def server_path():
@@ -94,11 +149,13 @@ def _get(url, timeout=30):
 FALLBACK_TAG = "b11785"          # a release known to have the Windows build, used when GitHub's list cannot be read
 
 
-def _engine_url():
+def _engine_url(kind="cpu"):
     """The newest llama.cpp release that really has a build for this computer. ('releases/latest' on that project is not a build, so the list is searched.)"""
     import platform
     arm = platform.machine().lower() in ("arm64", "aarch64")
-    if sys.platform == "win32":
+    if kind == "gpu":
+        pats = [r"bin-win-vulkan-x64\.zip$"] if sys.platform == "win32" else [r"bin-ubuntu-vulkan-x64\.(zip|tar\.gz)$"]
+    elif sys.platform == "win32":
         pats = [r"bin-win-cpu-%s\.zip$" % ("arm64" if arm else "x64"), r"bin-win-avx2-x64\.zip$"]
     else:
         pats = [r"bin-ubuntu-x64\.(zip|tar\.gz)$"]
@@ -114,24 +171,30 @@ def _engine_url():
                         return u
     except Exception:
         pass
+    if kind == "gpu":
+        return "https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-win-vulkan-x64.zip" % (FALLBACK_TAG, FALLBACK_TAG) if sys.platform == "win32" else ""
     if sys.platform == "win32":
         return "https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-win-cpu-%s.zip" % (FALLBACK_TAG, FALLBACK_TAG, "arm64" if arm else "x64")
     return ""
 
 
-def download_engine(progress=None):
-    """llama.cpp's own Windows build (CPU), from its GitHub releases."""
-    if server_path():
+def download_engine(progress=None, kind="cpu"):
+    """llama.cpp's own Windows build from its GitHub releases: the processor build, or kind='gpu' for the Vulkan build (NVIDIA, AMD and Intel cards)."""
+    if (gpu_server_path() if kind == "gpu" else server_path()):
         return
-    url = _engine_url()
+    url = _engine_url(kind)
     if not url:
         raise RuntimeError("no Windows build of the engine was found on the llama.cpp release page")
-    tmp = os.path.join(root(), "engine.zip")
-    _fetch(url, tmp, 0, progress, "Downloading the AI engine")
+    tmp = os.path.join(root(), "engine_gpu.zip" if kind == "gpu" else "engine.zip")
+    _fetch(url, tmp, 0, progress, "Downloading the graphics-card engine" if kind == "gpu" else "Downloading the AI engine")
+    dest = os.path.join(root(), "bin_gpu" if kind == "gpu" else "bin")
+    os.makedirs(dest, exist_ok=True)
     with zipfile.ZipFile(tmp) as z:
-        z.extractall(os.path.join(root(), "bin"))
+        z.extractall(dest)
     os.remove(tmp)
-    sp = server_path()
+    if kind == "gpu":
+        _gpu.update(bad=False, info="unset")
+    sp = gpu_server_path() if kind == "gpu" else server_path()
     if sp and sys.platform != "win32":
         os.chmod(sp, 0o755)
     if not sp:
@@ -185,28 +248,36 @@ def stop():
                     pass
 
 
-def start(key=None):
+def start(key=None, _try=0):
     with _lock:
         key = key or installed()
         if not key:
             raise RuntimeError("the offline AI is not set up yet")
         p = _proc["p"]
-        if p and p.poll() is None and _proc["model"] == key:
+        if p and p.poll() is None and _proc["model"] == key and _proc.get("gpu", 0) == (1 if _gpu_layers(key, _try) else 0):
             _proc["used"] = time.time()
             return _proc["port"]
         stop()
         port = _free_port()
-        cmd = [server_path(), "-m", model_path(key), "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-t", str(max(2, (os.cpu_count() or 4) - 1)),
+        ngl = _gpu_layers(key, _try)
+        exe = gpu_server_path() if ngl else server_path()
+        cmd = [exe, "-m", model_path(key), "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-t", str(max(2, (os.cpu_count() or 4) - 1)),
                "-np", "1", "--no-webui", "--jinja", "--reasoning", "off"]
         if _proc.get("plain"):
             cmd = cmd[:-2]                                    # an older engine without the --reasoning switch
-        kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "cwd": os.path.dirname(server_path())}
+        if ngl:
+            cmd += ["-ngl", str(ngl)]                         # the graphics card does the work
+        kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "cwd": os.path.dirname(exe)}
         if sys.platform == "win32":
             kw["creationflags"] = 0x08000000                    # no black console window
-        _proc.update(p=subprocess.Popen(cmd, **kw), port=port, model=key, used=time.time())
+        _proc.update(p=subprocess.Popen(cmd, **kw), port=port, model=key, used=time.time(), gpu=1 if ngl else 0)
         t0 = time.time()
         while time.time() - t0 < 180:
             if _proc["p"].poll() is not None:
+                if ngl:                                       # the card could not take it: fewer layers on it, then the processor alone
+                    if _try >= 1:
+                        _gpu["bad"] = True
+                    return start(key, _try + 1)
                 if not _proc.get("plain") and time.time() - t0 < 10:
                     _proc["plain"] = True
                     return start(key)
@@ -218,6 +289,9 @@ def start(key=None):
                 time.sleep(0.7)
         else:
             stop()
+            if ngl:
+                _gpu["bad"] = True
+                return start(key, 2)
             raise RuntimeError("the offline AI engine took too long to start")
         threading.Thread(target=_idle_watch, daemon=True).start()
         return port

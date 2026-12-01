@@ -10067,7 +10067,8 @@ class MainWindow(QMainWindow):
             self.costing_page = None
         try:
             import local_ai as _la_
-            _la_.PREFERRED = SETTINGS.get("local_model") or ""          # the Gemma chosen in Menu > Models is the one that is used
+            _la_.PREFERRED = SETTINGS.get("local_model") or ""
+            _la_.GPU_MODE = SETTINGS.get("local_gpu") or "auto"          # the Gemma chosen in Menu > Models is the one that is used
         except Exception:
             pass
         try:                                             # the speech model is fetched quietly in the background, so Speak never waits for it
