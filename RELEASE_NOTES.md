@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.498
+Current version: 1.86.499
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Guide chat: speak to it, go anywhere, explain the program (1.86.499).** (1) A microphone button next to the message box: it starts Windows voice typing (Win + H) so you talk instead of typing; press Enter to send. (2) 'Take me to ...' now reaches every tab, sub-tab and menu command of the program (the same list Ctrl+K uses: 'take me to orders sent', 'open project documents', 'the register email account'); online, the AI can also pick the place from what you describe and take you there. (3) A new user can ask 'explain the program', 'I am new' or 'how do I use this': offline they get a full walk through (how a job runs, every tool in one line); online the AI writes a longer, step by step explanation from the help notes.
 - **Top-right credit button fully visible (1.86.498).** The corners of the header were too narrow for the zoom button plus the longer text, so the right end was cut off the window; both sides are wider now.
 - **Top-right AI button no longer cut off (1.86.497).** It grows to fit its text: 'Online AI · $0.51 left', or 'Online AI · set balance' until the balance from the Billing page is entered (the amount spent is in its tooltip).
 - **Top-right button shows the credit left (1.86.496).** Online mode > 'Balance now (see Billing)': type the balance from the Anthropic Billing page and the top-right button shows '$0.51 left', going down as the program spends. Typing a new balance starts the count again from it (it already includes earlier spending). Until a balance is entered the button says '$1.63 used - set balance'.

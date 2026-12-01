@@ -7,6 +7,9 @@ TOPICS = [
      "File > New project / Open project / Save project. The program also saves by itself (autosave) and keeps backups in your MCP_XA_Energy folder. File > Revisions lets you save a numbered revision, compare with one, or restore one. Recent projects are listed under File > Recent projects."),
     ("Update the program", "update version new latest download restart code_update upgrade",
      "File > Check for updates now, or click the red update button at the bottom. Most updates are quick (only the program code, about a minute). When a version also needs a new installer, the button says 'quick or full' and you choose: Full update (recommended, everything) or Quick update (the code only; the new part waits for a later full update). The program restarts by itself. File > Release notes lists what each version changed."),
+    ("Talk to the guide, go anywhere",
+     "guide chat microphone mic voice speak talk dictate take me to go to navigate explain new user how to use",
+     "In the corner guide: press the microphone button and talk (Windows voice typing), then Enter. Say 'take me to Costing', 'take me to orders sent' or 'open project documents' and it goes there. Ask 'explain the program' or 'I am new' for a full walk through of what each tool is for."),
     ("Restart the program", "restart close reopen hang frozen stuck slow",
      "File > Restart the program saves your work, closes and opens it again at the same place. If it is slow or stuck, restart first; your work is autosaved."),
     ("Report a bug", "bug problem report feedback request feature broken error crash log send",
@@ -157,3 +160,24 @@ def find(q, n=1, scored_out=False):
 
 def all_text():
     return "\n".join("- %s: %s" % (t, a) for t, kw, a in TOPICS)
+
+
+def overview():
+    """A walk through the whole program for somebody new: what each tool is for and how a job normally runs, built from the notes above (works offline)."""
+    out = ["Welcome to the MCP Practice Suite. It is one program for the whole job: mail, drawings, orders, costing and the council or estate checks.",
+           "", "HOW A JOB NORMALLY RUNS",
+           "1. Mail: an order or request arrives (the Mail tab reads your Gmail or other email).",
+           "2. Orders and Projects: it is listed under the client's house or stand; Projects is the board where you move it from To do to Done.",
+           "3. Drawing register: add the drawing PDFs, set the revision, and send the register to the client in one email.",
+           "4. Costing, Detail tool, Area schedule, Site and areas, Building lines, House placing, SDP Creator: the working tools for the drawings.",
+           "5. SANS (Light & Ventilation, Energy XA, Coverage & FAR) and Guidelines review: the compliance checks before the council submission.",
+           "6. Invoicing: bill the work when it is done.",
+           "", "THE TOOLS, ONE BY ONE"]
+    for title, _kw, ans in TOPICS:
+        first = ans.split(". ")[0].strip()[:210]
+        out.append("- %s: %s%s" % (title, first, "" if first.endswith(".") else "."))
+    out += ["", "TIPS", "- Press Ctrl+K and type what you want to do; it finds any tab or command.",
+            "- Say 'take me to Costing' (or any tool) in this chat and it goes there.",
+            "- Appearance > Colours changes the look; Simple view hides the advanced settings.",
+            "- File > Report a bug sends a report that Mouton can read; the program saves your work by itself."]
+    return "\n".join(out)

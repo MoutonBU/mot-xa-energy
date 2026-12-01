@@ -68,3 +68,47 @@ def go(win, tgt):
         return "Opening %s." % label
     except Exception as e:
         return "I could not open %s (%s)." % (label, e)
+
+
+_STOP = {"the", "a", "an", "my", "to", "of", "in", "on", "for", "and", "me", "please", "tool", "tab", "page", "screen", "section", "go", "open", "take", "show", "want", "i", "us"}
+
+
+def _words(s):
+    return [w for w in re.findall(r"[a-z0-9]{2,}", _norm(s)) if w not in _STOP]
+
+
+def dynamic(win, q):
+    """(label, function) of the tab, sub-tab or menu command that best fits the words ('the colours of the register', 'orders sent'), or None.
+    It reads the program's own list (the same one Ctrl+K searches), so every tab and command can be reached, also ones added later."""
+    raw = q.strip()
+    m = _VERB.match(raw)
+    if not m:
+        return None
+    body = _words(raw[m.end():])
+    if not body or len(body) > 6:
+        return None
+    try:
+        cmds = win.command_list()
+    except Exception:
+        return None
+    best = None
+    for label, fn, _sc in cmds:
+        lw = set(_words(label))
+        if not lw:
+            continue
+        hit = [w for w in body if w in lw or any(len(w) > 3 and len(x) > 3 and (w.startswith(x[:5]) or x.startswith(w[:5])) for x in lw)]
+        if len(hit) < len(body):
+            continue
+        score = (len(hit), -len(lw))
+        if best is None or score > best[0]:
+            best = (score, label.replace("\u203A", ">").replace("  ", " "), fn)
+    return (best[1], best[2]) if best else None
+
+
+def go_dynamic(found):
+    label, fn = found
+    try:
+        fn()
+        return "Taking you to %s." % label.replace("Go to >", "").strip()
+    except Exception as e:
+        return "I could not open %s (%s)." % (label, e)

@@ -109,5 +109,12 @@ def chat_system(topics_text):
             "and suggest asking Mouton. Do not invent buttons.\n\nHELP NOTES:\n" + topics_text)
 
 
-def ask(question, history, topics_text):
-    return _mod().ai_request(question, max_tokens=500, system=chat_system(topics_text), history=history, model=_fast_model(), effort=_effort()).strip()
+def ask(question, history, topics_text, long=False, destinations=""):
+    sysm = chat_system(topics_text)
+    if destinations:
+        sysm += ("\n\nPLACES THE USER CAN BE TAKEN TO (exact names):\n" + destinations +
+                 "\nIf the user asks to go to, open or see one of these places, put [[go: exact name]] on the last line of your reply (one place only) and say in one short sentence where you are taking them.")
+    if long:
+        sysm += ("\n\nThe user is new and asked for an explanation. Give a comprehensive, well organised walk through of what the tool or program is for, how a job normally runs "
+                 "from start to finish, and each relevant tool with the exact tab, button or menu to click. Short numbered steps, plain language, nothing invented.")
+    return _mod().ai_request(question, max_tokens=1600 if long else 500, system=sysm, history=history, model=_fast_model(), effort=_effort()).strip()

@@ -13,6 +13,9 @@ import help_kb
 import help_nav
 import help_topics
 
+_EXPLAIN = re.compile(r"\b(explain|overview|tour|walk ?through|get(?:ting)? started|i.?m new|new user|new here|teach me|first time|beginner|how (?:do|does|to|can) (?:i |it |this |we )?(?:use|work)|what (?:is|does|do) (?:this|the|it)|what can (?:i|it|this) do|show me how|how it works|uitleg|verduidelik)\b", re.I)
+_GENERAL = re.compile(r"\b(program|suite|software|app|application|everything|whole|all|this|it|tools?|uitleg)\b", re.I)
+
 SUGGEST = ("Take me to Costing", "Send an email later", "Change the colours", "Translate to Afrikaans")
 
 
@@ -85,7 +88,12 @@ class HelpPanel(QFrame):
         self.inp.returnPressed.connect(lambda: self.ask(self.inp.text()))
         go = QPushButton("Ask")
         go.clicked.connect(lambda: self.ask(self.inp.text()))
+        self.mic = QPushButton("\U0001F3A4")
+        self.mic.setFixedWidth(40)
+        self.mic.setToolTip("Speak instead of typing: press it, then talk (Windows voice typing, English or Afrikaans as set in Windows). It types into the box; press Enter to send.")
+        self.mic.clicked.connect(self._mic)
         row.addWidget(self.inp, 1)
+        row.addWidget(self.mic)
         row.addWidget(go)
         v.addLayout(row)
         self.hist = []
@@ -94,6 +102,24 @@ class HelpPanel(QFrame):
         self.busy = None
         self._mode_look()
         self.clear()
+
+    def _mic(self):
+        """Windows voice typing (Win + H) into the message box: it uses the computer's own microphone and speech recognition, so nothing extra is installed."""
+        self.inp.setFocus()
+        if sys.platform != "win32":
+            self.inp.setPlaceholderText("Voice typing is built into Windows (Win + H); it is not available here.")
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            VK_LWIN, VK_H, UP = 0x5B, 0x48, 0x0002
+            u.keybd_event(VK_LWIN, 0, 0, 0)
+            u.keybd_event(VK_H, 0, 0, 0)
+            u.keybd_event(VK_H, 0, UP, 0)
+            u.keybd_event(VK_LWIN, 0, UP, 0)
+            self.inp.setPlaceholderText("Listening... speak now, then press Enter")
+        except Exception:
+            self.inp.setPlaceholderText("Press Win + H on the keyboard to talk, then Enter")
 
     # ---- light or dark, like the rest of the program
     def _dark(self):
@@ -260,8 +286,16 @@ class HelpPanel(QFrame):
         if self._writing(q, a):
             return
         tgt = help_nav.resolve(q)                           # 'take me to ...': go there
+        dyn = help_nav.dynamic(self._win(), q)              # any tab, sub-tab or menu command of the program
+        if dyn and (not tgt or len(dyn[0].split(">")[-1].split()) >= 2 and len(help_nav._words(q)) >= 2):
+            a.setText(help_nav.go_dynamic(dyn))             # a more exact place than the tool's name ('orders sent', 'register email account')
+            return
         if tgt:
             a.setText(help_nav.go(self._win(), tgt))
+            return
+        long_ = bool(_EXPLAIN.search(q))
+        if long_ and not self.online() and _GENERAL.search(q):
+            a.setText(help_topics.overview())               # a new user, offline: the whole walk through from the built-in notes
             return
         if not self.online():
             r = self._offline_answer(q)
@@ -281,13 +315,30 @@ class HelpPanel(QFrame):
 
         def work():
             try:
-                self.br.got.emit(a, ai_helper.ask(q, hist, "\n".join(ctx)), True)
+                dest = ""
+                try:
+                    dest = "\n".join("- " + l_.replace("\u203A", ">") for l_, _f, _s in self._win().command_list())[:6000]
+                except Exception:
+                    pass
+                txt = ai_helper.ask(q, hist, "\n".join(ctx), long=long_, destinations=dest)
+                self.br.got.emit(a, txt, True)
             except Exception as e:
                 fb = self._offline_answer(q)
                 self.br.got.emit(a, ("I could not reach the AI (%s).%s" % (e, ("\n\nFrom the built-in notes:\n" + fb) if fb else "")), False)
         threading.Thread(target=work, daemon=True).start()
 
     def _reply(self, label, text, ok):
+        m_ = re.search(r"\[\[go:\s*(.+?)\]\]", text or "")
+        if m_:                                              # the AI chose a place: take the user there
+            text = re.sub(r"\s*\[\[go:.*?\]\]\s*", "", text).strip()
+            try:
+                want = m_.group(1).strip().lower()
+                for l_, fn_, _s in self._win().command_list():
+                    if l_.replace("\u203A", ">").strip().lower() == want:
+                        fn_()
+                        break
+            except Exception:
+                pass
         label.setText(text)
         if self.busy is label:
             self.busy = None
