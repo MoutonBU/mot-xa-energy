@@ -705,11 +705,7 @@ def deliver(S, m, bcc_me=False, thread_id="", progress=None):
         if thread_id and k == "gmail":
             if progress:
                 progress(1.0, "Keeping it in the conversation")                           # a reply belongs to the conversation: it stays in the inbox (Gmail files what you send under Sent only)
-            try:
-                for t_ in {thread_id, info.get("threadId") or thread_id}:
-                    mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
-            except Exception:
-                pass
+            keep_in_inbox(S, [t_ for t_ in (thread_id, info.get("threadId")) if t_], info.get("id", ""))
         return
     c = {x: S.get(x, "") for x in ("smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass")}
     rc = [a for hdr in ("To", "Cc") for a in addresses(m[hdr] or "")] + ([me] if bcc_me and me else [])
@@ -723,6 +719,59 @@ def deliver(S, m, bcc_me=False, thread_id="", progress=None):
             mail_imap.append_sent(S, m, also_inbox=bool(thread_id))
         except Exception:
             pass
+
+
+def _mail_diag(text):
+    try:
+        import sys as _s
+        m_ = _s.modules.get("mot_xa_energy") or _s.modules.get("__main__")
+        m_.diag_log("Mail: " + text)
+    except Exception:
+        pass
+
+
+def keep_in_inbox(S, tids, sent_id=""):
+    """A reply sent from the program keeps its conversation in the Inbox. Gmail files a sent message under Sent only, and it attaches the reply to the
+    conversation a moment AFTER it accepted it, so the Inbox label is put on the whole conversation now, and checked again after 3 and 10 seconds
+    (repaired when a message, the reply included, is still without it). Every step is written to the diagnostics log."""
+    import mail_oauth
+    tids = list(dict.fromkeys(t for t in tids if t))
+    if not tids:
+        return
+
+    def check(when):
+        for t_ in tids:
+            try:
+                th = mail_oauth.gmail_call(S, "GET", "threads/%s" % t_, {"format": "minimal"})
+                msgs = th.get("messages") or []
+                miss = [m.get("id") for m in msgs if "INBOX" not in (m.get("labelIds") or []) and "TRASH" not in (m.get("labelIds") or [])]
+                has_sent = any(m.get("id") == sent_id for m in msgs) if sent_id else True
+                if miss or not has_sent:
+                    mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
+                    _mail_diag("reply %s: conversation %s put back in the Inbox at %s (%d of %d messages were without it%s)" % (
+                        sent_id, t_, when, len(miss), len(msgs), "" if has_sent else "; the reply was not in it yet"))
+                    if not has_sent:
+                        return False
+                elif when == "send":
+                    _mail_diag("reply %s: conversation %s is in the Inbox (%d messages)" % (sent_id, t_, len(msgs)))
+            except Exception as e:
+                _mail_diag("reply %s: keeping conversation %s in the Inbox failed at %s: %s" % (sent_id, t_, when, e))
+                return False
+        return True
+
+    try:
+        mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % tids[0], body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
+    except Exception as e:
+        _mail_diag("reply %s: first Inbox label on %s failed: %s" % (sent_id, tids[0], e))
+    check("send")
+
+    def later():
+        import time as _t
+        for wait_, name_ in ((3, "3 s"), (7, "10 s")):
+            _t.sleep(wait_)
+            check(name_)
+    import threading as _th
+    _th.Thread(target=later, daemon=True).start()
 
 
 def smtp_send(c, msg, progress=None):

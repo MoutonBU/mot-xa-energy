@@ -8723,6 +8723,8 @@ class MailPage(_QW):
         self._topen.pop(self.cur, None)
         if self.label == "SENT" or self.label == "INBOX":
             self.load_list(reset=False, quiet=True)
+            from PySide6.QtCore import QTimer as _QT                   # once more after Gmail has filed the reply (the Inbox label is checked again then)
+            _QT.singleShot(11500, lambda: (self.label in ("SENT", "INBOX") and not self.query) and self.load_list(reset=False, quiet=True))
 
 
 # ================================================================================================ Projects: a live board shared with a team
