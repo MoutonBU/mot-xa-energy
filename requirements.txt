@@ -10,3 +10,5 @@ pyinstaller
 ezdxf
 matplotlib
 openpyxl
+faster-whisper
+sounddevice

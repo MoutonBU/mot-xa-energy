@@ -90,8 +90,10 @@ class HelpPanel(QFrame):
         go.clicked.connect(lambda: self.ask(self.inp.text()))
         self.mic = QPushButton("\U0001F3A4")
         self.mic.setFixedWidth(40)
-        self.mic.setToolTip("Speak instead of typing: press it, then talk (Windows voice typing, English or Afrikaans as set in Windows). It types into the box; press Enter to send.")
+        self.mic.setToolTip("Speak instead of typing: press it, then talk. Whisper (an AI that runs on this computer) writes what you say and sends it when you pause. The first time it downloads its speech model. Right-click for the model, the language (English / Afrikaans) and other choices.")
         self.mic.clicked.connect(self._mic)
+        self.mic.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.mic.customContextMenuRequested.connect(self._mic_menu)
         row.addWidget(self.inp, 1)
         row.addWidget(self.mic)
         row.addWidget(go)
@@ -103,8 +105,90 @@ class HelpPanel(QFrame):
         self._mode_look()
         self.clear()
 
+    def _set(self):
+        try:
+            return _mod().SETTINGS
+        except Exception:
+            return {}
+
+    def _voice(self):
+        if getattr(self, "_vc", None) is None:
+            import voice_input as vi
+            st = self._set()
+            self._vc = vi.Voice(self, st.get("voice_model") or "good", st.get("voice_lang") or "")
+            self._vc.state.connect(lambda t: self.inp.setPlaceholderText(t or "Ask, or say: take me to Costing..."))
+            self._vc.text.connect(self._heard)
+            self._vc.failed.connect(lambda why: self.inp.setPlaceholderText("Voice input: " + why))
+        return self._vc
+
+    def _heard(self, t):
+        self.inp.setText(t)
+        self.inp.setPlaceholderText("Ask, or say: take me to Costing...")
+        if self._set().get("voice_autosend", True):
+            self.ask(t)
+
     def _mic(self):
-        """Windows voice typing (Win + H) into the message box: it uses the computer's own microphone and speech recognition, so nothing extra is installed."""
+        """Whisper (runs on this computer) listens and types for you. If Whisper is not usable, falls back to Windows voice typing."""
+        self.inp.setFocus()
+        if self._set().get("voice_engine") != "windows":
+            try:
+                import voice_input as vi
+                ok, why = vi.available()
+            except Exception as e:
+                ok, why = False, str(e)
+            if ok:
+                vc = self._voice()
+                if vc.listening:
+                    vc.stop()
+                else:
+                    vc.size, vc.lang = self._set().get("voice_model") or "good", self._set().get("voice_lang") or ""
+                    vc.start()
+                return
+            self.inp.setPlaceholderText("Whisper is not available (%s); using Windows voice typing" % why)
+        self._mic_windows()
+
+    def _mic_menu(self, pos):
+        from PySide6.QtGui import QActionGroup
+        from PySide6.QtWidgets import QMenu
+        import voice_input as vi
+        st = self._set()
+        m = QMenu(self)
+        grp = QActionGroup(m)
+        for k, (_sz, label) in vi.MODELS.items():
+            a = m.addAction(label)
+            a.setCheckable(True)
+            a.setChecked((st.get("voice_model") or "good") == k and st.get("voice_engine") != "windows")
+            grp.addAction(a)
+            a.triggered.connect(lambda _=False, k=k: self._voice_set(voice_model=k, voice_engine="whisper"))
+        m.addSeparator()
+        grp2 = QActionGroup(m)
+        for k, label in vi.LANGS.items():
+            a = m.addAction("Language: " + label)
+            a.setCheckable(True)
+            a.setChecked((st.get("voice_lang") or "") == k)
+            grp2.addAction(a)
+            a.triggered.connect(lambda _=False, k=k: self._voice_set(voice_lang=k))
+        m.addSeparator()
+        a = m.addAction("Send automatically when I stop talking")
+        a.setCheckable(True)
+        a.setChecked(bool(st.get("voice_autosend", True)))
+        a.triggered.connect(lambda c: self._voice_set(voice_autosend=bool(c)))
+        a = m.addAction("Use Windows voice typing instead")
+        a.setCheckable(True)
+        a.setChecked(st.get("voice_engine") == "windows")
+        a.triggered.connect(lambda c: self._voice_set(voice_engine="windows" if c else "whisper"))
+        m.exec(self.mic.mapToGlobal(pos))
+
+    def _voice_set(self, **kw):
+        st = self._set()
+        st.update(kw)
+        try:
+            _mod().save_settings()
+        except Exception:
+            pass
+
+    def _mic_windows(self):
+        """Windows voice typing (Win + H) into the message box."""
         self.inp.setFocus()
         if sys.platform != "win32":
             self.inp.setPlaceholderText("Voice typing is built into Windows (Win + H); it is not available here.")

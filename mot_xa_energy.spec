@@ -6,7 +6,7 @@ try:
     datas += collect_data_files("ezdxf")
 except Exception:
     pass
-for pkg in ("ifcopenshell", "rapidocr_onnxruntime", "onnxruntime", "shapely", "fitz", "pymupdf"):
+for pkg in ("faster_whisper", "ctranslate2", "sounddevice", "_sounddevice_data", "av", "tokenizers", "ifcopenshell", "rapidocr_onnxruntime", "onnxruntime", "shapely", "fitz", "pymupdf"):
     try:
         d, b, h = collect_all(pkg)
         skip = lambda t: any(x in str(t[0]).replace("\\", "/").split("/") + str(t[1]).replace("\\", "/").split("/") for x in ("tests", "sample_data", "testing"))
