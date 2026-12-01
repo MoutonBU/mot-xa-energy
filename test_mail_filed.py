@@ -35,7 +35,7 @@ def call(S, method, path, params=None, body=None, **k):
             ids = ["recent_unfiled", "old_unfiled", "filed_sent"]
             assert "-has:userlabels" in q
         else:
-            ids = ["filed_old_inbox", "filed_mid", "filed_new_inbox", "old_unread"]
+            ids = ["filed_old_inbox", "filed_mid", "filed_new_inbox", "old_unread", "old_plain", "old_star"]
         return {"threads": [{"id": i} for i in ids]}
     if path == "messages/batchModify":
         mods["batch"] = body
@@ -55,7 +55,12 @@ def batch(S, paths, timeout=60):
 for k in THREADS.values():
     for i, m in enumerate(k["messages"]):  # ids
         m["id"] = k["id"] + str(i)
-THREADS["old_unread"] = th("old_unread", [(["INBOX", "Label_1", "UNREAD"], 90)])
+THREADS["old_unread"] = th("old_unread", [(["INBOX", "Label_1", "UNREAD"], 200)])
+THREADS["old_plain"] = th("old_plain", [(["INBOX", "CATEGORY_PERSONAL"], 150), (["SENT", "INBOX"], 149)])
+THREADS["old_star"] = th("old_star", [(["INBOX", "STARRED"], 150)])
+for _k in ("old_plain", "old_star"):
+    for _i, _m in enumerate(THREADS[_k]["messages"]):
+        _m["id"] = _k + str(_i)
 THREADS["old_unread"]["messages"][0]["id"] = "old_unread0"
 
 
@@ -81,5 +86,5 @@ assert set(mods) == {"recent_unfiled"}, mods                  # filed and old co
 mods.clear()
 o = stub()
 P._unfile_old(o)
-assert set(mods) == {"batch"} and mods["batch"] == {"ids": ["filed_old_inbox0", "filed_old_inbox1"], "removeLabelIds": ["INBOX"]}, mods
+assert set(mods) == {"batch"} and mods["batch"] == {"ids": ["filed_old_inbox0", "filed_old_inbox1", "old_unread0", "old_plain0", "old_plain1"], "removeLabelIds": ["INBOX"]}, mods
 print("ok filed")

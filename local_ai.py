@@ -86,24 +86,39 @@ def _get(url, timeout=30):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "MCP-Practice-Suite"}), timeout=timeout)
 
 
+FALLBACK_TAG = "b11785"          # a release known to have the Windows build, used when GitHub's list cannot be read
+
+
+def _engine_url():
+    """The newest llama.cpp release that really has a build for this computer. ('releases/latest' on that project is not a build, so the list is searched.)"""
+    import platform
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    if sys.platform == "win32":
+        pats = [r"bin-win-cpu-%s\.zip$" % ("arm64" if arm else "x64"), r"bin-win-avx2-x64\.zip$"]
+    else:
+        pats = [r"bin-ubuntu-x64\.(zip|tar\.gz)$"]
+    try:
+        rels = json.load(_get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"))
+        for rel in rels:
+            if rel.get("draft") or rel.get("prerelease"):
+                continue
+            names = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+            for p in pats:
+                for n, u in names.items():
+                    if n.startswith("llama-") and re.search(p, n):
+                        return u
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        return "https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-win-cpu-%s.zip" % (FALLBACK_TAG, FALLBACK_TAG, "arm64" if arm else "x64")
+    return ""
+
+
 def download_engine(progress=None):
     """llama.cpp's own Windows build (CPU), from its GitHub releases."""
     if server_path():
         return
-    rel = json.load(_get("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"))
-    names = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-    if sys.platform == "win32":
-        pats = [r"bin-win-cpu-x64\.zip$", r"bin-win-avx2-x64\.zip$", r"bin-win-noavx-x64\.zip$"]
-    else:
-        pats = [r"bin-ubuntu-x64\.(zip|tar\.gz)$"]
-    url = ""
-    for p in pats:
-        for n, u in names.items():
-            if re.search(p, n):
-                url = u
-                break
-        if url:
-            break
+    url = _engine_url()
     if not url:
         raise RuntimeError("no Windows build of the engine was found on the llama.cpp release page")
     tmp = os.path.join(root(), "engine.zip")
