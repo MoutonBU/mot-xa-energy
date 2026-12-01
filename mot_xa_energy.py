@@ -10067,7 +10067,7 @@ class MainWindow(QMainWindow):
             self.costing_page = None
         try:                                             # the speech model is fetched quietly in the background, so Speak never waits for it
             import voice_input as _vi_
-            QTimer.singleShot(25000, lambda: _vi_.prefetch(_vi_.MODELS.get(SETTINGS.get("voice_model") or "good", _vi_.MODELS["good"])[0]))
+            QTimer.singleShot(25000, lambda: _vi_.prefetch(_vi_.MODELS.get(SETTINGS.get("voice_model") or "fast", _vi_.MODELS["fast"])[0]))
         except Exception:
             pass
         try:

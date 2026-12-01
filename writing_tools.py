@@ -11,6 +11,7 @@ class WritingTools(QObject):
     _ai_done = Signal()
     _draft_done = Signal()
     _tok = Signal(str)
+    _refine_sig = Signal()
 
     def __init__(self, owner, S, save, get_text, set_text, status, insert_text=None, get_to=None, set_to=None, get_subject=None, set_subject=None, has_pics=None, edit=None):
         """owner: the window the dialogs belong to; S: the settings dict; save(): saves them.
@@ -40,6 +41,7 @@ class WritingTools(QObject):
             self.vbar = None
         self._vc = None
         self._tok.connect(self._on_tok)
+        self._refine_sig.connect(self._refine_done)
         self.prewarm()
 
     def edit(self):
@@ -50,7 +52,7 @@ class WritingTools(QObject):
         """The speech model and Gemma are made ready while the window opens, so nothing waits after you have spoken."""
         try:
             import voice_input as vi
-            vi.prefetch(vi.MODELS.get(self.S.get("voice_model") or "good", vi.MODELS["good"])[0])
+            vi.prefetch(vi.MODELS.get(self.S.get("voice_model") or "fast", vi.MODELS["fast"])[0])
         except Exception:
             pass
         try:
@@ -64,7 +66,7 @@ class WritingTools(QObject):
     def _voice_obj(self):
         if self._vc is None:
             import voice_input as vi
-            self._vc = vi.Voice(self.owner, self.S.get("voice_model") or "good", self.S.get("voice_lang") or "")
+            self._vc = vi.Voice(self.owner, self.S.get("voice_model") or "fast", self.S.get("voice_lang") or "")
             self._vc.state.connect(lambda t: self.status(t) if t else None)
             self._vc.partial.connect(lambda t: self.status("Hearing: " + t[-120:]) if self._vc.listening else None)
             self._vc.text.connect(self._voice_text)
@@ -85,7 +87,7 @@ class WritingTools(QObject):
         if vc.listening:
             vc.stop()
         else:
-            vc.size, vc.lang = self.S.get("voice_model") or "good", self.S.get("voice_lang") or ""
+            vc.size, vc.lang = self.S.get("voice_model") or "fast", self.S.get("voice_lang") or ""
             vc.start()
 
     def _voice_text(self, t):
@@ -93,12 +95,63 @@ class WritingTools(QObject):
         if _AH.is_instruction(t):
             self._voice_draft(t)
         elif self.insert_text:
+            ed = self.edit()
+            p0 = len(ed.toPlainText()) if ed is not None else None
+            c0 = ed.textCursor().position() if ed is not None else None
             self.insert_text(t + " ")
             self.status("Typed what you said.")
+            if ed is not None and c0 is not None:
+                self._refine(t, c0)
         else:
             cur = self.get_text().rstrip()
             self.set_text((cur + " " if cur else "") + t)
             self.status("Typed what you said.")
+
+    def _refine(self, said, pos):
+        """What you said is typed at once, exactly as heard. Gemma (when it is already running on this computer) then tidies the spelling and grammar of just those words."""
+        import local_ai as LA
+        import ai_helper as _AH
+        try:
+            if self.S.get("voice_refine", True) is False or not LA.installed() or self.S.get("writer", "auto") == "online":
+                return
+            p = LA._proc["p"]
+            if not p or p.poll() is not None:
+                LA.prewarm()                                      # not awake yet: this one stays as heard, the next ones are polished
+                return
+        except Exception:
+            return
+        box = {}
+
+        def work():
+            try:
+                box["out"] = _AH.run_local("fix", said)
+            except Exception:
+                box["out"] = ""
+            self._refine_box = (box, said, pos)
+            self._refine_sig.emit()
+        _th.Thread(target=work, daemon=True).start()
+
+    def _refine_done(self):
+        box, said, pos = getattr(self, "_refine_box", ({}, "", 0))
+        new = (box.get("out") or "").strip()
+        ed = self.edit()
+        if not new or ed is None or new == said.strip() or not (0.5 * len(said) <= len(new) <= 1.8 * len(said) + 10):
+            return
+        t = ed.toPlainText()
+        if t[pos:pos + len(said)] != said:
+            return                                                # you have changed that part since: leave it alone
+        from PySide6.QtGui import QTextCursor
+        c = ed.textCursor()
+        keep = c.position()
+        c.setPosition(pos)
+        c.setPosition(pos + len(said), QTextCursor.MoveMode.KeepAnchor)
+        c.insertText(new)
+        delta = len(new) - len(said)
+        if keep >= pos + len(said):
+            c2 = ed.textCursor()
+            c2.setPosition(keep + delta)
+            ed.setTextCursor(c2)
+        self.status("Tidied by Gemma.")
 
     def _engine_for_draft(self):
         import ai_helper as _AH

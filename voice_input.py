@@ -10,7 +10,9 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
 RATE = 16000
-MODELS = {"fast": ("base", "Fast (about 150 MB)"), "good": ("small", "Accurate (about 480 MB)"), "best": ("medium", "Most accurate, slower (about 1.5 GB)")}
+STATUS = {"text": "", "busy": False}                 # what the speech model is doing now (downloading, loading), so the screen never just says "working"
+SIZES = {"tiny": 75, "base": 145, "small": 484, "medium": 1530}      # download sizes in MB
+MODELS = {"fast": ("base", "Fast, recommended (about 150 MB)"), "good": ("small", "Accurate (about 480 MB)"), "best": ("medium", "Most accurate, slower (about 1.5 GB)")}
 LANGS = {"": "Auto-detect", "en": "English", "af": "Afrikaans"}
 # helps Whisper spell the words of this program and of the trade
 HINT = "Architecture office in South Africa: erf, SANS 10400, building line, council submission, site development plan, costing, orders, drawing register, ArchiCAD, DXF, Projects, Inbox."
@@ -73,10 +75,29 @@ def _download(size, progress=None):
     from huggingface_hub import snapshot_download
     d = _plain_dir(size)
     os.makedirs(d, exist_ok=True)
-    if progress:
-        progress("Getting the speech model (one time)...")
-    snapshot_download("Systran/faster-whisper-" + size, local_dir=d,
-                      allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
+    total = SIZES.get(size, 500) * 1024 * 1024
+    stop = threading.Event()
+
+    def poll():
+        while not stop.is_set():
+            got = 0
+            for root, _dirs, files in os.walk(d):
+                for f in files:
+                    try:
+                        got += os.path.getsize(os.path.join(root, f))
+                    except Exception:
+                        pass
+            t = "Downloading the speech model (one time only): %d%%" % min(99, int(got * 100 / total))
+            STATUS["text"] = t
+            if progress:
+                progress(t)
+            stop.wait(0.6)
+    threading.Thread(target=poll, daemon=True).start()
+    try:
+        snapshot_download("Systran/faster-whisper-" + size, local_dir=d,
+                          allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
+    finally:
+        stop.set()
     if not _model_ok(os.path.join(d, "model.bin")):
         raise RuntimeError("The speech model did not download completely. Check the internet connection and press Speak again.")
 
@@ -124,6 +145,9 @@ def load(size, progress=None):
         if progress:
             progress("Getting the speech model (first time only)...")
         def make():
+            STATUS["text"] = "Loading the speech model..."
+            if progress:
+                progress(STATUS["text"])
             return WhisperModel(_plain_dir(size), device="cpu", compute_type="int8", cpu_threads=max(2, min(8, os.cpu_count() or 4)))
         if not model_cached(size):
             _wipe(size)
@@ -137,6 +161,7 @@ def load(size, progress=None):
             _download(size, progress)
             m = make()
         _model[size] = m
+        STATUS["text"] = ""
         return m
 
 
@@ -160,7 +185,7 @@ class Voice(QObject):
     MAXSEC = 90
     THRESH = 0.012
 
-    def __init__(self, parent=None, size="good", lang=""):
+    def __init__(self, parent=None, size="fast", lang=""):
         super().__init__(parent)
         self.size, self.lang = size, lang
         self.listening = False
@@ -170,9 +195,10 @@ class Voice(QObject):
         self._quiet_since = None
         self._t0 = 0.0
         self._busy_partial = False
+        self._working = False
 
     def _name(self):
-        return MODELS.get(self.size, MODELS["good"])[0]
+        return MODELS.get(self.size, MODELS["fast"])[0]
 
     def start(self, device_ok=None):
         if self.listening:
@@ -204,9 +230,17 @@ class Voice(QObject):
         self.listening = True
         self.active.emit(True)
         self.state.emit("Listening... talk now (it stops when you pause, or press the microphone again)")
-        if self.size not in _model:
-            warm_thread = threading.Thread(target=lambda: _safe_load(self._name()), daemon=True)
-            warm_thread.start()
+        if self._name() not in _model:
+            threading.Thread(target=lambda: _safe_load(self._name()), daemon=True).start()
+            threading.Thread(target=self._ticker, daemon=True).start()
+
+    def _ticker(self):
+        """While the speech model is still being downloaded or loaded, the status line says so (and how far it is), instead of a silent wait."""
+        while self._name() not in _model and (self.listening or self._working):
+            t = STATUS.get("text")
+            if t:
+                self.state.emit(("Still listening... " if self.listening else "") + t + (" - your words will appear when it is ready" if not self.listening else ""))
+            time.sleep(0.5)
 
     def feed(self, x):
         """One block of microphone audio (float32, 16 kHz). Tracks the level, spots the pause, starts the live words."""
@@ -279,7 +313,11 @@ class Voice(QObject):
             self.state.emit("")
             self.failed.emit("I did not hear anything. Check that the right microphone is selected in Windows.")
             return
-        self.state.emit("Working out what you said...")
+        self._working = True
+        if self._name() in _model:
+            self.state.emit("Working out what you said...")
+        else:
+            threading.Thread(target=self._ticker, daemon=True).start()
         threading.Thread(target=self._work, args=(audio,), daemon=True).start()
 
     def _work(self, audio):
@@ -293,9 +331,11 @@ class Voice(QObject):
             else:
                 t = transcribe(audio, self._name(), self.lang, progress=lambda s: self.state.emit(s))
         except Exception as e:
+            self._working = False
             self.state.emit("")
             self.failed.emit("speech to text failed (%s)" % e)
             return
+        self._working = False
         self.state.emit("")
         if t:
             self.text.emit(t)

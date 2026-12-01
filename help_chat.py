@@ -122,7 +122,7 @@ class HelpPanel(QFrame):
         if getattr(self, "_vc", None) is None:
             import voice_input as vi
             st = self._set()
-            self._vc = vi.Voice(self, st.get("voice_model") or "good", st.get("voice_lang") or "")
+            self._vc = vi.Voice(self, st.get("voice_model") or "fast", st.get("voice_lang") or "")
             self._vc.state.connect(lambda t: self.inp.setPlaceholderText(t or "Ask, or say: take me to Costing..."))
             self._vc.text.connect(self._heard)
             self._vc.partial.connect(lambda t: self.inp.setText(t) if self._vc.listening else None)
@@ -156,7 +156,7 @@ class HelpPanel(QFrame):
                 if vc.listening:
                     vc.stop()
                 else:
-                    vc.size, vc.lang = self._set().get("voice_model") or "good", self._set().get("voice_lang") or ""
+                    vc.size, vc.lang = self._set().get("voice_model") or "fast", self._set().get("voice_lang") or ""
                     vc.start()
                 return
             self.inp.setPlaceholderText("Whisper is not available (%s); using Windows voice typing" % why)
@@ -172,7 +172,7 @@ class HelpPanel(QFrame):
         for k, (_sz, label) in vi.MODELS.items():
             a = m.addAction(label)
             a.setCheckable(True)
-            a.setChecked((st.get("voice_model") or "good") == k and st.get("voice_engine") != "windows")
+            a.setChecked((st.get("voice_model") or "fast") == k and st.get("voice_engine") != "windows")
             grp.addAction(a)
             a.triggered.connect(lambda _=False, k=k: self._voice_set(voice_model=k, voice_engine="whisper"))
         m.addSeparator()
@@ -255,7 +255,7 @@ class HelpPanel(QFrame):
         try:
             if self._set().get("voice_engine") != "windows":
                 import voice_input as vi
-                vi.warm(vi.MODELS.get(self._set().get("voice_model") or "good", vi.MODELS["good"])[0])
+                vi.warm(vi.MODELS.get(self._set().get("voice_model") or "fast", vi.MODELS["fast"])[0])
         except Exception:
             pass
 
