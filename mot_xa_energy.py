@@ -14994,6 +14994,39 @@ class MainWindow(QMainWindow):
             grid.addWidget(QLabel(lab), i, 0)
             grid.addWidget(w, i, 1)
         lay.addLayout(grid)
+        kb = QHBoxLayout()
+        get_key = QPushButton("Get my key at Anthropic...")
+        get_key.setToolTip("Opens your Anthropic account (console.anthropic.com > API keys) in the browser. Sign in with the Claude account that pays for this, press Create Key, copy it, "
+                           "then come back and press 'Paste key'. (Anthropic has no 'sign in and connect' for programs: a key is the only way.)")
+        paste_key = QPushButton("Paste key")
+        paste_key.setToolTip("Puts the key you just copied into the box above")
+        bill = QPushButton("Billing / credit...")
+        bill.setToolTip("Opens your Anthropic billing page: add credit and see the real balance")
+
+        def _open(u):
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl(u))
+
+        def _paste():
+            t_ = (QApplication.clipboard().text() or "").strip().split()
+            t_ = t_[0] if t_ else ""
+            if not t_:
+                QMessageBox.information(dlg, "Paste key", "Nothing is copied yet. Press 'Get my key at Anthropic...', create a key, copy it, then press this again.")
+                return
+            if prov.currentText().startswith("Claude") and not t_.startswith("sk-ant-"):
+                QMessageBox.warning(dlg, "Paste key", "That does not look like an Anthropic key (they start with sk-ant-). It was not pasted.")
+                return
+            key.setText(t_)
+            on.setChecked(True)
+        get_key.clicked.connect(lambda: _open("https://console.anthropic.com/settings/keys" if prov.currentText().startswith("Claude") else "https://platform.openai.com/api-keys"))
+        bill.clicked.connect(lambda: _open("https://console.anthropic.com/settings/billing" if prov.currentText().startswith("Claude") else "https://platform.openai.com/settings/organization/billing/overview"))
+        paste_key.clicked.connect(_paste)
+        kb.addWidget(get_key)
+        kb.addWidget(paste_key)
+        kb.addWidget(bill)
+        kb.addStretch(1)
+        lay.addLayout(kb)
         sm = QComboBox()
         for mid, lab, pi, po in MODEL_CHOICES:
             sm.addItem("%s  ($%.2f in / $%.2f out per million)" % (lab, pi, po), mid)
