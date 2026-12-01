@@ -41,11 +41,28 @@ _model = {}
 _lock = threading.Lock()
 
 
+def _model_ok(p):
+    """A model file that is really there and not a half download (the smallest model is about 70 MB)."""
+    try:
+        return os.path.isfile(p) and os.path.getsize(p) > 20 * 1024 * 1024
+    except Exception:
+        return False
+
+
+def _wipe(size):
+    """Removes a broken or half-downloaded copy of the model so that it is fetched again."""
+    import shutil
+    try:
+        shutil.rmtree(os.path.join(model_dir(), "models--Systran--faster-whisper-" + size), ignore_errors=True)
+    except Exception:
+        pass
+
+
 def model_cached(size):
     """True when this Whisper model is already on the computer (so starting it needs no download)."""
     try:
         d = os.path.join(model_dir(), "models--Systran--faster-whisper-" + size, "snapshots")
-        return os.path.isdir(d) and any(os.path.isfile(os.path.join(d, x, "model.bin")) for x in os.listdir(d))
+        return os.path.isdir(d) and any(_model_ok(os.path.join(d, x, "model.bin")) for x in os.listdir(d))
     except Exception:
         return False
 
@@ -71,7 +88,17 @@ def load(size, progress=None):
         from faster_whisper import WhisperModel
         if progress:
             progress("Getting the speech model (first time only)...")
-        m = WhisperModel(size, device="cpu", compute_type="int8", download_root=model_dir(), cpu_threads=max(2, (os.cpu_count() or 4) // 2))
+        def make():
+            return WhisperModel(size, device="cpu", compute_type="int8", download_root=model_dir(), cpu_threads=max(2, (os.cpu_count() or 4) // 2))
+        if not model_cached(size):
+            _wipe(size)                                      # nothing usable on disk: start clean
+        try:
+            m = make()
+        except Exception:
+            if progress:
+                progress("The speech model was damaged. Getting it again (one time)...")
+            _wipe(size)
+            m = make()
         _model[size] = m
         return m
 
