@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.499
+Current version: 1.86.500
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Projects: full building templates on the fly (1.86.500).** 'From template' now has: House (basement to roof), Apartment building (2 to 4 storeys), Alterations and additions, Granny flat, Townhouse complex and Commercial fit-out, besides the old four. Templates with a dots sign ask for the project name and tick boxes (basement, first and second floor, roof plan, lift, number of storeys, on-site stage, completion). Every level becomes its own group with its own to-dos: floor plan, door and window tags, electrical layout, hot and cold water layout, drainage, ceiling and lighting, finishes, sections, fire routes, plus extras for basement, ground floor and roof; then stairs and shafts, fire, services, site plan, engineer, council, construction information, site and completion. The whole project is made in three requests, so it appears in seconds. Edit the lists in board_templates.py.
 - **Guide chat: speak to it, go anywhere, explain the program (1.86.499).** (1) A microphone button next to the message box: it starts Windows voice typing (Win + H) so you talk instead of typing; press Enter to send. (2) 'Take me to ...' now reaches every tab, sub-tab and menu command of the program (the same list Ctrl+K uses: 'take me to orders sent', 'open project documents', 'the register email account'); online, the AI can also pick the place from what you describe and take you there. (3) A new user can ask 'explain the program', 'I am new' or 'how do I use this': offline they get a full walk through (how a job runs, every tool in one line); online the AI writes a longer, step by step explanation from the help notes.
 - **Top-right credit button fully visible (1.86.498).** The corners of the header were too narrow for the zoom button plus the longer text, so the right end was cut off the window; both sides are wider now.
 - **Top-right AI button no longer cut off (1.86.497).** It grows to fit its text: 'Online AI · $0.51 left', or 'Online AI · set balance' until the balance from the Billing page is entered (the amount spent is in its tooltip).

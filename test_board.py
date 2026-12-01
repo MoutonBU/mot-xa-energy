@@ -53,6 +53,15 @@ class H(BaseHTTPRequestHandler):
         em = self._who()
         if not em:
             return self._send(401, {"message": "no"})
+        if u.path == "/rest/v1/board_projects" and isinstance(b, list):
+            out = []
+            for x in b:
+                r = dict(x, id=str(uuid.uuid4()), deleted=False, created_at=now(), updated_at=now(), created_by=em, updated_by=em)
+                r.setdefault("status", "todo")
+                r.setdefault("priority", "normal")
+                DB["projects"].append(r)
+                out.append(r)
+            return self._send(201, out)
         if u.path == "/rest/v1/board_projects":
             r = dict(b, id=str(uuid.uuid4()), deleted=False, created_at=now(), updated_at=now(), created_by=em, updated_by=em)
             r.setdefault("status", "todo")
@@ -336,6 +345,15 @@ assert wait(lambda: len(pa.rows) >= n0 + 1 + 2 + 6, 8), len(pa.rows) - n0
 root = next(r for r in pa.rows.values() if r.get("title") == "Today job")
 tp = [r for r in pa.rows.values() if not r.get("parent_id") and r.get("owner") == "a@x.com" and r.get("title") not in ("Late job", "Today job", "Fire job", "Lodge plans for Erf 14243")]
 print("ok15", len(pa.rows) - n0)
+import board_templates as _bt
+n1 = len(pa.rows)
+pa.from_template("Apartment building (2 to 4 storeys)", {"storeys": 4, "basement": True, "lift": True}, "Tower test")
+_g = _bt.groups("Apartment building (2 to 4 storeys)", {"storeys": 4, "basement": True, "lift": True})
+_want = 1 + len(_g) + sum(len(x[1]) for x in _g)
+assert wait(lambda: len(pa.rows) >= n1 + _want, 10), (len(pa.rows) - n1, _want)
+assert any(r.get("title") == "Hot and cold water layout" for r in pa.rows.values())
+assert any(r.get("title") == "Third floor" and r.get("is_group") for r in pa.rows.values())
+print("ok16", _want)
 
 # a picture of it
 if os.environ.get("BOARD_SHOT"):

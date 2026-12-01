@@ -9583,6 +9583,19 @@ class BoardAPI:
         r = self._rest("POST", "board_projects", dict(fields), extra={"Prefer": "return=representation"})
         return (r or [None])[0]
 
+    def add_many(self, rows):
+        """Many rows in one request; falls back to one by one if the server refuses a list."""
+        rows = [dict(r) for r in rows]
+        if not rows:
+            return []
+        try:
+            r = self._rest("POST", "board_projects", rows, extra={"Prefer": "return=representation"})
+            if isinstance(r, list) and len(r) == len(rows):
+                return r
+        except Exception:
+            pass
+        return [self.add(x) for x in rows]
+
     def change(self, pid, fields):
         r = self._rest("PATCH", "board_projects", dict(fields), {"id": "eq." + pid}, {"Prefer": "return=representation"})
         return (r or [None])[0]
@@ -11205,31 +11218,83 @@ class BoardPage(QWidget):
 
     # ---- templates
     def template_menu(self):
+        import board_templates as bt
         m = QMenu(self)
-        for name in B_TEMPLATES:
-            m.addAction(name).triggered.connect(lambda _=False, n=name: self.from_template(n))
+        for t in bt.TEMPLATES:
+            act = m.addAction(t["name"] + ("  \u2026" if t["options"] else ""))
+            if t["about"]:
+                act.setToolTip(t["about"])
+            act.triggered.connect(lambda _=False, n=t["name"]: self.from_template(n))
+        m.setToolTipsVisible(True)
         m.exec(self.tpl_btn.mapToGlobal(self.tpl_btn.rect().bottomLeft()))
 
-    def from_template(self, name):
+    def _template_dialog(self, t):
+        """Name plus the tick boxes of a template. Returns (name, options) or None."""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLineEdit, QCheckBox, QSpinBox, QDialogButtonBox, QLabel, QHBoxLayout
+        d = QDialog(self)
+        d.setWindowTitle("New project: " + t["name"])
+        lay = QVBoxLayout(d)
+        if t["about"]:
+            lay.addWidget(QLabel(t["about"]))
+        ed = QLineEdit()
+        ed.setPlaceholderText("Name of the project (client or erf)")
+        lay.addWidget(ed)
+        w = {}
+        for key, label, default in t["options"]:
+            if isinstance(default, bool):
+                c = QCheckBox(label)
+                c.setChecked(default)
+                lay.addWidget(c)
+                w[key] = c
+            else:
+                row = QHBoxLayout()
+                row.addWidget(QLabel(label))
+                sp = QSpinBox()
+                sp.setRange(2, 4)
+                sp.setValue(int(default))
+                row.addWidget(sp)
+                row.addStretch(1)
+                lay.addLayout(row)
+                w[key] = sp
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        self._tpl_dlg = d
+        if not d.exec() or not ed.text().strip():
+            return None
+        return ed.text().strip(), {k: (x.isChecked() if isinstance(x, QCheckBox) else x.value()) for k, x in w.items()}
+
+    def from_template(self, name, options=None, title=None):
+        import board_templates as bt
         from PySide6.QtWidgets import QInputDialog
-        spec = B_TEMPLATES.get(name)
-        if not spec:
+        t = bt.BY_NAME.get(name)
+        if not t:
             return
-        t, ok = QInputDialog.getText(self, "New project from a template", "Name of the project (for example the client or erf):")
-        if not ok or not t.strip():
-            return
+        if title is None:
+            if t["options"]:
+                r = self._template_dialog(t)
+                if not r:
+                    return
+                title, options = r
+            else:
+                title, ok = QInputDialog.getText(self, "New project from a template", "Name of the project (for example the client or erf):")
+                if not ok or not title.strip():
+                    return
+        spec = bt.groups(name, options)
+        t = title
         me = self.api.me()
 
         def build():
-            made = []
             p = self.api.add({"title": t.strip()[:140], "status": "todo", "priority": "normal", "owner": me or None, "pos": _btime.time()})
-            made.append(p)
-            for gi, (gt, todos) in enumerate(spec):
-                g = self.api.add({"title": gt, "status": "todo", "priority": "normal", "parent_id": p["id"], "is_group": True, "pos": _btime.time() + gi})
-                made.append(g)
+            base = _btime.time()
+            gs = self.api.add_many([{"title": gt, "status": "todo", "priority": "normal", "parent_id": p["id"], "is_group": True, "pos": base + gi}
+                                    for gi, (gt, _td) in enumerate(spec)])
+            rows = []
+            for g, (_gt, todos) in zip(gs, spec):
                 for ti, td in enumerate(todos):
-                    made.append(self.api.add({"title": td, "status": "todo", "priority": "normal", "parent_id": g["id"], "pos": _btime.time() + ti}))
-            return made
+                    rows.append({"title": td, "status": "todo", "priority": "normal", "parent_id": g["id"], "is_group": False, "pos": base + ti})
+            return [p] + list(gs) + self.api.add_many(rows)
 
         def done(res, err):
             if err:
