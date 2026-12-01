@@ -2073,6 +2073,23 @@ class SendDialog(QDialog):
         f.addRow("Subject", self.sub)
         v.addLayout(f)
         self.body = PicPasteEdit(body)
+        wr_ = QHBoxLayout()
+        wr_.addStretch(1)
+        self.wt_status = QLabel("")
+        self.wt_status.setWordWrap(True)
+        self.wt_status.setStyleSheet("color: gray;")
+        from writing_tools import WritingTools
+        M_ = page._M()
+        self.wt = WritingTools(self, M_.SETTINGS, M_.save_settings, self.body.toPlainText, self.body.setPlainText, self.wt_status.setText,
+                               insert_text=self.body.insertPlainText, get_to=lambda: self.to.text(), set_to=lambda t: self.to.setText(t),
+                               get_subject=lambda: self.sub.text(), set_subject=lambda t: self.sub.setText(t),
+                               has_pics=lambda: bool(getattr(page, "mail_pics", None)), edit=self.body)
+        wr_.addWidget(self.wt.ai_btn)
+        wr_.addWidget(self.wt.mic_btn)
+        v.addLayout(wr_)
+        if self.wt.vbar is not None:
+            v.addWidget(self.wt.vbar)
+        v.addWidget(self.wt_status)
         v.addWidget(self.body, 3)
         if not hasattr(page, "mail_pics"):
             page.mail_pics = []
@@ -6964,13 +6981,17 @@ class MailMixin:
                          "cc": ", ".join(cc), "to_only": ", ".join(to), "emails": n,
                          "files": [os.path.basename(p) for fl in parts for p in fl], "designed": bool(dlg.design_chk.isChecked() or getattr(self, "mail_pics", None))}
         self.count.setText("Sending %d email%s..." % (n, "s" if n > 1 else ""))
-        self.setEnabled(False)
+        self._lock(True)
+        self._send_progress(1, "Getting the email ready...")
 
         def work():
             done = 0
             try:
                 for m in msgs:
-                    deliver(S, m, bcc_me and done == 0)
+                    def cb(frac, label="Sending", _d=done):
+                        self.send_prog.emit(int(max(1, min(99, ((_d + max(0.0, min(1.0, frac))) / n) * 100))),
+                                            "%s%s" % ((("Email %d of %d: " % (_d + 1, n)) if n > 1 else ""), label))
+                    deliver(S, m, bcc_me and done == 0, progress=cb)
                     done += 1
                 self.mail_done.emit(True, "")
             except Exception as e:
@@ -6998,9 +7019,25 @@ class MailMixin:
             except Exception:
                 pass
 
+    def _send_progress(self, pct, text):
+        b = self.send_bar
+        b.show()
+        b.setStyleSheet("QProgressBar{border:1px solid #555;border-radius:6px;text-align:center;font-weight:700;}QProgressBar::chunk{background:#c0182c;border-radius:5px;}")
+        b.setValue(pct)
+        b.setFormat("%s  %d%%" % (text, pct))
+
     def _mail_finished(self, ok, err):
-        self.setEnabled(True)
+        self._lock(False)
         s = getattr(self, "_sending", None)
+        b = self.send_bar
+        b.show()
+        if ok and s:
+            b.setStyleSheet("QProgressBar{border:1px solid #555;border-radius:6px;text-align:center;font-weight:700;}QProgressBar::chunk{background:#2e9e5b;border-radius:5px;}")
+            b.setValue(100)
+            b.setFormat("\u2713 Sent to %s" % s["to"])
+        else:
+            b.setStyleSheet("QProgressBar{border:1px solid #555;border-radius:6px;text-align:center;font-weight:700;}QProgressBar::chunk{background:#b8860b;border-radius:5px;}")
+            b.setFormat("Not sent")
         if not ok or not s:
             self.count.setText("Not sent")
             QMessageBox.warning(self, "Drawing register", "The email was not sent: %s\n\nCheck the account (Email account...) and the addresses." % err)

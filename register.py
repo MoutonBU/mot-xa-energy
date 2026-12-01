@@ -10,7 +10,7 @@ import time
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QStackedWidget, QCheckBox, QGridLayout, QMenu, QTabWidget, QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 STATUSES = ["For information", "For comment", "For approval", "For council submission", "For tender", "For construction", "As built", "Superseded"]
 KEYS = ("on", "no", "title", "about", "size", "scale", "rev", "rdate", "pdfdate", "by", "comment", "status", "file")
@@ -566,6 +566,7 @@ def _empty_register(name=""):
 
 class RegisterPage(LogMixin, MailMixin, QWidget):
     mail_done = Signal(bool, str)
+    send_prog = Signal(int, str)
     inbox_done = Signal(object, str)
     gmail_signed = Signal(bool, str)
     is_costing = True
@@ -840,6 +841,17 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         self.mail.setMinimumHeight(150)
         self._mail_setting, self._mail_manual = False, False
         self.mail.textChanged.connect(self._mail_edited)
+        from writing_tools import WritingTools
+        self.wt_status = QLabel("")
+        self.wt_status.setWordWrap(True)
+        self.wt_status.setStyleSheet("color: gray;")
+        self.wt = WritingTools(self, self._M().SETTINGS, self._M().save_settings, self._wt_get, self._wt_set, self.wt_status.setText,
+                               get_to=lambda: (self.info.get("email") or ""), set_to=self._wt_set_to, edit=self.mail, has_pics=lambda: bool(getattr(self, "mail_pics", None)))
+        head.addWidget(self.wt.ai_btn)
+        head.addWidget(self.wt.mic_btn)
+        if self.wt.vbar is not None:
+            v.addWidget(self.wt.vbar)
+        v.addWidget(self.wt_status)
         v.addWidget(self.mail, 1)
         self.mail_pics = []
         self.mail_strip = PicStrip(self.mail_pics, lambda: [r.get("path") for g in getattr(self, "groups", []) for r in g.get("rows", []) if r.get("path")], self)
@@ -957,12 +969,20 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         wl = QVBoxLayout(wrap)
         wl.setContentsMargins(0, 0, 0, 0)
         wl.addWidget(sc, 1)
+        self._send_scroll = sc
+        self.send_bar = QProgressBar()
+        self.send_bar.setRange(0, 100)
+        self.send_bar.setMinimumHeight(26)
+        self.send_bar.setTextVisible(True)
+        self.send_bar.hide()
+        wl.addWidget(self.send_bar)
         wl.addLayout(nav)                      # Back / Next stay in view at the bottom
         self.sub.addTab(wrap, "Drawings")
         self.orders_page = None                 # set by orders_tool.OrdersPage: the orders live in a tool of their own
         self.order_pages = (self.build_log("Order"), self.build_log("Change"))
         self.sub.addTab(self.build_history(), "Sent and revisions")
         self.mail_done.connect(self._mail_finished)
+        self.send_prog.connect(self._send_progress)
         self.add_group("Main house", quiet=True)
         self._columns()
         self.refresh()
@@ -972,6 +992,22 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             self._mail_manual = True
             if hasattr(self, "stale_lbl"):
                 self.stale_lbl.show()
+
+    def _wt_get(self):
+        return self._mail_parts()[1]
+
+    def _wt_set(self, body):
+        subj, _ = self._mail_parts()
+        self.mail.setPlainText((("Subject: " + subj + "\n\n") if subj else "") + body)
+
+    def _wt_set_to(self, addr):
+        self.f["email"].setText(addr)
+        self.info["email"] = addr
+        self._info_edited()
+
+    def _lock(self, on):
+        """While an email is on its way the page cannot be changed, but the progress bar stays clear."""
+        self._send_scroll.setEnabled(not on)
 
     def rewrite_mail(self):
         self._mail_manual = False

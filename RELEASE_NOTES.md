@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.513
+Current version: 1.86.514
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Drawing register: Writing help, Speak and a send progress bar (1.86.514).** Step 3 (Check and send) and the send window now have the same Writing menu (spelling, grammar, translate, shorter, friendlier...) and Speak button as the Mail tool. Select part of the text first and only that part is rewritten. While the email is sent a progress bar shows how far it is and turns green with 'Sent to ...' when done.
 - **Fix: 'speech model was damaged' (1.86.513).** The Whisper speech model is now downloaded as ordinary files in its own folder (no cache links, which Windows could not open) and checked for completeness. A damaged copy is replaced automatically.
 - **Fix: Whisper 'Unable to open file model.bin' (1.86.512).** A half-downloaded or empty speech model is now recognised, removed and downloaded again automatically the next time you press Speak, instead of failing every time.
 - **Fix: Drawing register tab visible again; Total areas is step 5 of Coverage and FAR (1.86.511).** In 1.86.510 the new Total areas page was added as a tab of its own, which moved the tab numbers of the program by one: the Drawing register tab ended up hidden and the Total areas tab could not be found. It is now the fifth step of the Coverage and FAR tool ('5  Total areas for the drawing'), and every tab is back where it was.
