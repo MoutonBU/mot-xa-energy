@@ -3365,6 +3365,10 @@ class _MailRow(_QSID):
 
     WLAB, WWHO, GAP = 150, 190, 6
 
+    def _tick(self, r):
+        """The round tick on the far left of an Inbox row: Done, which files the conversation under its label."""
+        return QRect(r.left() + 3, r.top() + 12, 20, 20)
+
     def _blocks(self, r):
         """(the label block, the sender block) of a row."""
         xl = r.left() + 92
@@ -3386,6 +3390,9 @@ class _MailRow(_QSID):
             r, pos = self._local(opt, ev.pos())
             lb, wb = self._blocks(r)
             labs = idx.data(ROLE_LABI) or []
+            if self.page.label == "INBOX" and self._tick(r).adjusted(-2, -4, 2, 4).contains(pos):
+                QToolTip.showText(ev.globalPos(), "Done: file this conversation under its label and take it out of the Inbox", view)
+                return True
             if labs and lb.contains(pos):
                 QToolTip.showText(ev.globalPos(), "\n".join(f for _i, f in labs) + "\n(click to open this label)", view)
                 return True
@@ -3464,6 +3471,14 @@ class _MailRow(_QSID):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(who_bg)
         p.drawRoundedRect(wb, 11, 11)
+        if self.page.label == "INBOX":
+            tk = self._tick(r)
+            gc = QColor("#1fa855") if hov else QColor(c["mute"])
+            p.setPen(QPen(gc, 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(tk)
+            p.drawLine(tk.left() + 5, tk.center().y(), tk.left() + 9, tk.center().y() + 4)
+            p.drawLine(tk.left() + 9, tk.center().y() + 4, tk.left() + 15, tk.center().y() - 4)
         checked = bool(idx.data(ROLE_CHECK))
         p.setPen(c["pen_mute"])
         p.setBrush(c["red"] if checked else Qt.BrushStyle.NoBrush)
@@ -3515,6 +3530,11 @@ class _MailRow(_QSID):
                 pos = pos.__class__(int((pos.x() - rr.left()) / z), int((pos.y() - rr.top()) / z))
             else:
                 cb, st = self._cols(rr)
+            rl_ = QRect(0, 0, int(rr.width() / z), int(rr.height() / z)) if z != 1.0 else rr
+            if self.page.label == "INBOX" and self._tick(rl_).adjusted(-2, -4, 2, 4).contains(pos):
+                tid_ = idx.data(ROLE_THREAD)
+                self.page.done_threads(self.page.checked_ids() if idx.data(ROLE_CHECK) else [tid_], at=QCursor.pos())
+                return True
             if cb.adjusted(-4, -4, 4, 4).contains(pos):
                 model.setData(idx, not bool(idx.data(ROLE_CHECK)), ROLE_CHECK)
                 self.page.update_bulk()
@@ -5877,7 +5897,7 @@ class MailPage(_QW):
         self.refresh_btn = _QPB("Refresh")
         self.refresh_btn.clicked.connect(lambda: self._force_refresh())
         self.bulk = []
-        for txt, fn in (("Archive", lambda: self.act("archive")), ("Delete", lambda: self.act("trash")), ("Mark as read", lambda: self.act("read")), ("Mark as unread", lambda: self.act("unread"))):
+        for txt, fn in (("\u2713 Done", lambda: self.done_threads(self.checked_ids(), at=QCursor.pos())), ("Archive", lambda: self.act("archive")), ("Delete", lambda: self.act("trash")), ("Mark as read", lambda: self.act("read")), ("Mark as unread", lambda: self.act("unread"))):
             b = _QPB(txt)
             b.clicked.connect(fn)
             b.setVisible(False)
@@ -7199,6 +7219,77 @@ class MailPage(_QW):
         user = {l for _n, _i, l, _f in mail_label_tree(self.labels)}
         return [self.lcol[i] for i in (ids or []) if i in user and self.lcol.get(i, MAIL_NOCOL) != MAIL_NOCOL]   # a label with no colour of its own shows nothing: no grey box on mail nobody sorted
 
+    def _mark_done(self, tids):
+        """Remembers when a conversation was filed with Done (or moved out of the Inbox), so the Inbox check does not bring it back until something NEW arrives in it."""
+        d = self.G.setdefault("mail_done", {})
+        now = int(_time.time() * 1000)
+        for t in tids:
+            d[t] = now
+        if len(d) > 4000:
+            for k in sorted(d, key=d.get)[:len(d) - 3000]:
+                d.pop(k, None)
+        try:
+            self.get_M().save_settings()
+        except Exception:
+            pass
+
+    def done_threads(self, tids, at=None):
+        """Done: each conversation goes under the label(s) it already has and out of the Inbox. One with no label asks which label."""
+        tids = [t for t in dict.fromkeys(tids) if t]
+        if not tids:
+            return
+        user = {l: f for _n, _i, l, f in mail_label_tree(self.labels)}
+        rows = {r["id"]: r for r in self.rows}
+        have = [t for t in tids if any(l in user for l in (rows.get(t) or {}).get("labels") or [])]
+        none = [t for t in tids if t not in have]
+        if have:
+            nm = sorted({user[l].split("/")[-1] for t in have for l in (rows.get(t) or {}).get("labels") or [] if l in user})
+            self.modify(have, remove=["INBOX"], cb=lambda: (self._drop_removed(have) if self.label == "INBOX" else None,
+                                                             self.say("Done: moved to %s" % (", ".join(nm[:3]) + (" ..." if len(nm) > 3 else "")))))
+        if none:
+            self.say("Choose the label for %s" % ("this conversation" if len(none) == 1 else "these conversations"))
+            self.pick_label(none, set(), move=True, at=at)
+
+    def _recent_sweep(self):
+        """Every few minutes: conversations of the last 3 days you wrote in that are no longer in the Inbox (Gmail files a sent reply under Sent only) and in which somebody wrote back
+        or you carry on a conversation, go back in the Inbox, with their labels, until you press Done. One you filed with Done stays filed unless something newer arrived in it."""
+        if self.S.get("imap_host") or not self.S.get("gmail_modify"):
+            return
+        now = _time.time()
+        if now - getattr(self, "_rs_at", 0) < 300:
+            return
+        self._rs_at = now
+        S = self.S
+        done = dict(self.G.get("mail_done") or {})
+        TABS = ("CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS")
+
+        def work():
+            n = 0
+            j = self.mo.gmail_call(S, "GET", "threads", {"q": "in:sent -in:inbox -in:trash -in:spam newer_than:3d", "maxResults": 30}) or {}
+            for t in j.get("threads", []) or []:
+                try:
+                    th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
+                    ms = [m for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or [])]
+                    if not any("SENT" in (m.get("labelIds") or []) for m in ms) or not any("SENT" not in (m.get("labelIds") or []) and "DRAFT" not in (m.get("labelIds") or []) for m in ms):
+                        continue                                            # not a conversation: only you wrote
+                    newest = max(int(m.get("internalDate") or 0) for m in ms)
+                    dts = done.get(t["id"])
+                    if dts and newest <= dts + 8000:
+                        continue                                            # you filed it with Done and nothing newer came
+                    self.mo.gmail_call(S, "POST", "threads/%s/modify" % t["id"], body={"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": list(TABS)})
+                    n += 1
+                except Exception as e:
+                    if "limit" in str(e).lower():
+                        break
+            return n
+
+        def fin(res, err):
+            if res:
+                self._diag("Mail: %d ongoing conversation(s) put back in the Inbox" % res)
+                self._lcache.clear()
+                self.load_list(reset=False, quiet=True)
+        self.run(work, fin)
+
     def _row_menu(self, pos):
         it = self.list.itemAt(pos)
         if it is None:
@@ -7214,6 +7305,9 @@ class MailPage(_QW):
         a_unr = m.addAction("Mark as unread")
         a_star = m.addAction("Star / unstar")
         m.addSeparator()
+        a_done = m.addAction("\u2713  Done: move to its label") if self.label == "INBOX" else None
+        if a_done is not None:
+            m.addSeparator()
         a_lab = m.addAction("Label as...")                              # a small searchable list, not a menu of every label
         a_mov = m.addAction("Move to...")
         acts, mvacts, a_new, a_inb, a_spam = {}, {}, object(), object(), object()
@@ -7226,6 +7320,9 @@ class MailPage(_QW):
         a_del = m.addAction("Delete")
         act = m.exec(self.list.viewport().mapToGlobal(pos))
         if act is None:
+            return
+        if a_done is not None and act is a_done:
+            self.done_threads(ids, at=self.list.viewport().mapToGlobal(pos))
             return
         if act is a_lab:
             self.pick_label(ids, have, move=False, at=self.list.viewport().mapToGlobal(pos))
@@ -7762,6 +7859,7 @@ class MailPage(_QW):
                 self._primary_sweep()
                 self._unfile_old(auto=True)
                 self._repair_inbox(auto=True)
+                self._recent_sweep()
             self._disk_soon()
             if len(self._lcache) > 400:
                 self._lcache.pop(next(iter(self._lcache)))
@@ -8300,6 +8398,8 @@ class MailPage(_QW):
                         self.run(lambda lid_=lid_, nm_=nm_, hx_=hx_: self.mo.gmail_call(self.S, "PUT", "labels/" + lid_, body={"id": lid_, "name": nm_, "color": {"backgroundColor": hx_, "textColor": mail_text_on(hx_)}}), lambda r_, e_: None)
         except Exception:
             pass
+        if "INBOX" in remove and not trash:
+            self._mark_done(tids)
         self._local_apply(tids, add, remove, trash)                 # instant: the screen does not wait for Gmail
         if cb:
             cb()

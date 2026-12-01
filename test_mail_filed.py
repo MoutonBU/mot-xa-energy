@@ -88,3 +88,41 @@ o = stub()
 P._unfile_old(o)
 assert set(mods) == {"batch"} and mods["batch"] == {"ids": ["filed_old_inbox0", "filed_old_inbox1", "old_unread0", "old_plain0", "old_plain1"], "removeLabelIds": ["INBOX"]}, mods
 print("ok filed")
+
+# ---- ongoing conversations stay in the Inbox until Done
+THREADS["c_new"] = th("c_new", [(["INBOX", "SENT"], 0.5), (["SENT"], 0.2)])
+THREADS["c_new"]["messages"][0]["labelIds"] = ["Label_1"]                       # the client wrote, now only a label (a reply filed it away); then you replied
+THREADS["c_only_me"] = th("c_only_me", [(["SENT"], 0.2)])
+THREADS["c_done"] = th("c_done", [(["Label_1", "SENT"], 0.3), (["Label_1"], 0.9)])
+for _k in ("c_new", "c_only_me", "c_done"):
+    for _i, _m in enumerate(THREADS[_k]["messages"]):
+        _m["id"] = _k + str(_i)
+_old_call = call
+
+
+def call2(S, method, path, params=None, body=None, **k):
+    if path == "threads" and "newer_than:3d" in params["q"]:
+        return {"threads": [{"id": "c_new"}, {"id": "c_only_me"}, {"id": "c_done"}]}
+    return _old_call(S, method, path, params, body, **k)
+
+
+mods.clear()
+o = stub()
+o.mo = types.SimpleNamespace(gmail_call=call2)
+o.G["mail_done"] = {"c_done": int(NOW * 1000)}
+P._recent_sweep(o)
+assert set(mods) == {"c_new"} and "INBOX" in mods["c_new"]["addLabelIds"], mods    # a conversation: back in the Inbox; only you wrote: not; filed with Done and nothing newer: stays filed
+print("ok ongoing")
+
+# ---- the Done tick
+o = stub()
+o.labels = [{"id": "Label_1", "name": "Blue Hills extension 120", "type": "user"}]
+o.rows = [{"id": "t1", "labels": ["INBOX", "Label_1"]}, {"id": "t2", "labels": ["INBOX"]}]
+o.label = "INBOX"
+got = {}
+o.modify = lambda tids, add=(), remove=(), **k: got.update(tids=list(tids), remove=list(remove))
+o._drop_removed = lambda ids: None
+o.pick_label = lambda ids, have, move, at=None: got.update(asked=list(ids), move=move)
+P.done_threads(o, ["t1", "t2"])
+assert got["tids"] == ["t1"] and got["remove"] == ["INBOX"] and got["asked"] == ["t2"] and got["move"], got
+print("ok done")

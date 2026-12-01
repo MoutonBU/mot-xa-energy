@@ -5677,7 +5677,7 @@ def cov_scenario(st, name, blocks, with_roofs, park=None):
 
 
 def cov_scenarios(st):
-    """Every calculation the tab shows: each block alone, all the blocks, and the buildings and carports together (one table, each with its own total and a grand total)."""
+    """Every calculation the tab shows: each block alone, all the blocks, and all the blocks (with one extra coverage line for the carports; the plain total of the areas is on the Total areas tab)."""
     blocks = [dict(b, name=(b.get("name") or "").strip() or f"Block {i}") for i, b in enumerate(st.get("blocks", []), 1)]
     on = [b for b in blocks if b.get("on", True)]
     out = []
@@ -5686,9 +5686,7 @@ def cov_scenarios(st):
     if on:
         out.append(cov_scenario(st, f"All blocks ({len(on)})", on, False))
         if any(r.get("on", True) and cov_num(r.get("area", 0)) > 0 for r in st.get("roofs", [])):
-            _c = cov_scenario(st, "Buildings and carports (site total)", on, True)
-            _c["combined"] = True
-            out.append(_c)
+            out[-1]["with_roofs"] = cov_scenario(st, f"All blocks ({len(on)}) and carports", on, True)      # shown as one extra line under All blocks
         pk = parking_calc(st.get("parking"))
         if pk["covered_area"] > 0 or pk["far_area"] > 0:
             out.append(cov_scenario(st, f"All blocks ({len(on)}) with covered parking", on, True, pk))
@@ -10060,6 +10058,7 @@ class MainWindow(QMainWindow):
             self.plan_page = None
         self._build_xa_tab()
         self._build_cov_tab()
+        self._build_area_tab()
         self._build_detail_tab()
         try:
             import costing
@@ -16179,6 +16178,160 @@ class MainWindow(QMainWindow):
         self.main_tabs.addTab(page, "Coverage && FAR")
         self._cov_add_block(); self._cov_refresh()
 
+    # ---------------- the Total areas tab: one simple table to place on the drawing ----------------
+    def area_rows(self, floors=False, carports=True):
+        """[(text, area or None, kind)] kind: head / item / floor / sub / total. Plain figures: the floor area of every building (all storeys) and of the carports."""
+        st = self.cov_state()
+        blocks = [dict(b, name=(b.get("name") or "").strip() or f"Block {i}") for i, b in enumerate(st.get("blocks", []), 1) if b.get("on", True)]
+        roofs = [r for r in st.get("roofs", []) if r.get("on", True) and cov_num(r.get("area", 0)) > 0]
+        rows, tb, tr = [], 0.0, 0.0
+        if blocks:
+            rows.append(("BUILDINGS", None, "head"))
+        for b in blocks:
+            fl = cov_block_floor(b)
+            n = int(cov_num(b.get("storeys", 1)) or 1)
+            rows.append(("%s  (%d storey%s)" % (b["name"], n, "" if n == 1 else "s"), fl, "item"))
+            if floors:
+                for ln, la in (b.get("levels") or []):
+                    rows.append(("      " + str(ln), cov_num(la), "floor"))
+            tb += fl
+        if blocks:
+            rows.append(("Total of the buildings", tb, "sub"))
+        if roofs and carports:
+            rows.append(("CARPORTS", None, "head"))
+            for r in roofs:
+                rows.append((r.get("name", "Carport"), cov_num(r.get("area")), "item"))
+                tr += cov_num(r.get("area"))
+            rows.append(("Total of the carports", tr, "sub"))
+        rows.append(("TOTAL AREA" + (" (buildings + carports)" if roofs and carports else ""), tb + tr, "total"))
+        return rows
+
+    def area_html(self):
+        import html as _h
+        floors = self.area_floors.isChecked()
+        rows = self.area_rows(floors, self.area_carports.isChecked())
+        title = _h.escape(self.area_title.text().strip() or "Total areas")
+        out = [f'<table cellspacing="0" cellpadding="5" style="font-family:Arial; font-size:11pt; color:#111111;" width="420">'
+               f'<tr><td colspan="2" bgcolor="#DCDCDC" style="font-size:13pt; font-weight:bold;">{title}</td></tr>']
+        for t, a, k in rows:
+            t = _h.escape(t).replace("  ", "&nbsp;&nbsp;")
+            av = "" if a is None else f"{a:,.2f} m&sup2;".replace(",", " ")
+            if k == "head":
+                out.append(f'<tr><td colspan="2" bgcolor="#F1F1F1" style="font-weight:bold; font-size:9pt; color:#444444;">{t}</td></tr>')
+            elif k == "floor":
+                out.append(f'<tr><td style="color:#666666; font-size:9.5pt;">{t}</td><td align="right" style="color:#666666; font-size:9.5pt;">{av}</td></tr>')
+            elif k == "sub":
+                out.append(f'<tr><td align="right"><b>{t}</b></td><td align="right"><b>{av}</b></td></tr>')
+            elif k == "total":
+                out.append(f'<tr><td bgcolor="#FCE8EB" style="color:#C8102E; font-weight:bold; font-size:12pt;">{t}</td>'
+                           f'<td bgcolor="#FCE8EB" align="right" style="color:#C8102E; font-weight:bold; font-size:12pt;">{av}</td></tr>')
+            else:
+                out.append(f'<tr><td>{t}</td><td align="right">{av}</td></tr>')
+        out.append("</table>")
+        return "".join(out)
+
+    def _area_doc(self):
+        from PySide6.QtGui import QTextDocument
+        d = QTextDocument()
+        d.setDocumentMargin(6)
+        d.setHtml(self.area_html())
+        d.setTextWidth(440)
+        return d
+
+    def _build_area_tab(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(10, 10, 10, 10)
+        intro = QLabel("The square metres of the buildings (all their storeys together) and of the carports, with one total. "
+                       "The figures come from the Coverage && FAR tab. Save it as a picture or a small PDF and place it on the drawing.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        r = QHBoxLayout()
+        self.area_title = QLineEdit()
+        self.area_title.setPlaceholderText("Heading on the table (Total areas)")
+        self.area_title.setText("Total areas")
+        self.area_floors = QCheckBox("Show the floors of each block")
+        self.area_carports = QCheckBox("Include the carports")
+        self.area_carports.setChecked(True)
+        for w_ in (QLabel("Heading:"), self.area_title, self.area_floors, self.area_carports):
+            r.addWidget(w_, 1 if w_ is self.area_title else 0)
+        lay.addLayout(r)
+        self.area_view = QLabel("")
+        self.area_view.setTextFormat(Qt.TextFormat.RichText)
+        self.area_view.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setWidget(self.area_view)
+        lay.addWidget(sc, 1)
+        b = QHBoxLayout()
+        for txt, fn in (("Save as picture (PNG)...", self.area_save_png), ("Save as small PDF...", self.area_save_pdf), ("Copy picture", self.area_copy)):
+            x = QPushButton(txt)
+            x.clicked.connect(fn)
+            b.addWidget(x)
+        b.addStretch()
+        lay.addLayout(b)
+        for w_ in (self.area_floors, self.area_carports):
+            w_.toggled.connect(lambda *_: self._area_refresh())
+        self.area_title.textChanged.connect(lambda *_: self._area_refresh())
+        self.main_tabs.currentChanged.connect(lambda i: self._area_refresh() if self.main_tabs.widget(i) is self.area_page else None)
+        self.area_page = page
+        self.main_tabs.addTab(page, "Total areas")
+        self._area_refresh()
+
+    def _area_refresh(self):
+        try:
+            self.area_view.setText(self.area_html())
+        except Exception:
+            pass
+
+    def _area_image(self, scale=3):
+        from PySide6.QtGui import QImage, QPainter, QColor
+        d = self._area_doc()
+        sz = d.size()
+        img = QImage(int(sz.width() * scale) + 1, int(sz.height() * scale) + 1, QImage.Format.Format_ARGB32)
+        img.fill(QColor("white"))
+        p = QPainter(img)
+        p.scale(scale, scale)
+        d.drawContents(p)
+        p.end()
+        return img
+
+    def area_save_png(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Save the total areas as a picture", self.pdf_default_path("Total areas").replace(".pdf", ".png"), "PNG (*.png)")
+            if not path:
+                return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        self._area_image().save(path)
+        self.toast_saved(path, "Picture saved")
+
+    def area_copy(self):
+        QApplication.clipboard().setImage(self._area_image())
+        self.toast("Picture copied: paste it into the drawing", "", None) if hasattr(self, "toast") else None
+
+    def area_save_pdf(self, path=None):
+        from PySide6.QtGui import QPdfWriter, QPageSize, QPageLayout, QPainter
+        from PySide6.QtCore import QMarginsF, QSizeF
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Save the total areas as a small PDF", self.pdf_default_path("Total areas"), "PDF (*.pdf)")
+            if not path:
+                return
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+        d = self._area_doc()
+        sz = d.size()
+        w = QPdfWriter(path)
+        w.setResolution(96 * 4)
+        w.setPageLayout(QPageLayout(QPageSize(QSizeF(sz.width() * 25.4 / 96, sz.height() * 25.4 / 96), QPageSize.Unit.Millimeter),
+                                    QPageLayout.Orientation.Portrait, QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter))
+        p = QPainter(w)
+        p.scale(4, 4)
+        d.drawContents(p)
+        p.end()
+        self._remember_pdf_dir(path)
+        self.toast_saved(path)
+
     def _build_park_page(self, lay):
         """The Parking step: bays the units need (typical South African ratios, all editable), the bays provided, tandem parking, and what the covered ones add."""
         self.park_units = QSpinBox(); self.park_units.setRange(0, 5000); self.park_units.setSuffix(" units")
@@ -16568,7 +16721,7 @@ class MainWindow(QMainWindow):
                 f'{self._project_info_html()}')
         frags = [head]
         frags.append(f'<p style="font-size:8.5pt; color:#444444;">Coverage = footprint of the buildings'
-                     f'{" and carport roofs" if any(r.get("combined") for r in scen) else ""} / stand area. '
+                     f'{" and carport roofs" if any(r.get("with_roofs") for r in scen) else ""} / stand area. '
                      f'FAR = total floor area of all storeys / stand area. Limits used: coverage '
                      f'{(str(round(cov_num(st["max_cov"]), 1)) + "%") if cov_num(st["max_cov"]) > 0 else "none set"}, FAR '
                      f'{round(cov_num(st["max_far"]), 2) if cov_num(st["max_far"]) > 0 else "none set"}.</p>')
@@ -16579,40 +16732,18 @@ class MainWindow(QMainWindow):
         for r in scen:
             frags.append(f'<p style="font-size:12pt; font-weight:bold; color:{RED}; margin-left:10px; margin-top:12px;">{e(r["name"])}</p>')
             rows = []
-            if r.get("combined"):
-                frags.append('<p style="font-size:8.5pt; color:#444444; margin-left:10px; margin-top:2px;">'
-                             'In plain words: <b>A</b> is every building. <b>B</b> is the carports and other roofs (they cover ground but have no upper floors). '
-                             '<b>A + B together</b> is what is used to check the <b>coverage</b>. Only the buildings (A) are used for the <b>floor area ratio (FAR)</b>.</p>')
-                rows.append([cell("A.  BUILDINGS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
-                for bn in r["blocks"]:
-                    b = blocks_by_name.get(bn, {})
-                    rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
-                                 cell(f"{cov_num(b.get('storeys', 1)):g}", "center"), cell(f"{cov_block_floor(b):.2f}", "right")])
-                rows.append([cell("Total of the buildings (A)", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
-                             cell(f"{r['floor']:.2f}", "right", bold=True)])
-                rows.append([cell("B.  CARPORTS AND OTHER ROOFS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
-                for x in st["roofs"]:
-                    if x.get("on", True) and x.get("name", "") in r["roofs"]:
-                        rows.append([cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right"), cell("1", "center"),
-                                     cell("not counted", "right", "#888888")])
-                rows.append([cell("Total of the carports and roofs (B)", "right", bold=True), cell(f"{r['roof']:.2f}", "right", bold=True), cell(""),
-                             cell("not counted", "right", "#888888")])
-                rows.append([cell("GRAND TOTAL  (A + B)", "right", RED, True, bg="#FCE8EB"), cell(f"{r['foot'] + r['roof']:.2f}", "right", RED, True, bg="#FCE8EB"),
-                             cell("", bg="#FCE8EB"), cell(f"{r['floor']:.2f}", "right", RED, True, bg="#FCE8EB")])
-                frags.append(table(["Item", "Area covered on the ground (m2)", "Storeys", "Floor area of all storeys (m2)"], rows, [40, 24, 12, 24]))
-            else:
-                for bn in r["blocks"]:
-                    b = blocks_by_name.get(bn, {})
-                    rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
-                                 cell(f"{cov_num(b.get('storeys', 1)):g}", "center"),
-                                 cell(f"{cov_block_floor(b):.2f}", "right")])
-                    for ln, la in (b.get("levels") or []):
-                        rows.append([cell(f"      {ln}", color="#555555"), cell(""), cell(""),
-                                     cell(f"{la:.2f}", "right", "#555555")])
-                rows.append([cell("Total buildings", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
-                             cell(f"{r['floor']:.2f}", "right", bold=True)])
-                frags.append(table(["Block", "Footprint m2", "Storeys", "Floor area m2"], rows, [40, 20, 15, 25]))
-            if r["roofs"] and not r.get("combined"):
+            for bn in r["blocks"]:
+                b = blocks_by_name.get(bn, {})
+                rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
+                             cell(f"{cov_num(b.get('storeys', 1)):g}", "center"),
+                             cell(f"{cov_block_floor(b):.2f}", "right")])
+                for ln, la in (b.get("levels") or []):
+                    rows.append([cell(f"      {ln}", color="#555555"), cell(""), cell(""),
+                                 cell(f"{la:.2f}", "right", "#555555")])
+            rows.append([cell("Total buildings", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
+                         cell(f"{r['floor']:.2f}", "right", bold=True)])
+            frags.append(table(["Block", "Footprint m2", "Storeys", "Floor area m2"], rows, [40, 20, 15, 25]))
+            if r["roofs"] and not r.get("with_roofs") and r["name"] != "All blocks (" + str(len(r["blocks"])) + ")":
                 rr = [[cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right")]
                       for x in st["roofs"] if x.get("on", True) and x.get("name", "") in r["roofs"]]
                 rr.append([cell("Total carport / roof area", "right", bold=True), cell(f"{r['roof']:.2f}", "right", bold=True)])
@@ -16625,17 +16756,13 @@ class MainWindow(QMainWindow):
                     cell(f"{r['max_cov']:.1f}%" if r["max_cov"] > 0 else "-", "right"), verdict(r["cov_ok"], r["max_cov"])],
                    [cell("Floor area ratio (FAR)", bold=True), cell(f"{r['floor']:.2f} / {r['stand']:.2f} = {r['far']:.3f}", "right"),
                     cell(f"{r['max_far']:.2f}" if r["max_far"] > 0 else "-", "right"), verdict(r["far_ok"], r["max_far"])]]
-            if r.get("combined"):
-                frags.append('<p style="font-size:9pt; font-weight:bold; margin-left:10px; margin-top:8px;">Result: is the plan within the limits?</p>')
-                frags.append(table(["What is checked", "How it is worked out", "Allowed", "Result"], res, [22, 40, 14, 24]))
-                frags.append(f'<p style="font-size:8.5pt; color:#333333; margin-left:10px; margin-top:4px;">'
-                             f'<b>Coverage:</b> the buildings and carports together cover {r["foot"] + r["roof"]:.2f} m2 of the {r["stand"]:.2f} m2 stand, which is <b>{r["cov"]:.2f}%</b>'
-                             f'{(" (allowed: up to " + format(r["max_cov"], ".1f") + "%)") if r["max_cov"] > 0 else ""}.<br>'
-                             f'<b>Floor area ratio (FAR):</b> the floor area of all storeys of the buildings is {r["floor"]:.2f} m2, divided by the stand area of {r["stand"]:.2f} m2, which is <b>{r["far"]:.3f}</b>'
-                             f'{(" (allowed: up to " + format(r["max_far"], ".2f") + ")") if r["max_far"] > 0 else ""}.</p>')
-            else:
-                frags.append('<p style="font-size:9pt; font-weight:bold; margin-left:10px; margin-top:8px;">Result</p>')
-                frags.append(table(["", "Calculation", "Limit", "Result"], res, [22, 40, 14, 24]))
+            _w = r.get("with_roofs")
+            if _w:
+                res.append([cell("Coverage with the carports", bold=True),
+                            cell(f"({_w['foot']:.2f} + {_w['roof']:.2f}) / {_w['stand']:.2f} = {_w['cov']:.2f}%", "right"),
+                            cell(f"{_w['max_cov']:.1f}%" if _w["max_cov"] > 0 else "-", "right"), verdict(_w["cov_ok"], _w["max_cov"])])
+            frags.append('<p style="font-size:9pt; font-weight:bold; margin-left:10px; margin-top:8px;">Result</p>')
+            frags.append(table(["", "Calculation", "Limit", "Result"], res, [22, 40, 14, 24]))
         _pk = parking_calc(st.get("parking") or {})
         if _pk["units"] or _pk["provided"]:
             _pc = (lambda ok: "#1B7F3B" if ok else RED)
@@ -16722,7 +16849,7 @@ class MainWindow(QMainWindow):
         st = self.cov_state()
         scen = cov_scenarios(st)
         singles = [r for r in scen if r["name"].startswith("Single block - ")]
-        alls = [r for r in scen if r["name"].startswith("All blocks") or r.get("combined")]
+        alls = [r for r in scen if r["name"].startswith("All blocks")]
         names = [r["name"] for r in singles] + (["All blocks"] if alls else [])
         if list_only:
             return names
@@ -16771,9 +16898,9 @@ class MainWindow(QMainWindow):
                          cell(f"{r0['floor']:.2f}", "right", bold=True)])
             frags.append(table(["Block", "Footprint m2", "Storeys", "Floor area m2"], rows, [40, 22, 16, 22]))
             res = [[cell("Stand area", bold=True), cell(f"{r0['stand']:.2f} m2", "right"), cell(""), cell("")]]
-            res += results(r0, " (buildings)" if len(alls) > 1 else "")
-            if len(alls) > 1:
-                rr = alls[1]
+            res += results(r0, " (buildings)" if r0.get("with_roofs") else "")
+            if r0.get("with_roofs"):
+                rr = r0["with_roofs"]
                 rl = [[cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right")]
                       for x in st["roofs"] if x.get("on", True) and x.get("name", "") in rr["roofs"]]
                 rl.append([cell("Carport / roof area counted", "right", bold=True), cell(f"{rr['roof']:.2f}", "right", bold=True)])
