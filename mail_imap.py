@@ -23,7 +23,7 @@ _PL = threading.Lock()
 _META = {}                       # (account, thread id) -> (flags marker, Gmail-style thread)
 _FOLDERS = {}                    # account -> (time, {"INBOX": name, "SENT": name ...}, [(name, delimiter)])
 _LOCK_F = threading.Lock()
-PAGE = 25
+PAGE = 50
 
 
 def handles(S):

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.486
+Current version: 1.86.487
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: 50 conversations per page, with page numbers (1.86.487).** The list now shows 50 at a time, with page buttons (1 ... 4 5 6 7) beside the arrows: click a number to jump there. The next page is read in the background while you look at this one, so it shows at once.
 - **Old conversations only under Sent are put back in the Inbox (1.86.486).** The program now looks through the last year of Sent once by itself: every conversation where both you and somebody else wrote gets the Inbox label again (groups stay). Settings > 'Put conversations with replies back in the Inbox' runs it again any time.
 - **Back-and-forth with a client stays in the Inbox, in its group (1.86.485).** An email you send from the program (also one written from scratch, as long as the client has already written back in that conversation) keeps the whole conversation in the Inbox, and the labels/groups you put on the conversation are put on the reply too, so it stays in its group as well.
 - **Updates install even while Windows holds the folder, and a compact label list (1.86.484).** (1) 'The update could not be installed ... Access is denied ... code_update': Windows (or a virus scanner checking the new files) would not let the old program folder be removed while the program runs. Now, when Windows refuses, the new files are copied over the old ones; every file is checked first, so an update is all or nothing, never half. Left-over folders are cleaned up at the next start. (2) Mail: Label as and Move to (right-click, and the Label as button) open a small list with a search box instead of a menu over two screens: type a few letters ('perim', 'alb 45'), Enter picks the first match; recently used labels come first; no match offers to create it.

@@ -1984,6 +1984,7 @@ from PySide6.QtWidgets import (QAbstractItemView as _AIV, QCheckBox as _QCheck, 
                                QTabBar as _QTabBar, QTextBrowser as _QTB, QTextEdit as _QTE, QVBoxLayout as _VB, QWidget as _QW, QLabel as _QL, QDialog as _QD, QFrame as _QF,
                                QScrollArea as _QSA, QSizePolicy as _QSP, QMenu as _QMenu, QComboBox as _QCombo, QInputDialog as _QID)
 
+MAIL_PAGE = 50                                           # conversations per page
 MAIL_SYSTEM = [("INBOX", "Inbox"), ("STARRED", "Starred"), ("SENT", "Sent"), ("DRAFT", "Drafts"), ("SPAM", "Spam"), ("TRASH", "Trash"), ("ALL", "All Mail")]
 MAIL_AUTO_READ = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
 MAIL_CATEGORIES = [("CATEGORY_PERSONAL", "Primary"), ("CATEGORY_PROMOTIONS", "Promotions"), ("CATEGORY_SOCIAL", "Social"), ("CATEGORY_UPDATES", "Updates")]
@@ -5593,6 +5594,11 @@ class MailPage(_QW):
         self.prev.clicked.connect(self._prev)
         self.next.clicked.connect(self._next)
         tb.addWidget(self.page_lbl)
+        self.pages_w = QWidget()
+        self.pages_l = QHBoxLayout(self.pages_w)
+        self.pages_l.setContentsMargins(0, 0, 0, 0)
+        self.pages_l.setSpacing(3)
+        tb.addWidget(self.pages_w)
         tb.addWidget(self.prev)
         tb.addWidget(self.next)
         lpv.addLayout(tb)
@@ -7134,6 +7140,87 @@ class MailPage(_QW):
         if self.label == "INBOX" and not self.query:
             self.load_list(reset=True)
 
+    def _page_buttons(self):
+        """Page numbers: 1 ... current and the next three. A page further on is reached by asking Gmail only for the pages' addresses (fast), then loading it."""
+        lay = self.pages_l
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        cur = len(self.tokens)
+        last = cur + (3 if self.next_token else 0)
+        nums = [1] + [i for i in range(max(2, cur - 2), last + 1)]
+        nums = sorted(set(nums))
+        prev_ = 0
+        for i in nums:
+            if prev_ and i > prev_ + 1:
+                dots = _QL("...")
+                lay.addWidget(dots)
+            b = _QPB(str(i))
+            b.setFixedWidth(max(30, 12 * len(str(i)) + 16))
+            if i == cur:
+                b.setStyleSheet("QPushButton{font-weight:700;border:2px solid %s;}" % ACCENT[0])
+            b.clicked.connect(lambda _c=False, n=i: self._goto(n))
+            lay.addWidget(b)
+            prev_ = i
+        self.pages_w.setVisible(len(nums) > 1)
+
+    def _goto(self, n):
+        cur = len(self.tokens)
+        if n == cur or n < 1:
+            return
+        if n < cur:
+            self.tokens = self.tokens[:n]
+            self.load_list(reset=False, keep_tokens=True)
+            return
+        label, query, cat = self.label, self.query, self.cat
+        toks = list(self.tokens)
+        nxt0 = self.next_token
+        self.say("Going to page %d..." % n)
+
+        def work():
+            t_ = list(toks)
+            nxt = nxt0
+            while len(t_) < n and nxt:
+                t_.append(nxt)
+                if len(t_) < n:
+                    nxt = self._page(label, query, cat, nxt, ids_only=True)[1]
+            return t_
+
+        def done(res, err):
+            if err:
+                self.say(err, True)
+                return
+            if (label, query, cat) != (self.label, self.query, self.cat):
+                return
+            self.tokens = res
+            self.load_list(reset=False, keep_tokens=True)
+        self.run(work, done)
+
+    def _page_ahead(self):
+        """The next page is read in the background as soon as this one is on screen, so '>' and the page numbers show it at once."""
+        tok = self.next_token
+        label, query, cat = self.label, self.query, self.cat
+        if not tok or not self.ready() or self.mo.gmail_load() > 0.5 or self.mo.gmail_blocked():
+            return
+        key = (label, query, 0 if self.S.get("imap_host") else cat, tok)
+        if key in self._lcache or key in self.__dict__.setdefault("_ahead", set()):
+            return
+        self._ahead.add(key)
+
+        def work():
+            self.mo.background(True)
+            return self._page(label, query, key[2], tok)
+
+        def done(res, err):
+            self._ahead.discard(key)
+            if err or not res:
+                return
+            ths, nxt = res
+            rows = [r for r in (mail_thread_row(t, self.me) for t in ths if t) if r]
+            self._lcache[key] = (rows, nxt, self._hid)
+        self.run(work, done)
+
     def _prev(self):
         if len(self.tokens) > 1:
             self.tokens.pop()
@@ -7435,9 +7522,9 @@ class MailPage(_QW):
             return True
         self.run(work, lambda res, err: (setattr(self, "_pw_busy", False), self._disk_soon()))
 
-    def _page(self, label, query, cat, tok):
+    def _page(self, label, query, cat, tok, ids_only=False):
         """One page of the list as Gmail thread records (also used to load the other folders ahead of time)."""
-        params = {"maxResults": 25}
+        params = {"maxResults": MAIL_PAGE}
         q = query
         if query:
             params["includeSpamTrash"] = "false"
@@ -7461,6 +7548,8 @@ class MailPage(_QW):
         if tok:
             params["pageToken"] = tok
         j = self.mo.gmail_call(self.S, "GET", "threads", params)
+        if ids_only:                                                    # only the page's address: used to jump to page 5 without loading pages 2-4
+            return [], j.get("nextPageToken", "")
         ids = [t["id"] for t in j.get("threads", []) or []]
         snips = {t["id"]: t.get("snippet", "") for t in j.get("threads", []) or []}
         hids = {t["id"]: t.get("historyId", "") for t in j.get("threads", []) or []}
@@ -7534,8 +7623,9 @@ class MailPage(_QW):
             self.list.addItem(it)
         self.list.setUpdatesEnabled(True)
         n = len(self.rows)
-        start = (len(self.tokens) - 1) * 25 + 1
+        start = (len(self.tokens) - 1) * MAIL_PAGE + 1
         self.page_lbl.setText("%d-%d" % (start, start + n - 1) if n else "No conversations")
+        self._page_buttons()
         self.prev.setEnabled(len(self.tokens) > 1)
         self.next.setEnabled(bool(self.next_token))
         self.sel_all.blockSignals(True)
@@ -7543,6 +7633,7 @@ class MailPage(_QW):
         self.sel_all.blockSignals(False)
         self.update_bulk()
         QTimer.singleShot(400, self._prefetch)
+        QTimer.singleShot(1500, self._page_ahead)
 
     def checked_ids(self):
         return [self.list.item(i).data(ROLE_THREAD) for i in range(self.list.count()) if self.list.item(i).data(ROLE_CHECK)]
