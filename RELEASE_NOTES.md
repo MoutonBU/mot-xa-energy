@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.528
+Current version: 1.86.529
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Which model fits this computer (1.86.529).** Menu > Models now reads your graphics card (name and video memory, even before the graphics-card engine is downloaded) and your memory, and tells you for every offline AI model: *fits fully in your graphics card (fast)*, *part on the card, part on the processor (slower)*, *runs on the processor*, or *too big for this computer*. The model that suits the computer best is marked with a star and chosen automatically (for example the 26B on a 16 GB card, the 31B on a 24 GB card). You can still choose *Processor only* with the switch in the same window.
 - **Offline AI on the graphics card (1.86.528).** Menu > Models has a new *Graphics-card engine* (Vulkan, about 50 MB; works with NVIDIA, AMD and Intel cards). Once it is downloaded, Gemma runs on the card, many times faster than on the processor: a 16 GB card holds the 26B model completely, and a model that is too big for the card is split between the card and the processor. If the card cannot take the model, the program tries fewer layers and then falls back to the processor by itself. A *Graphics card: Automatic / Off* switch is in the same window. All the processor-only models still work as before.
 - **Update notice, stronger offline AI, clearer lists (1.86.527).** (1) The program checks for a new version by itself (at start and every 30 minutes). When one is found, a window says so and offers *Update now* or *Later*; the red update button stays until you update. (2) Menu > Models now lists stronger offline Gemma 4 models for powerful computers: 26B (14.6 GB, 24 GB RAM, still quick), 31B (18 GB, 32 GB RAM) and 26B high quality (26.9 GB, 48 GB RAM). The model you pick there is now the one the program really uses. (3) The list buttons in the formatting bar read *1 2 3* (numbered) and *bullets*.
 - **Formatting bar in New message (1.86.526).** Under the message box, like Gmail: font and size, bold, italic, underline, strike-through, text colour, highlight (yellow marker etc. for important parts), alignment, numbered and bullet lists (with indent for sub-points), quote, link, emoji and clear formatting. Works for Gmail and non-Gmail accounts, in new messages, replies and forwards.

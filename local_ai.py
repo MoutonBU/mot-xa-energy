@@ -57,10 +57,13 @@ def ram_gb():
 
 def recommended():
     g = ram_gb()
-    gi = gpu_info()
-    if gi and gpu_usable() and gi["free_mb"] >= 14500:
-        return "strong"                                    # a 16 GB graphics card holds the 26B model
-    return "strong" if g >= 23 else ("good" if g >= 7.5 else "light")
+    for k in ("max", "strong", "good", "light"):                # the strongest model that runs well here: fully on the card, or fitting the memory
+        lv = fit(k)[0]
+        if k == "max" and lv != "gpu":
+            continue
+        if lv == "gpu" or (lv == "cpu" and k != "max"):
+            return k
+    return "light"
 
 
 def model_path(key):
@@ -108,6 +111,68 @@ def gpu_info(refresh=False):
             info = None
     _gpu["info"] = info
     return info
+
+
+RAM_NEED = {"light": 4, "good": 8, "strong": 24, "max": 32, "ultra": 48}      # GB of memory for running a model on the processor
+
+
+def gpu_guess():
+    """The graphics card as Windows lists it (name and video memory), so the size check works before the engine is downloaded. {'name','total_mb'} or None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+        best = None
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(k, i)
+                except OSError:
+                    break
+                i += 1
+                try:
+                    with winreg.OpenKey(k, sub) as sk:
+                        name = str(winreg.QueryValueEx(sk, "DriverDesc")[0])
+                        try:
+                            mem = int(winreg.QueryValueEx(sk, "HardwareInformation.qwMemorySize")[0])
+                        except Exception:
+                            mem = int(winreg.QueryValueEx(sk, "HardwareInformation.MemorySize")[0])
+                        if isinstance(mem, int) and mem > 0 and (best is None or mem > best["total_mb"] * 2 ** 20):
+                            best = {"name": name, "total_mb": int(mem / 2 ** 20)}
+                except Exception:
+                    continue
+        return best
+    except Exception:
+        return None
+
+
+def card():
+    """The graphics card to plan with: the engine's own reading when the GPU engine is installed, otherwise Windows' list. {'name','total_mb','free_mb'} or None."""
+    gi = gpu_info() if gpu_server_path() else None
+    if gi:
+        return gi
+    g = gpu_guess()
+    if g:
+        g = dict(g)
+        g["free_mb"] = int(g["total_mb"] * 0.92)            # Windows keeps a part of it for the screen
+    return g
+
+
+def fit(key):
+    """How this model would run on this computer: (level, text). Levels: 'gpu' fully on the card (fast), 'part' split with the processor, 'cpu', 'no' too big."""
+    size_mb = MODELS[key][3] / 2 ** 20
+    need = size_mb + 700
+    g = card()
+    ram = ram_gb()
+    if GPU_MODE != "off" and g and g["free_mb"] >= need:
+        return "gpu", "Fits fully in your graphics card (%s, %.0f GB video memory): fast." % (g["name"], g["total_mb"] / 1024)
+    if ram >= RAM_NEED[key]:
+        if GPU_MODE != "off" and g and g["free_mb"] >= 3000 and size_mb > g["free_mb"]:
+            return "part", "Too big for the %.0f GB graphics card alone: part runs on the card, the rest on the processor (works, slower)." % (g["total_mb"] / 1024)
+        return "cpu", "Runs on the processor (%.0f GB memory): works, slower." % ram
+    return "no", "Too big for this computer: it needs about %d GB of memory%s." % (RAM_NEED[key], " or a graphics card with %.0f GB video memory" % (need / 1024 + 0.5) if True else "")
 
 
 def _gpu_layers(key, attempt=0):

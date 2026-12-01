@@ -40,8 +40,8 @@ class ModelsDialog(QDialog):
         gr = QHBoxLayout()
         gr.addWidget(QLabel("Graphics card:"))
         self.gpu_mode = QComboBox()
-        self.gpu_mode.addItem("Automatic (use it when it can)", "auto")
-        self.gpu_mode.addItem("Off (processor only)", "off")
+        self.gpu_mode.addItem("Use the graphics card when the model fits (fast)", "auto")
+        self.gpu_mode.addItem("Processor only", "off")
         self.gpu_mode.setCurrentIndex(0 if (self.S.get("local_gpu") or "auto") == "auto" else 1)
         self.gpu_mode.currentIndexChanged.connect(self._gpu_changed)
         gr.addWidget(self.gpu_mode)
@@ -128,9 +128,13 @@ class ModelsDialog(QDialog):
 
     def refresh(self):
         gi = LA.gpu_info() if LA.gpu_server_path() else None
-        if gi:
-            self.gpu_note.setText("Graphics card found: %s, %.0f GB video memory. A 16 GB card runs the 26B model fully on the card; smaller models fit easily. "
-                                  "If a model is too big for the card, the rest runs on the processor." % (gi["name"], gi["total_mb"] / 1024))
+        gg = LA.gpu_guess()
+        if not gi and gg:
+            self.gpu_note.setText("Your graphics card: %s, about %.0f GB video memory. Download the graphics-card engine below to use it. "
+                                  "The list shows which model fits where." % (gg["name"], gg["total_mb"] / 1024))
+        elif gi:
+            self.gpu_note.setText("Graphics card found: %s, %.0f GB video memory. Each model below says whether it runs fully on the card (fast), "
+                                  "partly on the card, or on the processor only." % (gi["name"], gi["total_mb"] / 1024))
         elif LA.gpu_server_path():
             self.gpu_note.setText("The graphics-card engine is installed but no graphics card was found, so the processor is used.")
         else:
@@ -140,6 +144,12 @@ class ModelsDialog(QDialog):
             busy = rid in self.busy
             cur = self._current(rid, key) and bool(have)
             r["status"].setText({"included": "Included with the program. Ready.", "downloaded": "Downloaded. Ready."}.get(have, "Not downloaded yet.") + ("   In use now." if cur and rid != "e:gpu" else ""))
+            if rid.startswith("g:"):
+                lv, tx = LA.fit(key)
+                col = {"gpu": "#2fb465", "part": "#e8a317", "cpu": "#8a9099", "no": "#d93025"}[lv]
+                best = "  \u2605 Best for this computer." if key == LA.recommended() else ""
+                r["status"].setText(r["status"].text() + "<br><span style='color:%s'>%s%s</span>" % (col, tx, best))
+                r["status"].setTextFormat(Qt.TextFormat.RichText)
             r["dl"].setVisible(not have and not busy)
             r["use"].setVisible(bool(have) and not cur and not busy)
             r["rm"].setVisible(have == "downloaded" and not busy)
@@ -174,6 +184,9 @@ class ModelsDialog(QDialog):
         self.refresh()
 
     def _download(self, rid, key):
+        if rid.startswith("g:") and LA.fit(key)[0] == "no":
+            if QMessageBox.question(self, "Download", "%s\n\nDownload it anyway?" % LA.fit(key)[1]) != QMessageBox.StandardButton.Yes:
+                return
         self.busy[rid] = True
         self.rows[rid]["bar"].setValue(0)
         self.rows[rid]["status"].setText("Starting the download with 32 connections...")
