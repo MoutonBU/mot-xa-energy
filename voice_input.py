@@ -124,7 +124,7 @@ def load(size, progress=None):
         if progress:
             progress("Getting the speech model (first time only)...")
         def make():
-            return WhisperModel(_plain_dir(size), device="cpu", compute_type="int8", cpu_threads=max(2, (os.cpu_count() or 4) // 2))
+            return WhisperModel(_plain_dir(size), device="cpu", compute_type="int8", cpu_threads=max(2, min(8, os.cpu_count() or 4)))
         if not model_cached(size):
             _wipe(size)
             _download(size, progress)
@@ -198,6 +198,7 @@ class Voice(QObject):
         self._quiet_since = None
         self._busy_partial = False
         self._last_partial = 0.0
+        self._voiced_n, self._total_n, self._best, self._inflight_n = 0, 0, None, -1
 
     def _go(self):
         self.listening = True
@@ -213,23 +214,28 @@ class Voice(QObject):
         if not self.listening:
             return
         self._chunks.append(x)
+        self._total_n += len(x)
         rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
         now = time.time()
         if rms > self.THRESH:
             self._heard, self._quiet_since = True, None
+            self._voiced_n = self._total_n
         elif self._quiet_since is None:
             self._quiet_since = now
         try:
             self.level.emit(rms)
         except Exception:
             pass
-        if self._heard and now - self._last_partial > 1.3 and not self._busy_partial and self._name_loaded():
+        paused = bool(self._heard and self._quiet_since and now - self._quiet_since > 0.3)       # you have stopped talking: the words are worked out now, not after the pause ends
+        covered = bool(self._best and self._best[0] >= self._voiced_n - RATE * 0.15)
+        if self._heard and (now - self._last_partial > 1.3 or (paused and not covered)) and not self._busy_partial and self._name_loaded():
             self._last_partial = now
             self._busy_partial = True
-            n = sum(len(c) for c in self._chunks)
+            n = self._total_n
             if n > RATE * 0.8:
                 audio = np.concatenate(self._chunks)[-RATE * 25:]
-                threading.Thread(target=self._partial_work, args=(audio,), daemon=True).start()
+                self._inflight_n = n
+                threading.Thread(target=self._partial_work, args=(audio, n), daemon=True).start()
             else:
                 self._busy_partial = False
         if (self._heard and self._quiet_since and now - self._quiet_since > self.SILENCE) or now - self._t0 > self.MAXSEC:
@@ -240,11 +246,13 @@ class Voice(QObject):
     def _name_loaded(self):
         return self._name() in _model
 
-    def _partial_work(self, audio):
+    def _partial_work(self, audio, n=0):
         try:
             t = transcribe(audio, self._name(), self.lang)
-            if t and (self.listening or self._busy_partial):
-                self.partial.emit(t)
+            if t:
+                self._best = (n, t)
+                if self.listening or self._busy_partial:
+                    self.partial.emit(t)
         except Exception:
             pass
         self._busy_partial = False
@@ -276,7 +284,14 @@ class Voice(QObject):
 
     def _work(self, audio):
         try:
-            t = transcribe(audio, self._name(), self.lang, progress=lambda s: self.state.emit(s))
+            need = self._voiced_n - RATE * 0.15
+            t0 = time.time()
+            while self._busy_partial and self._inflight_n >= need and time.time() - t0 < 25:
+                time.sleep(0.04)                                # the words are already being worked out: wait for them instead of starting again
+            if self._best and self._best[0] >= need and len(audio) <= RATE * 25 + RATE * 2:
+                t = self._best[1]                               # everything you said was already worked out while you were talking: no second pass
+            else:
+                t = transcribe(audio, self._name(), self.lang, progress=lambda s: self.state.emit(s))
         except Exception as e:
             self.state.emit("")
             self.failed.emit("speech to text failed (%s)" % e)

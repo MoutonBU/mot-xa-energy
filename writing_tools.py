@@ -124,7 +124,10 @@ class WritingTools(QObject):
         import contacts as _CT
         eng = self._engine_for_draft()
         if not eng:
-            self.status("To write an email from your voice, set up the offline AI (Writing menu, last item) or turn Online on.")
+            if QMessageBox.question(self.owner, "Write the email from my voice", "To write the email for you, the offline AI (Gemma, free, works without internet) must be set up on this computer first. Set it up now?") == QMessageBox.StandardButton.Yes:
+                self._ai_setup()
+            else:
+                self.status("To write an email from your voice, set up the offline AI (Writing menu, last item) or turn Online on.")
             return
         if eng == "online" and not self._ask_online("This sends what you said to your AI provider using your own key. Continue?"):
             return

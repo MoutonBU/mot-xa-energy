@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.516
+Current version: 1.86.517
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Faster 'Working out what you said' and email from voice (1.86.517).** The words are now worked out while you talk and again the moment you pause, so when the recording ends the text is usually ready at once instead of starting a second, slow pass. The speech model also uses more of the processor (up to 8 cores). Spoken orders are recognised more widely ('write an email to Yuan saying ...', 'email Yuan saying ...', 'skryf vir ... n epos'), they are written by the offline Gemma model on this computer, and if Gemma is not set up yet the program offers to set it up.
 - **Fix: Mail page numbers lag and will not go back (1.86.516).** An older 'go to page 8' request that was still waiting (or retrying after a Gmail limit) could fire after you had clicked page 1 and pull you back. A click now cancels every older page request. Reading ahead and loading conversations in the background now wait until you have rested on a page for about 2 seconds, and use fewer requests (5 pages ahead instead of 10, two at a time), so clicking through pages is fast and uses much less of Gmail's quota.
 - **Speak and Gemma are ready before you need them (1.86.515).** The speech model is downloaded and loaded quietly in the background shortly after the program starts, and Gemma is started in the background as soon as a New message or the Drawing register email opens. An email written from your voice now types itself into the message word by word while Gemma writes it, instead of appearing at the end. The recording stops after 0.9 seconds of silence (was 1.2). The New message window and the Drawing register now share the same Writing and Speak code.
 - **Drawing register: Writing help, Speak and a send progress bar (1.86.514).** Step 3 (Check and send) and the send window now have the same Writing menu (spelling, grammar, translate, shorter, friendlier...) and Speak button as the Mail tool. Select part of the text first and only that part is rewritten. While the email is sent a progress bar shows how far it is and turns green with 'Sent to ...' when done.

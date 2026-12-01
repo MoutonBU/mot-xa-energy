@@ -90,9 +90,12 @@ _INSTR = re.compile(r"^\W*(?:(?:ok(?:ay)?|hey|hi|please|asseblief|can you|could 
                     r"(?:write|draft|compose|create|make|prepare|send|skryf|stuur|maak|stel|saamstel)\b.{0,80}?\b(?:mails?|e-?mails?|e-?pos|epos|letter|brief|message|boodskap|note|nota)\b", re.I | re.S)
 
 
+_INSTR2 = re.compile(r"^\W*(?:(?:ok(?:ay)?|hey|hi|please|asseblief)[\s,]+)*(?:e-?mail|mail|e-?pos|epos)\s+(?:to\s+|vir\s+|aan\s+)?\w[\w .'-]{0,40}?\s+(?:saying|say|that|telling|to say|om te s[eê]|dat|en s[eê])\b", re.I)
+
+
 def is_instruction(text):
-    """True when what was said is an order to write an email ('write a mail to ... saying ...'), not words to type into the email."""
-    return bool(_INSTR.search(text or ""))
+    """True when what was said is an order to write an email ('write a mail to ... saying ...', or 'email Yuan saying ...'), not words to type into the email."""
+    return bool(_INSTR.search(text or "") or _INSTR2.search(text or ""))
 
 
 def draft_email(instruction, engine="local", to_name=""):
