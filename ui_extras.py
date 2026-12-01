@@ -7385,7 +7385,7 @@ class MailPage(_QW):
         if self.label == "INBOX" and not self.query:
             self.load_list(reset=True)
 
-    MAIL_AHEAD = 10                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
+    MAIL_AHEAD = 5                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
 
     def _view(self):
         return (self.label, self.query, 0 if self.S.get("imap_host") else self.cat)
@@ -7424,8 +7424,13 @@ class MailPage(_QW):
         self.pages_w.setFixedWidth(sum(max(34, 9 * len(str(i)) + 20) + 3 for i in nums) + (24 * (len(nums) - 1 - len([1 for a, b in zip(nums, nums[1:]) if b == a + 1]))))
         self.pages_w.setVisible(len(nums) > 1)
 
-    def _goto(self, n, n_try=0):
+    def _goto(self, n, n_try=0, nav=None):
         cur = len(self.tokens)
+        if nav is None:                                              # a click of yours: it cancels every older page request that is still waiting
+            self._nav = getattr(self, "_nav", 0) + 1
+            nav = self._nav
+        elif nav != getattr(self, "_nav", 0):
+            return                                                   # you have gone somewhere else since: this old request must not drag you back
         if n == cur or n < 1:
             return
         vt = self._vt()
@@ -7452,10 +7457,12 @@ class MailPage(_QW):
             return t_
 
         def done(res, err):
+            if nav != getattr(self, "_nav", 0):
+                return
             if err:
                 self.say(err, True)
                 if ("limit" in str(err) or "catching up" in str(err)) and view == self._view() and n_try < 8:
-                    QTimer.singleShot(2500, lambda: self._goto(n, n_try + 1))
+                    QTimer.singleShot(2500, lambda: self._goto(n, n_try + 1, nav))
                 return
             if view != self._view():
                 return
@@ -7528,7 +7535,7 @@ class MailPage(_QW):
                         return
                     rows_ = [r for r in (mail_thread_row(t, me_) for t in ths if t) if r]
                     self._lcache[self._pkey(view, n)] = (rows_, nx, self._hid)
-            ws = [_th.Thread(target=worker, daemon=True) for _ in range(3)]
+            ws = [_th.Thread(target=worker, daemon=True) for _ in range(2)]
             for w_ in ws:
                 w_.start()
             for w_ in ws:
@@ -7554,11 +7561,13 @@ class MailPage(_QW):
         self.run(work, done)
 
     def _prev(self):
+        self._nav = getattr(self, "_nav", 0) + 1
         if len(self.tokens) > 1:
             self.tokens.pop()
             self.load_list(reset=False, keep_tokens=True)
 
     def _next(self):
+        self._nav = getattr(self, "_nav", 0) + 1
         if self.next_token:
             self.tokens.append(self.next_token)
             self.load_list(reset=False, keep_tokens=True)
@@ -7570,6 +7579,7 @@ class MailPage(_QW):
             return
         if reset:
             self.tokens = [""]
+            self._nav = getattr(self, "_nav", 0) + 1
         self.gen += 1
         gen = self.gen
         tok = self.tokens[-1] if self.tokens else ""
@@ -8102,8 +8112,12 @@ class MailPage(_QW):
         self.sel_all.setChecked(False)
         self.sel_all.blockSignals(False)
         self.update_bulk()
-        QTimer.singleShot(400, self._prefetch)
-        QTimer.singleShot(250, self._page_ahead)
+        t_ = self.__dict__.get("_bg_timer")                          # background reading starts only when you have rested on a page for a moment, so clicking through pages stays quick
+        if t_ is None:
+            t_ = self._bg_timer = QTimer(self)
+            t_.setSingleShot(True)
+            t_.timeout.connect(lambda: (self._prefetch(), self._page_ahead()))
+        t_.start(1800)
 
     def checked_ids(self):
         return [self.list.item(i).data(ROLE_THREAD) for i in range(self.list.count()) if self.list.item(i).data(ROLE_CHECK)]
@@ -8685,7 +8699,7 @@ class MailPage(_QW):
 
     def _prefetch(self):
         """The conversations of the list on screen are loaded in the background (four at a time, newest first), so a click opens from memory."""
-        ids = [r["id"] for r in self.rows[:25] if r["id"] not in self._topen and r["id"] not in self._tbusy]
+        ids = [r["id"] for r in self.rows[:12] if r["id"] not in self._topen and r["id"] not in self._tbusy]
         if not ids or not self.ready():
             return
         self._tbusy.update(ids)
@@ -8711,7 +8725,7 @@ class MailPage(_QW):
                     return
 
         def work():
-            ws = [_th.Thread(target=worker, daemon=True) for _ in range(4)]
+            ws = [_th.Thread(target=worker, daemon=True) for _ in range(2)]
             for w in ws:
                 w.start()
             for w in ws:
