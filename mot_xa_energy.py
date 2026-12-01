@@ -10058,7 +10058,6 @@ class MainWindow(QMainWindow):
             self.plan_page = None
         self._build_xa_tab()
         self._build_cov_tab()
-        self._build_area_tab()
         self._build_detail_tab()
         try:
             import costing
@@ -16039,11 +16038,12 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(10, 10, 10, 10)
         import ui_extras as ux_
-        self.cov_steps = ux_.StepBar(["The stand and its limits", "The buildings", "Parking", "The result and reports"],
+        self.cov_steps = ux_.StepBar(["The stand and its limits", "The buildings", "Parking", "The result and reports", "Total areas for the drawing"],
                                      ["Type the size of the stand and the limits from the zoning scheme or title deed. Leave a limit empty if there is none.",
                                       "Add the buildings on the stand. Press Fill the blocks from the Rooms list, or add each block by hand.",
                                       "Parking the units need, and the bays you provide: open, carport, garage, tandem, basement. Covered parking counts in the coverage.",
-                                      "The coverage and FAR against your limits. Preview or export the report."])
+                                      "The coverage and FAR against your limits. Preview or export the report.",
+                                      "One simple table: the square metres of all the buildings (every storey) and of the carports, with one total, to place on the drawing."])
         cov_stack = QStackedWidget()
         lay.addWidget(self.cov_steps.top)
         lay.addWidget(cov_stack, 1)
@@ -16166,6 +16166,9 @@ class MainWindow(QMainWindow):
             bot.addWidget(b_)
         bot.addStretch()
         lay.addLayout(bot)
+        lay = cov_page_()
+        self._build_area_page(lay)
+        self.cov_steps.changed.connect(lambda i_: self._area_refresh() if i_ == 4 else None)
         for sp in (self.cov_stand, self.cov_maxcov, self.cov_maxfar):
             sp.valueChanged.connect(lambda *_: self._cov_refresh())
         self.cov_walls.valueChanged.connect(lambda *_: self.cov_fill_from_rooms(False, "walls"))
@@ -16238,12 +16241,10 @@ class MainWindow(QMainWindow):
         d.setTextWidth(440)
         return d
 
-    def _build_area_tab(self):
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(10, 10, 10, 10)
+    def _build_area_page(self, lay):
+        """The 'Total areas' step of the Coverage and FAR tab (a step, not a tab of its own: the tab numbers of the program must not shift)."""
         intro = QLabel("The square metres of the buildings (all their storeys together) and of the carports, with one total. "
-                       "The figures come from the Coverage && FAR tab. Save it as a picture or a small PDF and place it on the drawing.")
+                       "The figures come from the steps before. Save it as a picture or a small PDF and place it on the drawing.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         r = QHBoxLayout()
@@ -16273,9 +16274,6 @@ class MainWindow(QMainWindow):
         for w_ in (self.area_floors, self.area_carports):
             w_.toggled.connect(lambda *_: self._area_refresh())
         self.area_title.textChanged.connect(lambda *_: self._area_refresh())
-        self.main_tabs.currentChanged.connect(lambda i: self._area_refresh() if self.main_tabs.widget(i) is self.area_page else None)
-        self.area_page = page
-        self.main_tabs.addTab(page, "Total areas")
         self._area_refresh()
 
     def _area_refresh(self):
