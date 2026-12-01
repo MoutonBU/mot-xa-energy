@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.531
+Current version: 1.86.532
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **The help chatbot uses the offline Gemma (1.86.532).** When Gemma is set up (Menu > Models) and the guide is on Offline, your question goes to Gemma together with the best-matching notes, the release notes and the buttons on screen. Gemma writes the answer live, in English or Afrikaans, and can take you to a tool ('take me to ...') as before. 'Translate to Afrikaans: ...' and 'less AI: ...' typed in the guide are also done by Gemma. If Gemma is not set up, or fails, the guide answers from the built-in notes as before. The offline AI's working memory was doubled (8192) so longer notes fit.
 - **Faster downloads (1.86.531).** The models are fetched through 32 connections as before, but the program now looks up the real download address once instead of for every part (each part used to cost an extra round trip), takes bigger parts, reads bigger blocks, and shows the true current speed (the last few seconds) instead of an average since the start.
 - **Fix: big model downloads sat at 0% (1.86.530).** Before a large download (the 18 GB Gemma 31B, for example) the program made an empty file of the full size first, which on Windows writes every byte as zeros and looks like nothing is happening. The download now starts at once, shows the bar and the speed straight away, and carries on where it stopped if you press Download again. The text under the bar no longer gets replaced by *Not downloaded yet*.
 - **Which model fits this computer (1.86.529).** Menu > Models now reads your graphics card (name and video memory, even before the graphics-card engine is downloaded) and your memory, and tells you for every offline AI model: *fits fully in your graphics card (fast)*, *part on the card, part on the processor (slower)*, *runs on the processor*, or *too big for this computer*. The model that suits the computer best is marked with a star and chosen automatically (for example the 26B on a 16 GB card, the 31B on a 24 GB card). You can still choose *Processor only* with the switch in the same window.

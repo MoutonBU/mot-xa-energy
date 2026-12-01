@@ -120,6 +120,34 @@ def fix_text(text):
     return run("fix", text)
 
 
+def local_ready():
+    """True when the offline Gemma is set up on this computer and the person has not switched it off."""
+    try:
+        import local_ai as LA
+        if not LA.installed():
+            return False
+        try:
+            return _mod().SETTINGS.get("local_ai_off") is not True
+        except Exception:
+            return True
+    except Exception:
+        return False
+
+
+def ask_local(question, history, notes_text, on_token, destinations=""):
+    """The guide's answer from the offline Gemma: it reads the best-matching notes and writes the answer, streamed. Returns the full text."""
+    import local_ai as LA
+    sysm = ("You are the friendly help guide inside the MCP Practice Suite, a desktop program used by a small South African architecture practice. "
+            "Answer in a few short sentences, plainly, naming the exact tab, button or menu to click. Use ONLY the notes below; if the answer is not in them, say you are not sure "
+            "and suggest asking Mouton. Never invent buttons. If the user writes Afrikaans, answer in Afrikaans.\n\nNOTES:\n" + notes_text[:9000])
+    if destinations:
+        sysm += ("\n\nPLACES THE USER CAN BE TAKEN TO (exact names):\n" + destinations[:1800] +
+                 "\nIf the user asks to go to or open one of these, put [[go: exact name]] on the last line and say in one short sentence where you are taking them.")
+    chat = "".join("%s: %s\n" % ("User" if r == "user" else "Guide", t) for r, t in history[-4:])
+    ask = (("Earlier in this chat:\n" + chat + "\n") if chat else "") + "Question: " + question
+    return LA.chat_stream(sysm, ask, on_token, max_tokens=500, temperature=0.2).strip()
+
+
 def run_offline(mode, text):
     """(text, note) without the internet: stock phrases out for 'human'; standard email wording for the translations."""
     import help_write as HW

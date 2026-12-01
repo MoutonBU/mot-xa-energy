@@ -33,6 +33,7 @@ def _icon(name, color, size):
 
 class _Bridge(QObject):
     got = Signal(object, str, bool)
+    part = Signal(object, str)                         # the answer so far, while the offline Gemma is still writing it
 
 
 class HelpPanel(QFrame):
@@ -108,6 +109,7 @@ class HelpPanel(QFrame):
         self.hist = []
         self.br = _Bridge()
         self.br.got.connect(self._reply)
+        self.br.part.connect(lambda lbl, t: (lbl.setText(re.sub(r"\[\[go:.*", "", t).strip() or "..."), self.sa.verticalScrollBar().setValue(0)))
         self.busy = None
         self._mode_look()
         self.clear()
@@ -279,7 +281,7 @@ class HelpPanel(QFrame):
             m.SETTINGS["help_mode"] = "offline"
             m.save_settings()
             self._mode_look()
-            self._note("Offline: answering from the built-in notes. Nothing leaves your computer.")
+            self._note("Offline: %s. Nothing leaves your computer." % ("the offline Gemma reads the built-in notes and answers" if ai_helper.local_ready() else "answering from the built-in notes (set up the offline AI in Models to let Gemma write the answers)"))
             return
         if not ai_helper.has_key():
             txt, ok = QInputDialog.getText(self, "Guide: go online",
@@ -361,6 +363,18 @@ class HelpPanel(QFrame):
                     self.br.got.emit(a, "I could not reach the AI: %s" % e, False)
             threading.Thread(target=work, daemon=True).start()
             return True
+        if ai_helper.local_ready():
+            self.busy = a
+            a.setText("Gemma is writing...")
+
+            def work_l():
+                try:
+                    self.br.got.emit(a, ai_helper.run_local(mode, body), False)
+                except Exception as e:
+                    out_, note_ = ai_helper.run_offline(mode, body)
+                    self.br.got.emit(a, "%s\n\n(%s)" % (out_, note_), False)
+            threading.Thread(target=work_l, daemon=True).start()
+            return True
         out, note = ai_helper.run_offline(mode, body)
         a.setText("%s\n\n(%s)" % (out, note))
         return True
@@ -402,6 +416,8 @@ class HelpPanel(QFrame):
         if long_ and not self.online() and _GENERAL.search(q):
             a.setText(help_topics.overview())               # a new user, offline: the whole walk through from the built-in notes
             return
+        if not self.online() and ai_helper.local_ready():
+            return self._ask_gemma(q, a)
         if not self.online():
             r = self._offline_answer(q)
             a.setText(r or "I do not have a note on that. Try other words (the name of the tool or the button), or click Offline at the top to switch to Online so Claude can think about it.")
@@ -430,6 +446,45 @@ class HelpPanel(QFrame):
             except Exception as e:
                 fb = self._offline_answer(q)
                 self.br.got.emit(a, ("I could not reach the AI (%s).%s" % (e, ("\n\nFrom the built-in notes:\n" + fb) if fb else "")), False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _notes_for(self, q):
+        """The notes that match the question, as plain text for the offline Gemma (it has a small window, so only the best ones go in)."""
+        parts = []
+        for t_, a_ in help_topics.find(q, 5):
+            parts.append("- %s: %s" % (t_, a_))
+        for _s, v_, t_, x_ in help_kb.search(q, 3):
+            parts.append("- (release note %s) %s: %s" % (v_, t_, help_kb.excerpt(x_, q, 600)))
+        wi = help_kb.where_is(self._win(), q, 6)
+        if wi:
+            parts.append("BUTTONS AND MENUS ON SCREEN:\n" + "\n".join("- %s > %s" % (w, l) for _s, w, l in wi))
+        return "\n".join(parts) or help_topics.overview()[:3000]
+
+    def _ask_gemma(self, q, a):
+        """Offline, with Gemma installed: the best notes are handed to Gemma, which writes the answer here, live."""
+        self.busy = a
+        hist = list(self.hist[-4:])
+        self.hist += [("user", q)]
+        notes = self._notes_for(q)
+        a.setText("Gemma is reading the notes...")
+
+        def work():
+            try:
+                dest = ""
+                try:
+                    dest = "\n".join("- " + l_.replace("\u203A", ">") for l_, _f, _s in self._win().command_list())[:1800]
+                except Exception:
+                    pass
+                acc = []
+
+                def tok(t):
+                    acc.append(t)
+                    self.br.part.emit(a, "".join(acc))
+                txt = ai_helper.ask_local(q, hist, notes, tok, dest)
+                self.br.got.emit(a, txt or (self._offline_answer(q) or "I do not have a note on that."), True)
+            except Exception as e:
+                fb = self._offline_answer(q)
+                self.br.got.emit(a, ("The offline AI did not answer (%s).%s" % (e, ("\n\nFrom the built-in notes:\n" + fb) if fb else "")), False)
         threading.Thread(target=work, daemon=True).start()
 
     def _reply(self, label, text, ok):

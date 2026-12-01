@@ -46,18 +46,18 @@ c = U.MailCompose(mp, to="a@b.com", subject="x")
 c.body.setPlainText("Helo wrld.")
 S["ai_mail_ok"] = True
 U._QD.exec = lambda self: U._QD.DialogCode.Accepted if self.windowTitle().startswith("Writing") else 0
-c._ai_fix("fix")
+c.wt._ai_fix("fix")
 assert wait(lambda: c.body.toPlainText() == "Hello world."), c.body.toPlainText()
 print("ok compose fix")
 # not online -> message, nothing sent
 S["online"] = False
-c.body.setPlainText("x"); c._ai_fix("fix"); assert "Online" in c.status.text()
+c.body.setPlainText("x"); c.wt._ai_fix("fix"); assert "Online" in c.status.text()
 # offline: translate and de-AI work without Online; the dialog is accepted by the stub
 c.body.setPlainText("Thank you for your email. Please find the drawings attached.")
-c._ai_fix("af"); assert c.body.toPlainText().startswith("Dankie vir jou e-pos"), c.body.toPlainText()
+c.wt._ai_fix("af"); assert c.body.toPlainText().startswith("Dankie vir jou e-pos"), c.body.toPlainText()
 c.body.setPlainText("I hope this email finds you well! We utilize robust tools.")
-c._ai_fix("human"); assert "utilize" not in c.body.toPlainText() and "hope" not in c.body.toPlainText(), c.body.toPlainText()
-c.body.setPlainText("x"); c._ai_fix("short"); assert "Online" in c.status.text()
+c.wt._ai_fix("human"); assert "utilize" not in c.body.toPlainText() and "hope" not in c.body.toPlainText(), c.body.toPlainText()
+c.body.setPlainText("x"); c.wt._ai_fix("short"); assert "Online" in c.status.text()
 S["online"] = True
 # chat panel
 assert wait(lambda: hasattr(w, "_help")), "bubble"

@@ -326,7 +326,7 @@ def start(key=None, _try=0):
         port = _free_port()
         ngl = _gpu_layers(key, _try)
         exe = gpu_server_path() if ngl else server_path()
-        cmd = [exe, "-m", model_path(key), "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-t", str(max(2, (os.cpu_count() or 4) - 1)),
+        cmd = [exe, "-m", model_path(key), "--host", "127.0.0.1", "--port", str(port), "-c", "8192", "-t", str(max(2, (os.cpu_count() or 4) - 1)),
                "-np", "1", "--no-webui", "--jinja", "--reasoning", "off"]
         if _proc.get("plain"):
             cmd = cmd[:-2]                                    # an older engine without the --reasoning switch
