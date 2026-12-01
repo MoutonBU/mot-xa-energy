@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.522
+Current version: 1.86.523
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Fix: forwarded email signature turned into '[picture - see the original email]' (1.86.523).** A forwarded email now keeps its pictures (signature, logo, banner) and sends them along; a picture that cannot be had is left out completely instead of being replaced by text that squeezed the signature into thin columns. Replies no longer put that text in either. Forwards that older versions already sent show cleanly in the reading view too.
 - **Fix: Done on non-Gmail accounts (IMAP/SMTP) made the email disappear (1.86.522).** Pressing the Done tick (or Move to) on an email that carries a label sent it to the Archive folder instead of the label. It now goes into the folder of the label it carries, and only an email with no label at all is archived. Nothing is deleted.
 - **Menus stay on the screen; choose the voice level in the New message window (1.86.521).** Every drop-down menu of the program (Mail settings, the chat's voice menu, all tools) is now moved back onto the screen when it would run past the right or bottom edge, and a very long menu line is shortened with '...' (hover to read it all). The New message window, the Drawing register email and its send window have a 'Voice: Low / Medium / High' choice next to Speak (Fast, Accurate, Most accurate speech model); a model that is not on the computer yet is fetched in the background.
 - **Models menu, Accurate speech model included, 32-connection downloads (1.86.520).** The installer now carries both the Fast (150 MB) and the Accurate (480 MB) speech models. A new Models menu at the top, next to File, opens one window that lists every speech model and the offline AI (Gemma) models: what is included, what is downloaded, Download, Use this one and Remove. The Most accurate speech model (1.5 GB) is a download from there. All model downloads now use 32 connections at once and carry on where they stopped when the internet drops.

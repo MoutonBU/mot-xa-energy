@@ -2373,6 +2373,7 @@ def mail_fix_images(body, doc, inline, remote_ok, maxw=700):
     """Make every picture in an email either show or vanish (never Qt's big grey 'missing picture' box).
     cid: pictures come from the attachments, data: pictures are decoded, web pictures show only when fetched (inline['url:...'])."""
     seen = {}
+    body = re.sub(r"(?is)<span\b[^>]*>\s*\[picture - see the original email\]\s*</span>", "", body)      # forwards sent by older versions: that text squeezed signature banners into thin columns
     body = _ZSH.zs(body)                                      # the program's zoom (Ctrl + wheel) makes the email's own sizes bigger or smaller too
     cm = [int(x) for x in re.findall(r"(?is)(?<![-\w])max-width\s*:\s*(\d+)\s*px", body)]
     cm = [x for x in cm if x >= 300]
@@ -3320,7 +3321,17 @@ def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="
         html_full += "<br>-- <br>" + "<br>".join(_html.escape(x) for x in sig_text.split("\n"))
         plain_full += "\n\n-- \n" + sig_text
     if quote_html:                                                  # the original email goes below my text and signature; its pictures stay in the original email where the sender put them, they are not copied into this one
-        quote_html = re.sub(r"(?is)<img\b[^>]*\bsrc=[\"']cid:[^\"']*[\"'][^>]*>", "<span style='color:#8a9099;font-size:11px'>[picture - see the original email]</span>", quote_html)
+        fwd_ = "Forwarded message" in quote_html[:1500]
+
+        def _q_img(mm):
+            # a forwarded email keeps its pictures (signature, logo, banner), attached to this email; a reply does not copy them. A picture that cannot be had is taken out
+            # completely: placeholder text in a cut-up banner squeezed the table and made the signature unreadable.
+            ref = re.search(r"(?i)\bsrc=[\"']cid:([^\"'\s>]+)", mm.group(0))
+            data = (quote_inline or {}).get(ref.group(1).lower()) if ref else None
+            if fwd_ and data and mail_sniff(data) in ("png", "jpeg", "gif", "webp"):
+                return mm.group(0)
+            return ""
+        quote_html = re.sub(r"(?is)<img\b[^>]*\bsrc=[\"']cid:[^\"']*[\"'][^>]*>", _q_img, quote_html)
         html_full += quote_html
         plain_full += quote_plain
     msg.set_content(plain_full or " ")
