@@ -1984,6 +1984,15 @@ from PySide6.QtWidgets import (QAbstractItemView as _AIV, QCheckBox as _QCheck, 
                                QTabBar as _QTabBar, QTextBrowser as _QTB, QTextEdit as _QTE, QVBoxLayout as _VB, QWidget as _QW, QLabel as _QL, QDialog as _QD, QFrame as _QF,
                                QScrollArea as _QSA, QSizePolicy as _QSP, QMenu as _QMenu, QComboBox as _QCombo, QInputDialog as _QID)
 
+MAIL_REPAIR_DAYS = 14        # only conversations this recent are ever put back in the Inbox by the repair
+MAIL_UNFILE_DAYS = 21        # a filed conversation with no new email for this long leaves the Inbox
+
+
+def _is_user_label(lid):
+    """A label you made yourself (Gmail gives those ids like Label_12), not Inbox, Sent, Unread, a category tab..."""
+    return bool(lid) and lid not in ("INBOX", "SENT", "DRAFT", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "CHAT") and not str(lid).startswith("CATEGORY_")
+
+
 MAIL_PAGE = 20                                           # conversations per page
 MAIL_SYSTEM = [("INBOX", "Inbox"), ("STARRED", "Starred"), ("SENT", "Sent"), ("DRAFT", "Drafts"), ("SPAM", "Spam"), ("TRASH", "Trash"), ("ALL", "All Mail")]
 MAIL_AUTO_READ = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
@@ -6466,7 +6475,8 @@ class MailPage(_QW):
         ar.setCheckable(True)
         ar.setChecked(bool(self.G.get("mail_auto_read", True)))
         ar.toggled.connect(lambda on: (self.G.__setitem__("mail_auto_read", bool(on)), self.get_M().save_settings()))
-        m.addAction("Put conversations with replies back in the Inbox", lambda: self._repair_inbox())
+        m.addAction("Put recent unfiled conversations with replies back in the Inbox", lambda: self._repair_inbox())
+        m.addAction("Move old filed conversations out of the Inbox", lambda: self._unfile_old())
         m.addAction("Automatic sorting (rules)...", self._rules_dialog)
         m.addAction("New project label (sort emails by project words)...", self._project_dialog)
         n_ = len(self.G.get("mail_scheduled") or [])
@@ -7750,6 +7760,7 @@ class MailPage(_QW):
                 v2_[pg] = nxt
             if label == "INBOX" and not query:
                 self._primary_sweep()
+                self._unfile_old(auto=True)
                 self._repair_inbox(auto=True)
             self._disk_soon()
             if len(self._lcache) > 400:
@@ -7761,13 +7772,13 @@ class MailPage(_QW):
 
     def _repair_inbox(self, auto=False):
         """Conversations that went back and forth with someone (you AND somebody else wrote in them) but are now only under Sent get the Inbox label again.
-        Their groups (labels) stay. Runs once by itself per account, and any time from Settings."""
+        Only recent conversations with none of your own labels: whatever you filed, or left alone for weeks, stays where it is. Runs once by itself per account, and any time from Settings."""
         if self.S.get("imap_host") or not self.S.get("gmail_modify"):
             if not auto:
                 self.say("This needs a Gmail account signed in with permission to change mail", True)
             return
         me = str(self.S.get("mail_address") or "").lower()
-        done_ = self.G.setdefault("mail_repaired", {})
+        done_ = self.G.setdefault("mail_repaired2", {})
         if auto and done_.get(me):
             return
         S = self.S
@@ -7778,7 +7789,7 @@ class MailPage(_QW):
         def work():
             fixed, tok, pages = 0, "", 0
             while pages < 6:
-                prm = {"q": "in:sent -in:inbox -in:trash -in:spam newer_than:365d", "maxResults": 100}
+                prm = {"q": "in:sent -in:inbox -in:trash -in:spam -has:userlabels newer_than:%dd" % MAIL_REPAIR_DAYS, "maxResults": 100}
                 if tok:
                     prm["pageToken"] = tok
                 j = self.mo.gmail_call(S, "GET", "threads", prm) or {}
@@ -7786,6 +7797,11 @@ class MailPage(_QW):
                     try:
                         th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
                         ms = [m.get("labelIds") or [] for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or [])]
+                        if any(_is_user_label(x) for lb in ms for x in lb):
+                            continue                                        # you filed it under a label of your own: it stays where you put it
+                        newest = max([int(m.get("internalDate") or 0) for m in th.get("messages", []) or []] or [0])
+                        if newest and newest < (_time.time() - MAIL_REPAIR_DAYS * 86400) * 1000:
+                            continue                                        # old: only recent conversations are brought back
                         if any("INBOX" in lb for lb in ms) and not any(x in lb for lb in ms for x in TABS):
                             continue
                         if not any("SENT" in lb for lb in ms) or not any("SENT" not in lb and "DRAFT" not in lb for lb in ms):
@@ -7817,6 +7833,68 @@ class MailPage(_QW):
             self._lcache.clear()
             self.load_labels(quiet=True)
             self.load_list(reset=False, quiet=True)
+        self.run(work, done)
+
+    def _unfile_old(self, auto=False):
+        """Conversations that carry one of your own labels and have had no new email for MAIL_UNFILE_DAYS days leave the Inbox: they were filed, so they live in their label.
+        (An earlier version put filed conversations back in the Inbox.) A new email in a conversation still brings it back by itself, like Gmail does."""
+        if self.S.get("imap_host") or not self.S.get("gmail_modify"):
+            if not auto:
+                self.say("This needs a Gmail account signed in with permission to change mail", True)
+            return
+        me = str(self.S.get("mail_address") or "").lower()
+        done_ = self.G.setdefault("mail_unfiled", {})
+        if auto and done_.get(me):
+            return
+        S = self.S
+        if not auto:
+            self.say("Moving old filed conversations out of the Inbox...")
+
+        def work():
+            n, tok, pages = 0, "", 0
+            limit_ms = (_time.time() - MAIL_UNFILE_DAYS * 86400) * 1000
+            while pages < 8:
+                prm = {"q": "in:inbox has:userlabels older_than:%dd" % MAIL_UNFILE_DAYS, "maxResults": 100}
+                if tok:
+                    prm["pageToken"] = tok
+                j = self.mo.gmail_call(S, "GET", "threads", prm) or {}
+                for t in j.get("threads", []) or []:
+                    try:
+                        th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
+                        newest = max([int(m.get("internalDate") or 0) for m in th.get("messages", []) or []] or [0])
+                        if not newest or newest > limit_ms:
+                            continue
+                        if not any(_is_user_label(x) for m in th.get("messages", []) or [] for x in (m.get("labelIds") or [])):
+                            continue
+                        self.mo.gmail_call(S, "POST", "threads/%s/modify" % t["id"], body={"removeLabelIds": ["INBOX"]})
+                        n += 1
+                    except Exception as e:
+                        if "limit" in str(e).lower():
+                            return n, True
+                tok = j.get("nextPageToken", "")
+                pages += 1
+                if not tok:
+                    break
+            return n, False
+
+        def done(res, err):
+            if err:
+                if not auto:
+                    self.say("Could not finish: %s" % err, True)
+                return
+            n, stopped = res
+            if not stopped:
+                done_[me] = True
+                try:
+                    self.get_M().save_settings()
+                except Exception:
+                    pass
+            self._diag("Mail: %d old filed conversation(s) moved out of the Inbox into their labels%s" % (n, " (Gmail limit reached; run again later)" if stopped else ""))
+            if n or not auto:
+                self.say("%d filed conversation%s moved out of the Inbox%s" % (n, "" if n == 1 else "s", "; press it again in a minute (Gmail's limit)" if stopped else ""))
+                self._lcache.clear()
+                self.load_labels(quiet=True)
+                self.load_list(reset=False, quiet=True)
         self.run(work, done)
 
     def _primary_sweep(self):

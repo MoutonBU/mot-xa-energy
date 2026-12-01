@@ -1,0 +1,67 @@
+"""Filed conversations stay filed: the Inbox repair never touches a conversation with one of your own labels or an old one, and old filed ones leave the Inbox."""
+import os, sys, time, types
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["MOT_TEST"] = "1"
+import ui_extras as U
+
+NOW = time.time()
+D = 86400 * 1000
+
+
+def th(tid, msgs):
+    return {"id": tid, "messages": [{"labelIds": lb, "internalDate": str(int(NOW * 1000 - age * D))} for lb, age in msgs]}
+
+
+THREADS = {
+    "recent_unfiled": th("recent_unfiled", [(["SENT"], 2), (["SENT"], 1)]),          # replaced below
+    "old_unfiled": th("old_unfiled", [(["INBOX"], 90), (["SENT"], 89)]),
+    "filed_sent": th("filed_sent", [(["SENT", "Label_1"], 3), (["Label_1"], 4)]),
+    "filed_old_inbox": th("filed_old_inbox", [(["INBOX", "Label_1"], 60), (["SENT", "INBOX", "Label_1"], 59)]),
+    "filed_new_inbox": th("filed_new_inbox", [(["INBOX", "Label_1"], 60), (["INBOX", "Label_1", "UNREAD"], 1)]),
+}
+THREADS["recent_unfiled"] = th("recent_unfiled", [(["SENT"], 2), ([], 1)])             # you wrote, they answered, nothing in the Inbox
+THREADS["recent_unfiled"]["messages"][1]["labelIds"] = ["CATEGORY_UPDATES"]
+mods = {}
+
+
+def call(S, method, path, params=None, body=None, **k):
+    if path == "threads":
+        q = params["q"]
+        if "in:sent" in q:
+            ids = ["recent_unfiled", "old_unfiled", "filed_sent"]
+            assert "-has:userlabels" in q
+        else:
+            ids = ["filed_old_inbox", "filed_new_inbox"]
+        return {"threads": [{"id": i} for i in ids]}
+    if path.startswith("threads/") and path.endswith("/modify"):
+        mods[path.split("/")[1]] = body
+        return {}
+    if path.startswith("threads/"):
+        return THREADS[path.split("/")[1]]
+    return {}
+
+
+def stub():
+    o = types.SimpleNamespace()
+    o.S = {"gmail_modify": True, "mail_address": "me@x.com"}
+    o.G = {}
+    o.mo = types.SimpleNamespace(gmail_call=call)
+    o.say = lambda *a, **k: None
+    o._diag = lambda *a, **k: None
+    o.run = lambda w, d: d(*(lambda r: (r, None))(w()))
+    o._lcache = {}
+    o.load_labels = lambda **k: None
+    o.load_list = lambda **k: None
+    o.get_M = lambda: types.SimpleNamespace(save_settings=lambda: None)
+    return o
+
+
+P = U.MailPage
+o = stub()
+P._repair_inbox(o)
+assert set(mods) == {"recent_unfiled"}, mods                  # filed and old conversations are left alone
+mods.clear()
+o = stub()
+P._unfile_old(o)
+assert set(mods) == {"filed_old_inbox"} and mods["filed_old_inbox"] == {"removeLabelIds": ["INBOX"]}, mods
+print("ok filed")
