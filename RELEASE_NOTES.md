@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.524
+Current version: 1.86.525
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Copy addresses and subject (1.86.525).** The From / To / Cc / Bcc addresses of every email (received or sent) are now blue links. Click one for options, or right-click the header to copy that address, a whole line (To, Cc, Bcc), all addresses, or the subject. Right-click the subject at the top to copy it; it can also be selected with the mouse.
 - **Signature, clickable addresses and Cc on forwards (1.86.524).** (1) A mailbox of its own (e.g. mouton@mcparchitecture.co.za) now signs with its own address, no longer the main Gmail address. (2) The New message window has an *Edit signature* button for your own signature (name, position, phone, email, photo). (3) Every address in the To / Cc / Bcc line of the reading view is clickable: write to it, copy it, write to everybody on the email or copy all addresses. Forwards now carry the Cc and Bcc lines, with the addresses as links.
 - **Fix: forwarded email signature turned into '[picture - see the original email]' (1.86.523).** A forwarded email now keeps its pictures (signature, logo, banner) and sends them along; a picture that cannot be had is left out completely instead of being replaced by text that squeezed the signature into thin columns. Replies no longer put that text in either. Forwards that older versions already sent show cleanly in the reading view too.
 - **Fix: Done on non-Gmail accounts (IMAP/SMTP) made the email disappear (1.86.522).** Pressing the Done tick (or Move to) on an email that carries a label sent it to the Archive folder instead of the label. It now goes into the folder of the label it carries, and only an email with no label at all is archived. Nothing is deleted.

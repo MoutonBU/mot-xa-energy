@@ -3269,7 +3269,7 @@ def mail_addr_html(value, scheme="mcpaddr:"):
         if not ad:
             continue
         shown = ("%s &lt;%s&gt;" % (_html.escape(nm), _html.escape(ad))) if nm and nm != ad else _html.escape(ad)
-        out.append("<a href='%s%s' style='color:inherit;text-decoration:none;border-bottom:1px dotted #8a9099'>%s</a>" % (scheme, _html.escape(ad, True), shown))
+        out.append("<a href='%s%s' style='color:#1a73e8;text-decoration:underline'>%s</a>" % (scheme, _html.escape(ad, True), shown))
     return ", ".join(out)
 
 
@@ -5790,6 +5790,9 @@ class MailPage(_QW):
         f = _QFont()
         f.setPointSize(16)
         self.subject_lbl.setFont(f)
+        self.subject_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.subject_lbl.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.subject_lbl.customContextMenuRequested.connect(self._subj_menu)
         rv.addWidget(self.subject_lbl)
         self.sa = _QSA()
         self.sa.setWidgetResizable(True)
@@ -9016,7 +9019,11 @@ class MailPage(_QW):
                 mail_addr_html(to) if to else "me", ("   cc " + mail_addr_html(cc)) if cc else "", ("   bcc " + mail_addr_html(bcc)) if bcc else ""))
             hd.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.TextSelectableByMouse)
             hd.linkActivated.connect(lambda lk, m=m: self._addr_clicked(lk, m))
-            hd.setToolTip("Click an address to write to it, copy it, or reuse the whole list of people on this email.")
+            hd.setToolTip("Click an address for options, or right-click to copy it, the subject, or all the addresses.")
+            hd._lk = ""
+            hd.linkHovered.connect(lambda lk, h=hd: setattr(h, "_lk", lk))
+            hd.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            hd.customContextMenuRequested.connect(lambda pos, h=hd, m=m: self._hdr_menu(h, m))
             hd.setTextFormat(Qt.TextFormat.RichText)
             hd.setWordWrap(True)
             hd.setMinimumWidth(0)
@@ -9499,6 +9506,35 @@ class MailPage(_QW):
         with open(p, "w", encoding="utf-8") as f:
             f.write("<meta charset='utf-8'>" + body)
         webbrowser.open("file:///" + p.replace("\\", "/"))
+
+    def _hdr_menu(self, h, m):
+        """Right-click on the From/To/Cc/Bcc lines (or the subject): copy an address, a whole line, all the addresses, or the subject."""
+        cb = QApplication.clipboard()
+        mn = _QMenu(self)
+        lk = str(getattr(h, "_lk", "") or "")
+        if lk.startswith("mcpaddr:"):
+            ad = lk[8:]
+            mn.addAction("Copy %s" % ad, lambda: cb.setText(ad))
+            mn.addAction("New email to %s" % ad, lambda: MailCompose(self, ad, "", "", "").exec())
+            mn.addSeparator()
+        for k in ("From", "To", "Cc", "Bcc"):
+            v = mail_header(m, k)
+            ads = [a for _n, a in _getaddr([v]) if a]
+            if ads:
+                mn.addAction("Copy %s: %s" % (k, ", ".join(ads) if len(", ".join(ads)) < 50 else "%d addresses" % len(ads)), (lambda t: (lambda *_: cb.setText(t)))(", ".join(ads)))
+        allv = list(dict.fromkeys(a for _n, a in _getaddr([mail_header(m, k) for k in ("From", "To", "Cc", "Bcc")]) if a))
+        if len(allv) > 1:
+            mn.addAction("Copy all %d addresses" % len(allv), lambda: cb.setText(", ".join(allv)))
+        mn.addSeparator()
+        sj = mail_header(m, "Subject") or self.subject_lbl.text()
+        mn.addAction("Copy subject", lambda: cb.setText(sj))
+        mn.exec(QCursor.pos())
+
+    def _subj_menu(self, pos):
+        mn = _QMenu(self)
+        t = self.subject_lbl.text()
+        mn.addAction("Copy subject", lambda: QApplication.clipboard().setText(t))
+        mn.exec(QCursor.pos())
 
     def _addr_clicked(self, link, m):
         """A click on an address of the header: write to it, copy it, or reuse everybody on the email (To, Cc and Bcc)."""
