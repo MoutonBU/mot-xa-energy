@@ -1984,7 +1984,7 @@ from PySide6.QtWidgets import (QAbstractItemView as _AIV, QCheckBox as _QCheck, 
                                QTabBar as _QTabBar, QTextBrowser as _QTB, QTextEdit as _QTE, QVBoxLayout as _VB, QWidget as _QW, QLabel as _QL, QDialog as _QD, QFrame as _QF,
                                QScrollArea as _QSA, QSizePolicy as _QSP, QMenu as _QMenu, QComboBox as _QCombo, QInputDialog as _QID)
 
-MAIL_PAGE = 50                                           # conversations per page
+MAIL_PAGE = 20                                           # conversations per page
 MAIL_SYSTEM = [("INBOX", "Inbox"), ("STARRED", "Starred"), ("SENT", "Sent"), ("DRAFT", "Drafts"), ("SPAM", "Spam"), ("TRASH", "Trash"), ("ALL", "All Mail")]
 MAIL_AUTO_READ = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
 MAIL_CATEGORIES = [("CATEGORY_PERSONAL", "Primary"), ("CATEGORY_PROMOTIONS", "Promotions"), ("CATEGORY_SOCIAL", "Social"), ("CATEGORY_UPDATES", "Updates")]
@@ -6187,6 +6187,8 @@ class MailPage(_QW):
                 d = _j.load(f)
             if str(d.get("acct", "")).lower() != str(self.S.get("mail_address", "")).lower() or not d.get("acct"):
                 return
+            if int(d.get("ps") or 0) != MAIL_PAGE:                       # saved with another page size: its pages and page addresses do not fit
+                d["lists"], d["toks"] = {}, {}
             for k, v in (d.get("lists") or {}).items():
                 parts = k.split("|")
                 pg_ = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
@@ -6221,7 +6223,7 @@ class MailPage(_QW):
             toks = {"%s|%d" % (v_[0], v_[2]): t_[:13] for v_, t_ in (getattr(self, "_vtok", {}) or {}).items() if not v_[1]}
             tmp = self._disk_path() + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                _j.dump({"acct": str(self.S.get("mail_address", "")).lower(), "lists": lists, "toks": toks, "labels": self.labels}, f)
+                _j.dump({"acct": str(self.S.get("mail_address", "")).lower(), "ps": MAIL_PAGE, "lists": lists, "toks": toks, "labels": self.labels}, f)
             import os as _o
             _o.replace(tmp, self._disk_path())
         except Exception:
@@ -7350,7 +7352,7 @@ class MailPage(_QW):
         if self.label == "INBOX" and not self.query:
             self.load_list(reset=True)
 
-    MAIL_AHEAD = 4                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
+    MAIL_AHEAD = 10                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
 
     def _view(self):
         return (self.label, self.query, 0 if self.S.get("imap_host") else self.cat)
