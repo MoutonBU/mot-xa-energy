@@ -5,7 +5,9 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QWidget
 
 RATE = 16000
 MODELS = {"fast": ("base", "Fast (about 150 MB)"), "good": ("small", "Accurate (about 480 MB)"), "best": ("medium", "Most accurate, slower (about 1.5 GB)")}
@@ -39,6 +41,29 @@ _model = {}
 _lock = threading.Lock()
 
 
+def model_cached(size):
+    """True when this Whisper model is already on the computer (so starting it needs no download)."""
+    try:
+        d = os.path.join(model_dir(), "models--Systran--faster-whisper-" + size, "snapshots")
+        return os.path.isdir(d) and any(os.path.isfile(os.path.join(d, x, "model.bin")) for x in os.listdir(d))
+    except Exception:
+        return False
+
+
+def warm(size):
+    """Loads the model in the background, so the first press of the microphone answers at once."""
+    if size in _model or not model_cached(size):
+        return
+    threading.Thread(target=lambda: _safe_load(size), daemon=True).start()
+
+
+def _safe_load(size):
+    try:
+        load(size)
+    except Exception:
+        pass
+
+
 def load(size, progress=None):
     with _lock:
         if size in _model:
@@ -59,14 +84,17 @@ def transcribe(audio, size="small", lang="", progress=None):
 
 
 class Voice(QObject):
-    """start() listens until you stop talking (or press again); the text arrives with `text`."""
+    """start() listens until you stop talking (or press again). While you talk, `partial` shows the words so far; `text` is the final text."""
     state = Signal(str)      # status line for the user
     text = Signal(str)
+    partial = Signal(str)
     failed = Signal(str)
     level = Signal(float)
+    active = Signal(bool)    # True while recording
 
-    SILENCE = 1.6            # seconds of quiet that ends the recording
+    SILENCE = 1.2            # seconds of quiet that ends the recording
     MAXSEC = 90
+    THRESH = 0.012
 
     def __init__(self, parent=None, size="good", lang=""):
         super().__init__(parent)
@@ -74,57 +102,107 @@ class Voice(QObject):
         self.listening = False
         self._chunks = []
         self._stream = None
+        self._heard = False
+        self._quiet_since = None
+        self._t0 = 0.0
+        self._busy_partial = False
 
-    def start(self):
+    def _name(self):
+        return MODELS.get(self.size, MODELS["good"])[0]
+
+    def start(self, device_ok=None):
         if self.listening:
             return
-        ok, why = available()
+        ok, why = available() if device_ok is None else (device_ok, "")
         if not ok:
             self.failed.emit(why)
             return
+        self._reset()
         import sounddevice as sd
-        import numpy as np
-        self._chunks = []
-        self._t0 = time.time()
-        self._heard = False
-        self._quiet_since = None
-
-        def cb(indata, frames, t, status):
-            x = indata[:, 0].copy()
-            self._chunks.append(x)
-            rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
-            now = time.time()
-            if rms > 0.012:
-                self._heard, self._quiet_since = True, None
-            elif self._quiet_since is None:
-                self._quiet_since = now
-            try:
-                self.level.emit(rms)
-            except Exception:
-                pass
-            if (self._heard and self._quiet_since and now - self._quiet_since > self.SILENCE) or now - self._t0 > self.MAXSEC:
-                threading.Thread(target=self.stop, daemon=True).start()
         try:
-            self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", callback=cb, blocksize=1600)
+            self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", callback=lambda indata, f, t, st: self.feed(indata[:, 0].copy()), blocksize=1600)
             self._stream.start()
         except Exception as e:
             self.failed.emit("the microphone could not be opened (%s)" % e)
             return
-        self.listening = True
-        self.state.emit("Listening... talk now (it stops when you pause, or press the microphone again)")
+        self._go()
 
-    def stop(self):
+    def _reset(self):
+        self._chunks = []
+        self._t0 = time.time()
+        self._heard = False
+        self._quiet_since = None
+        self._busy_partial = False
+        self._last_partial = 0.0
+
+    def _go(self):
+        self.listening = True
+        self.active.emit(True)
+        self.state.emit("Listening... talk now (it stops when you pause, or press the microphone again)")
+        if self.size not in _model:
+            warm_thread = threading.Thread(target=lambda: _safe_load(self._name()), daemon=True)
+            warm_thread.start()
+
+    def feed(self, x):
+        """One block of microphone audio (float32, 16 kHz). Tracks the level, spots the pause, starts the live words."""
+        import numpy as np
         if not self.listening:
+            return
+        self._chunks.append(x)
+        rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
+        now = time.time()
+        if rms > self.THRESH:
+            self._heard, self._quiet_since = True, None
+        elif self._quiet_since is None:
+            self._quiet_since = now
+        try:
+            self.level.emit(rms)
+        except Exception:
+            pass
+        if self._heard and now - self._last_partial > 1.3 and not self._busy_partial and self._name_loaded():
+            self._last_partial = now
+            self._busy_partial = True
+            n = sum(len(c) for c in self._chunks)
+            if n > RATE * 0.8:
+                audio = np.concatenate(self._chunks)[-RATE * 25:]
+                threading.Thread(target=self._partial_work, args=(audio,), daemon=True).start()
+            else:
+                self._busy_partial = False
+        if (self._heard and self._quiet_since and now - self._quiet_since > self.SILENCE) or now - self._t0 > self.MAXSEC:
+            if self.listening:
+                self.listening = False
+                threading.Thread(target=self.stop, kwargs={"_auto": True}, daemon=True).start()
+
+    def _name_loaded(self):
+        return self._name() in _model
+
+    def _partial_work(self, audio):
+        try:
+            t = transcribe(audio, self._name(), self.lang)
+            if t and (self.listening or self._busy_partial):
+                self.partial.emit(t)
+        except Exception:
+            pass
+        self._busy_partial = False
+
+    def stop(self, _auto=False):
+        if not self.listening and not _auto:
             return
         self.listening = False
         try:
-            self._stream.stop()
-            self._stream.close()
+            if self._stream:
+                self._stream.stop()
+                self._stream.close()
         except Exception:
             pass
         self._stream = None
+        self.active.emit(False)
+        self.finish()
+
+    def finish(self):
         import numpy as np
         audio = np.concatenate(self._chunks) if self._chunks else np.zeros(0, dtype="float32")
+        self._t0 = 0.0
         if not self._heard or len(audio) < RATE * 0.4:
             self.state.emit("")
             self.failed.emit("I did not hear anything. Check that the right microphone is selected in Windows.")
@@ -134,7 +212,7 @@ class Voice(QObject):
 
     def _work(self, audio):
         try:
-            t = transcribe(audio, MODELS.get(self.size, MODELS["good"])[0], self.lang, progress=lambda s: self.state.emit(s))
+            t = transcribe(audio, self._name(), self.lang, progress=lambda s: self.state.emit(s))
         except Exception as e:
             self.state.emit("")
             self.failed.emit("speech to text failed (%s)" % e)
@@ -144,3 +222,77 @@ class Voice(QObject):
             self.text.emit(t)
         else:
             self.failed.emit("I could not make out any words.")
+
+
+class VoiceBar(QWidget):
+    """The strip that shows the microphone is live: a red dot, a moving sound wave of what it hears, the time, and what it is doing."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(34)
+        self._lv = [0.0] * 60
+        self._on = False
+        self._busy = ""
+        self._t0 = 0.0
+        self._tm = QTimer(self)
+        self._tm.setInterval(45)
+        self._tm.timeout.connect(self.update)
+        self.hide()
+
+    def attach(self, voice):
+        voice.level.connect(self.push)
+        voice.active.connect(self.set_active)
+        voice.state.connect(self.set_busy)
+        return self
+
+    def push(self, rms):
+        self._lv.append(min(1.0, rms * 9.0))
+        del self._lv[0]
+
+    def set_active(self, on):
+        self._on = bool(on)
+        if on:
+            self._t0 = time.time()
+            self._lv = [0.0] * 60
+            self._busy = ""
+            self.show()
+            self._tm.start()
+        elif not self._busy:
+            self._tm.stop()
+            self.hide()
+
+    def set_busy(self, text):
+        if text and not text.startswith("Listening"):
+            self._busy = text
+            self.show()
+            self._tm.start()
+        elif not text:
+            self._busy = ""
+            if not self._on:
+                self._tm.stop()
+                self.hide()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(60, 20, 26) if self._on else QColor(34, 38, 46))
+        p.drawRoundedRect(0, 0, w, h, 10, 10)
+        if self._on:
+            on = int(time.time() * 2) % 2 == 0
+            p.setBrush(QColor(235, 64, 82) if on else QColor(150, 40, 52))
+            p.drawEllipse(12, h // 2 - 5, 10, 10)
+            p.setPen(QColor(255, 220, 224))
+            tt = int(time.time() - self._t0)
+            p.drawText(30, 0, 120, h, Qt.AlignVCenter | Qt.AlignLeft, "Listening  %d:%02d" % (tt // 60, tt % 60))
+            x0, bw = 150, 4
+            n = max(1, (w - x0 - 12) // bw)
+            lv = self._lv[-n:]
+            p.setBrush(QColor(255, 120, 135))
+            for i, v in enumerate(lv):
+                bh = max(2.0, v * (h - 8))
+                p.drawRoundedRect(x0 + i * bw, int((h - bh) / 2), 2, int(bh), 1, 1)
+        else:
+            p.setPen(QColor(200, 205, 214))
+            p.drawText(14, 0, w - 20, h, Qt.AlignVCenter | Qt.AlignLeft, self._busy or "")

@@ -97,6 +97,13 @@ class HelpPanel(QFrame):
         row.addWidget(self.inp, 1)
         row.addWidget(self.mic)
         row.addWidget(go)
+        self.vbar = None
+        try:
+            import voice_input as _vi
+            self.vbar = _vi.VoiceBar()
+            v.addWidget(self.vbar)
+        except Exception:
+            pass
         v.addLayout(row)
         self.hist = []
         self.br = _Bridge()
@@ -118,8 +125,16 @@ class HelpPanel(QFrame):
             self._vc = vi.Voice(self, st.get("voice_model") or "good", st.get("voice_lang") or "")
             self._vc.state.connect(lambda t: self.inp.setPlaceholderText(t or "Ask, or say: take me to Costing..."))
             self._vc.text.connect(self._heard)
+            self._vc.partial.connect(lambda t: self.inp.setText(t) if self._vc.listening else None)
+            self._vc.active.connect(self._mic_look)
+            if self.vbar is not None:
+                self.vbar.attach(self._vc)
             self._vc.failed.connect(lambda why: self.inp.setPlaceholderText("Voice input: " + why))
         return self._vc
+
+    def _mic_look(self, on):
+        self.mic.setText("\u23F9" if on else "\U0001F3A4")
+        self.mic.setStyleSheet("QPushButton{background:#c0293a;color:white;border-radius:8px;}" if on else "")
 
     def _heard(self, t):
         self.inp.setText(t)
@@ -237,6 +252,12 @@ class HelpPanel(QFrame):
         if getattr(self, "_look", None) != self._dark():        # the mode was switched while the panel was closed
             self.restyle()
         super().showEvent(e)
+        try:
+            if self._set().get("voice_engine") != "windows":
+                import voice_input as vi
+                vi.warm(vi.MODELS.get(self._set().get("voice_model") or "good", vi.MODELS["good"])[0])
+        except Exception:
+            pass
 
     # ---- mode: offline notes, or Claude with your own key
     def _win(self):

@@ -254,3 +254,25 @@ def refresh_async(M, force=False, report=False):
         finally:
             _state["busy"] = False
     threading.Thread(target=work, daemon=True).start()
+
+
+def find(text):
+    """The saved contact a spoken instruction is about ('write a mail to Hennie saying...'): (name, address, first name). Address is '' when it is not clear which one."""
+    m = re.search(r"\b(?:to|vir|aan|for)\s+([A-Z][\w'\u2019-]*(?:\s+[A-Z][\w'\u2019-]*){0,2})", text or "")
+    if not m:
+        return "", "", ""
+    toks = [t.lower() for t in m.group(1).split()]
+    first = m.group(1).split()[0]
+    try:
+        items = list(model().stringList())
+    except Exception:
+        items = []
+    hits = [x for x in items if all(t in x.lower() for t in toks)]
+    while not hits and len(toks) > 1:                      # 'Hennie Burger Architects' -> try fewer words
+        toks = toks[:-1]
+        hits = [x for x in items if all(t in x.lower() for t in toks)]
+    if len(hits) == 1:
+        mm = re.search(r"<([^>]+)>", hits[0])
+        nm = re.sub(r"\s*<[^>]*>", "", hits[0]).strip().strip('"')
+        return nm, (mm.group(1) if mm else hits[0].strip()), (nm.split()[0] if nm else first)
+    return m.group(1), "", first

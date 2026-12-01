@@ -4132,6 +4132,7 @@ class MailCompose(_QD):
     """New email, reply, reply to all or forward, with my signature. Sends through the Gmail account that is signed in."""
     _prog = _Signal(int, str)
     _ai_done = _Signal()
+    _draft_done = _Signal()
 
     def __init__(self, page, to="", cc="", subject="", html_body="", in_reply_to="", references="", thread_id="", quote=None):
         super().__init__(page)
@@ -4227,8 +4228,20 @@ class MailCompose(_QD):
         self.ai_btn.clicked.connect(self._ai_menu)
         self._ai_done.connect(self._ai_finish)
         bar.addWidget(self.ai_btn)
+        self.mic_btn = _QPB("\U0001F3A4 Speak")
+        self.mic_btn.setToolTip("Talk instead of typing. Say 'write a mail to Hennie saying we are busy with the drawings and he will have them shortly' and the email is written for you. "
+                                "Anything else you say is typed into the message where the cursor is.")
+        self.mic_btn.clicked.connect(self._voice_toggle)
+        self._draft_done.connect(self._draft_finish)
+        bar.addWidget(self.mic_btn)
         bar.addStretch(1)
         v.addLayout(bar)
+        try:
+            import voice_input as _vi
+            self.vbar = _vi.VoiceBar()
+            v.addWidget(self.vbar)
+        except Exception:
+            self.vbar = None
         self.att_lbl = _QL("")
         self.att_lbl.setWordWrap(True)
         v.addWidget(self.att_lbl)
@@ -4459,6 +4472,90 @@ class MailCompose(_QD):
         if b.clickedButton() is att:
             self._attach()
         return b.clickedButton() is anyway
+
+    # ---- speaking
+    def _voice_obj(self):
+        if getattr(self, "_vc", None) is None:
+            import voice_input as vi
+            self._vc = vi.Voice(self, self.S.get("voice_model") or "good", self.S.get("voice_lang") or "")
+            self._vc.state.connect(lambda t: self.status.setText(t) if t else None)
+            self._vc.partial.connect(lambda t: self.status.setText("Hearing: " + t[-120:]) if self._vc.listening else None)
+            self._vc.text.connect(self._voice_text)
+            self._vc.failed.connect(lambda why: self.status.setText("Voice: " + why))
+            self._vc.active.connect(lambda on: self.mic_btn.setStyleSheet("QPushButton{background:#c0293a;color:white;}" if on else ""))
+            self._vc.active.connect(lambda on: self.mic_btn.setText("\u23F9 Stop" if on else "\U0001F3A4 Speak"))
+            if self.vbar is not None:
+                self.vbar.attach(self._vc)
+        return self._vc
+
+    def _voice_toggle(self):
+        import voice_input as vi
+        ok, why = vi.available()
+        if not ok:
+            self.status.setText("Voice is not available: %s." % why)
+            return
+        vc = self._voice_obj()
+        if vc.listening:
+            vc.stop()
+        else:
+            vc.size, vc.lang = self.S.get("voice_model") or "good", self.S.get("voice_lang") or ""
+            vc.start()
+
+    def _voice_text(self, t):
+        import ai_helper as _AH
+        if _AH.is_instruction(t):
+            self._voice_draft(t)
+        else:
+            self.body.insertPlainText(t + " ")
+            self.status.setText("Typed what you said.")
+
+    def _voice_draft(self, instr):
+        import ai_helper as _AH
+        import local_ai as _LA
+        import contacts as _CT
+        on, loc = _AH.available(), bool(_LA.installed())
+        wr = self.S.get("writer", "auto")
+        eng = "online" if (wr == "online" and on) else "local" if loc else "online" if on else ""
+        if not eng:
+            self.status.setText("To write an email from your voice, set up the offline AI (Writing menu, last item) or turn Online on.")
+            return
+        if eng == "online" and not self.S.get("ai_mail_ok"):
+            from PySide6.QtWidgets import QMessageBox as _MB
+            if _MB.question(self, "Writing help", "This sends what you said to your AI provider using your own key. Continue?") != _MB.StandardButton.Yes:
+                return
+            self.S["ai_mail_ok"] = True
+            try:
+                self.page.get_M().save_settings()
+            except Exception:
+                pass
+        nm, ad, first = _CT.find(instr)
+        self._draft_to = (nm, ad)
+        self.status.setText("Writing the email from what you said (%s)..." % ("on this computer" if eng == "local" else "Claude"))
+        box = {}
+
+        def work():
+            try:
+                box["out"] = _AH.draft_email(instr, eng, nm)
+            except Exception as e:
+                box["err"] = str(e)
+            self._draft_box = box
+            self._draft_done.emit()
+        _th.Thread(target=work, daemon=True).start()
+
+    def _draft_finish(self):
+        box = getattr(self, "_draft_box", {})
+        if "err" in box:
+            self.status.setText("Could not write it: %s" % box["err"])
+            return
+        subj, body = box.get("out", ("", ""))
+        nm, ad = getattr(self, "_draft_to", ("", ""))
+        if ad and not self.to.text().strip():
+            self.to.setText(ad)
+        if subj and not self.subject.text().strip():
+            self.subject.setText(subj)
+        cur = self.body.toPlainText().strip()
+        self.body.setPlainText((cur + "\n\n" + body) if cur else body)
+        self.status.setText("Email written from your voice%s. Read it before you send." % ("" if ad or not nm else " (no saved address for %s: fill in To)" % nm))
 
     def _ai_menu(self):
         import ai_helper as _AH

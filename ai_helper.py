@@ -81,6 +81,38 @@ def run_local(mode, text):
     return out or text
 
 
+DRAFT_SYSTEM = ("You write emails for Mouton Burger, an architect at MCP Architecture & Interiors in South Africa. He dictated what he wants to say; write the email he will send. "
+                "Rules: natural, warm, professional, plain everyday words, short (usually 2 to 5 sentences). Write in the language he spoke (Afrikaans if the instruction is Afrikaans, "
+                "unless he names another language). Use ONLY the facts he gave: never invent dates, times, prices, amounts, names, attachments, meetings or promises that he did not say. "
+                "Greet the recipient by first name if a name was given, otherwise 'Hi,' (Afrikaans: 'Goeie dag,'). End with 'Kind regards,' (Afrikaans: 'Groete,') and no name: his signature is added by the program. "
+                "Reply in exactly this form: first line 'Subject: <short subject>', then a blank line, then the email body. Nothing else.")
+_INSTR = re.compile(r"^\W*(?:(?:ok(?:ay)?|hey|hi|please|asseblief|can you|could you|would you|kan jy|sal jy|i want you to|i need you to)[\s,]+)*"
+                    r"(?:write|draft|compose|create|make|prepare|send|skryf|stuur|maak|stel|saamstel)\b.{0,80}?\b(?:mails?|e-?mails?|e-?pos|epos|letter|brief|message|boodskap|note|nota)\b", re.I | re.S)
+
+
+def is_instruction(text):
+    """True when what was said is an order to write an email ('write a mail to ... saying ...'), not words to type into the email."""
+    return bool(_INSTR.search(text or ""))
+
+
+def draft_email(instruction, engine="local", to_name=""):
+    """(subject, body) written from a spoken instruction. engine: 'local' (Gemma on this computer) or 'online' (Claude)."""
+    import local_ai as _LA
+    lang = "Afrikaans" if _LA.looks_afrikaans(instruction) else "English"
+    ask = "WRITE THE EMAIL IN %s.\n\nInstruction: %s" % (lang.upper(), instruction.strip()) + ("\n\n(The recipient is: %s)" % to_name if to_name else "")
+    if engine == "local":
+        import local_ai as LA
+        out = LA.chat(DRAFT_SYSTEM, ask, max_tokens=700, temperature=0.4)
+    else:
+        out = _mod().ai_request(ask, max_tokens=900, system=DRAFT_SYSTEM, model=_fast_model(), effort=_effort()).strip()
+    out = re.sub(r"^```\w*\n|\n```$", "", out).strip()
+    out = "\n".join(l for l in out.splitlines() if not re.match(r"^\s*\[[^\]]+\]\s*$", l)).strip()
+    m = re.match(r"\s*(?:subject|onderwerp)\s*:\s*(.+?)\s*\n+(.*)$", out, re.I | re.S)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return "", out
+
+
 def fix_text(text):
     return run("fix", text)
 
