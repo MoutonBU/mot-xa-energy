@@ -702,10 +702,10 @@ def deliver(S, m, bcc_me=False, thread_id="", progress=None):
         if bcc_me and me:
             m["Bcc"] = me
         info = mail_oauth.send(S, k, m, thread_id, progress=(lambda f: progress(f, "Sending")) if progress else None) or {}
-        if thread_id and k == "gmail":
+        if k == "gmail" and (thread_id or info.get("threadId")):
             if progress:
                 progress(1.0, "Keeping it in the conversation")                           # a reply belongs to the conversation: it stays in the inbox (Gmail files what you send under Sent only)
-            keep_in_inbox(S, [t_ for t_ in (thread_id, info.get("threadId")) if t_], info.get("id", ""))
+            keep_in_inbox(S, [t_ for t_ in (thread_id, info.get("threadId")) if t_], info.get("id", ""), conversation_only=not thread_id)
         return
     c = {x: S.get(x, "") for x in ("smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass")}
     rc = [a for hdr in ("To", "Cc") for a in addresses(m[hdr] or "")] + ([me] if bcc_me and me else [])
@@ -730,7 +730,7 @@ def _mail_diag(text):
         pass
 
 
-def keep_in_inbox(S, tids, sent_id=""):
+def keep_in_inbox(S, tids, sent_id="", conversation_only=False):
     """A reply sent from the program keeps its conversation in the Inbox. Gmail files a sent message under Sent only, and it attaches the reply to the
     conversation a moment AFTER it accepted it, so the Inbox label is put on the whole conversation now, and checked again after 3 and 10 seconds
     (repaired when a message, the reply included, is still without it). Every step is written to the diagnostics log."""
@@ -742,10 +742,40 @@ def keep_in_inbox(S, tids, sent_id=""):
     # so a conversation with someone you write back and forth with is moved to Primary when you reply (what Gmail's own 'Move to Primary' does).
     TABS = ["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]
     BODY = {"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": TABS}
+    SYS = {"INBOX", "SENT", "DRAFT", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "CHAT"}
+
+    def group_labels(t_):
+        """The labels you put on this conversation (your own groups), so the reply and the client's next mail land in the same group."""
+        th = mail_oauth.gmail_call(S, "GET", "threads/%s" % t_, {"format": "minimal"})
+        out = []
+        for m in th.get("messages") or []:
+            for x in m.get("labelIds") or []:
+                if x not in SYS and not x.startswith("CATEGORY_") and x not in out:
+                    out.append(x)
+        return out, th
+
+    if conversation_only:
+        # a mail written from scratch (no reply) only counts as a conversation when somebody has already written back in that thread
+        keep = []
+        for t_ in tids:
+            try:
+                th = mail_oauth.gmail_call(S, "GET", "threads/%s" % t_, {"format": "minimal"})
+                if any("SENT" not in (m.get("labelIds") or []) for m in th.get("messages") or []):
+                    keep.append(t_)
+            except Exception:
+                pass
+        tids = keep
+        if not tids:
+            return
 
     def put(t_):
         try:
-            mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body=BODY)
+            body = dict(BODY)
+            try:
+                body["addLabelIds"] = BODY["addLabelIds"] + [x for x in group_labels(t_)[0] if x not in BODY["addLabelIds"]]
+            except Exception:
+                pass
+            mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body=body)
         except Exception:                                                  # an account that refuses the tab labels still gets the Inbox one
             mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
 
