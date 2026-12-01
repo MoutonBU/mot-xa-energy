@@ -188,9 +188,10 @@ class ModelsDialog(QDialog):
             if QMessageBox.question(self, "Download", "%s\n\nDownload it anyway?" % LA.fit(key)[1]) != QMessageBox.StandardButton.Yes:
                 return
         self.busy[rid] = True
-        self.rows[rid]["bar"].setValue(0)
-        self.rows[rid]["status"].setText("Starting the download with 32 connections...")
         self.refresh()
+        self.rows[rid]["bar"].setValue(0)
+        self.rows[rid]["status"].setTextFormat(Qt.TextFormat.PlainText)
+        self.rows[rid]["status"].setText("Starting the download with 32 connections...")
 
         def work():
             try:

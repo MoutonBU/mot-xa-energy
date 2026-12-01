@@ -46,17 +46,18 @@ def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=N
     seg = max(1 << 20, min(16 << 20, total // (connections * 2)))
     n = (total + seg - 1) // seg
     done = set()
-    if os.path.isfile(part) and os.path.getsize(part) == total and os.path.isfile(state):
+    if os.path.isfile(part) and os.path.isfile(state):
         try:
             d = json.load(open(state))
             if d.get("total") == total and d.get("seg") == seg:
                 done = set(d.get("done", []))
         except Exception:
             done = set()
-    if not (os.path.isfile(part) and os.path.getsize(part) == total):
-        with open(part, "wb") as f:
-            f.truncate(total)
+    if not done or not os.path.isfile(part):
+        open(part, "wb").close()          # no pre-sizing: on Windows that writes every byte of a 18 GB file as zeros first, and nothing seems to happen
         done = set()
+    if progress:
+        progress(sum(min(seg, total - i * seg) for i in done), total, 0.0)          # the bar and the text show at once
     lock = threading.Lock()
     todo = [i for i in range(n) if i not in done]
     got = [sum(min(seg, total - i * seg) for i in done)]
@@ -126,6 +127,8 @@ def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=N
         raise RuntimeError("stopped")
     if err or len(done) != n:
         raise RuntimeError("the download did not complete (%s). Press Download again to carry on." % (err[0] if err else "parts missing"))
+    if os.path.getsize(part) != total:
+        raise RuntimeError("the file on disk is the wrong size; press Download again")
     os.replace(part, dest)
     try:
         os.remove(state)
