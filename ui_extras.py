@@ -3970,6 +3970,132 @@ class MailScheduledDialog(_QD):
             self.refill()
 
 
+class LabelPicker(_QW):
+    """A small pop-up to pick a label or folder: a search box on top and a short list that scrolls (instead of a menu that fills two screens when there
+    are hundreds of labels). Type to narrow the list, Enter picks the first match, Esc closes. Recently used labels come first.
+    entries: [(key, text, icon or None, indent, checked or None)]; picked(key) is called with the choice."""
+
+    def __init__(self, parent, title, entries, picked, recent=(), extra=None):
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem, QLineEdit as _LE, QFrame as _FR
+        super().__init__(parent, Qt.WindowType.Popup)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._picked, self._entries = picked, entries
+        self.setObjectName("lpick")
+        dark = self.palette().color(self.palette().ColorRole.Window).lightness() < 128
+        bg, fg, line, mute = ("#1f2125", "#eceef0", "#3a3f46", "#8a8f98") if dark else ("#ffffff", "#1c1f23", "#c9ccd2", "#6b7280")
+        self.setStyleSheet("#lpick{background:%s;border:1px solid %s;border-radius:8px;} QLabel{color:%s;} QLineEdit{background:%s;color:%s;border:1px solid %s;border-radius:6px;padding:5px 8px;}"
+                           "QListWidget{background:%s;color:%s;border:none;outline:0;} QListWidget::item{padding:4px 6px;border-radius:4px;}"
+                           "QListWidget::item:selected{background:#d8132b;color:#ffffff;}" % (bg, line, mute, bg, fg, line, bg, fg))
+        v = _VB(self)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(6)
+        t = _QL(title)
+        t.setStyleSheet("font-weight:700;")
+        v.addWidget(t)
+        self.find = _LE()
+        self.find.setPlaceholderText("Search %d labels..." % len([e for e in entries if e[0] not in ("__new__",)]))
+        self.find.setClearButtonEnabled(True)
+        v.addWidget(self.find)
+        self.lst = QListWidget()
+        self.lst.setUniformItemSizes(True)
+        self.lst.setMinimumHeight(120)
+        v.addWidget(self.lst, 1)
+        self._recent = [k for k in recent if any(e[0] == k for e in entries)][:6]
+        self._extra = extra or []
+        self._fill("")
+        self.find.textChanged.connect(self._fill)
+        self.find.returnPressed.connect(self._enter)
+        self.lst.itemClicked.connect(self._click)
+        self.lst.itemActivated.connect(self._click)
+        self.find.installEventFilter(self)
+        self.resize(340, 420)
+
+    def _item(self, key, text, icon, indent, checked, bold=False):
+        from PySide6.QtWidgets import QListWidgetItem
+        it = QListWidgetItem(("    " * int(indent or 0)) + text)
+        if icon is not None:
+            it.setIcon(icon)
+        if checked is not None:
+            it.setText(("\u2713  " if checked else "     ") + it.text())
+        if bold:
+            f = it.font()
+            f.setBold(True)
+            it.setFont(f)
+        it.setData(Qt.ItemDataRole.UserRole, key)
+        it.setToolTip(text)
+        self.lst.addItem(it)
+        return it
+
+    def _head(self, text):
+        from PySide6.QtWidgets import QListWidgetItem
+        it = QListWidgetItem(text.upper())
+        it.setFlags(Qt.ItemFlag.NoItemFlags)
+        f = it.font()
+        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+        f.setBold(True)
+        it.setFont(f)
+        self.lst.addItem(it)
+
+    def _fill(self, q):
+        self.lst.clear()
+        words = q.lower().split()
+        by = {e[0]: e for e in self._entries}
+        if not words:
+            for k, txt, ic, ind, chk in self._extra:
+                self._item(k, txt, ic, 0, chk, True)
+            if self._recent:
+                self._head("Recent")
+                for k in self._recent:
+                    e = by[k]
+                    self._item(e[0], e[1].split("/")[-1] + (("   (" + e[1].rsplit("/", 1)[0] + ")") if "/" in e[1] else ""), e[2], 0, e[4])
+                self._head("All labels")
+            for e in self._entries:
+                self._item(e[0], e[1].split("/")[-1], e[2], e[3], e[4])
+        else:
+            for k, txt, ic, ind, chk in self._extra:
+                if all(w in txt.lower() for w in words):
+                    self._item(k, txt, ic, 0, chk, True)
+            hits = [e for e in self._entries if all(w in e[1].lower() for w in words)]
+            hits.sort(key=lambda e: (not e[1].split("/")[-1].lower().startswith(words[0]), e[1].lower()))
+            for e in hits:
+                self._item(e[0], e[1], e[2], 0, e[4])                   # the full path, so 'Albertsdal x 45/Perimeter wall' is clear
+            if not hits:
+                self._item("__new__:" + q.strip(), 'Create the label "%s"' % q.strip(), None, 0, None, True)
+        for i in range(self.lst.count()):
+            if self.lst.item(i).flags() & Qt.ItemFlag.ItemIsEnabled:
+                self.lst.setCurrentRow(i)
+                break
+
+    def eventFilter(self, o, e):
+        from PySide6.QtCore import QEvent
+        if o is self.find and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_PageDown, Qt.Key.Key_PageUp):
+            self.lst.setFocus()
+            self.lst.keyPressEvent(e)
+            return True
+        return False
+
+    def _enter(self):
+        it = self.lst.currentItem()
+        if it is not None:
+            self._click(it)
+
+    def _click(self, it):
+        k = it.data(Qt.ItemDataRole.UserRole)
+        if k is None:
+            return
+        self.close()
+        QTimer.singleShot(0, lambda: self._picked(k))
+
+    def popup(self, at):
+        scr = QApplication.screenAt(at) or QApplication.primaryScreen()
+        g = scr.availableGeometry()
+        x = min(max(g.left(), at.x()), g.right() - self.width())
+        y = min(max(g.top(), at.y()), g.bottom() - self.height())
+        self.move(x, y)
+        self.show()
+        self.find.setFocus()
+
+
 class MailCompose(_QD):
     """New email, reply, reply to all or forward, with my signature. Sends through the Gmail account that is signed in."""
     _prog = _Signal(int, str)
@@ -5449,11 +5575,11 @@ class MailPage(_QW):
             b.clicked.connect(fn)
             b.setVisible(False)
             self.bulk.append(b)
-        lb = _QPB("Label as")
+        lb = _QPB("Label as  \u25be")
         lb.setVisible(False)
-        self.label_menu = _QMenu(lb)
-        self.label_menu.aboutToShow.connect(self._fill_label_menu)
-        lb.setMenu(self.label_menu)
+        self.label_menu = _QMenu(lb)                                  # kept for older callers; the button opens the searchable list
+        lb.clicked.connect(lambda: self.pick_label(self.checked_ids() or ([self.cur] if self.cur else []), set(), move=False,
+                                                   at=lb.mapToGlobal(lb.rect().bottomLeft())))
         self.bulk.append(lb)
         tb.addWidget(self.refresh_btn)
         for b in self.bulk:
@@ -6665,8 +6791,8 @@ class MailPage(_QW):
         self._dlg_col = cc._hx if cc else ""
         return le.text().strip().replace("/", "-"), (cb.currentData() if cb else "")
 
-    def new_label(self, parent=""):
-        r = self._label_dialog("Create label", "", parent)
+    def new_label(self, parent="", name=""):
+        r = self._label_dialog("Create label", name or "", parent or "")
         if not r or self._need_modify():
             return
         full = (r[1] + "/" if r[1] else "") + r[0]
@@ -6763,25 +6889,9 @@ class MailPage(_QW):
         a_unr = m.addAction("Mark as unread")
         a_star = m.addAction("Star / unstar")
         m.addSeparator()
-        lm = m.addMenu("Label as")
-        tree = mail_label_tree(self.labels)
-        acts = {}
-        for nm, ind, lid, full in tree:
-            a = lm.addAction(mail_swatch(self.lcol.get(lid, MAIL_NOCOL)), full)
-            a.setCheckable(True)
-            a.setChecked(lid in have)
-            acts[a] = (lid, full)
-        if tree:
-            lm.addSeparator()
-        a_new = lm.addAction("Create new label...")
-        mv = m.addMenu("Move to")
-        a_inb = mv.addAction("Inbox")
-        a_spam = mv.addAction("Spam")
-        mv.addSeparator()
-        mvacts = {}
-        for nm, ind, lid, full in tree:
-            a = mv.addAction(mail_swatch(self.lcol.get(lid, MAIL_NOCOL)), full)
-            mvacts[a] = (lid, full)
+        a_lab = m.addAction("Label as...")                              # a small searchable list, not a menu of every label
+        a_mov = m.addAction("Move to...")
+        acts, mvacts, a_new, a_inb, a_spam = {}, {}, object(), object(), object()
         m.addSeparator()
         a_proj = m.addAction("Create a project from this mail") if (len(ids) == 1 and getattr(self.host, "board_page", None) is not None) else None
         a_link = m.addAction("Add to a project...") if (getattr(self.host, "board_page", None) is not None) else None
@@ -6791,6 +6901,12 @@ class MailPage(_QW):
         a_del = m.addAction("Delete")
         act = m.exec(self.list.viewport().mapToGlobal(pos))
         if act is None:
+            return
+        if act is a_lab:
+            self.pick_label(ids, have, move=False, at=self.list.viewport().mapToGlobal(pos))
+            return
+        if act is a_mov:
+            self.pick_label(ids, have, move=True, at=self.list.viewport().mapToGlobal(pos))
             return
         if act is a_open:
             self.open_thread(tid, it.data(ROLE_SUBJECT) or "")
@@ -6881,6 +6997,43 @@ class MailPage(_QW):
         except Exception:
             pass
         bp.edit(row, "todo")
+
+    def pick_label(self, ids, have=(), move=False, at=None):
+        """Label or move the emails with the searchable label list. Recently used labels come first."""
+        if not ids:
+            return
+        from PySide6.QtGui import QCursor
+        tree = mail_label_tree(self.labels)
+        entries = [(lid, full, mail_swatch(self.lcol.get(lid, MAIL_NOCOL)), ind, (lid in have) if not move else None) for nm, ind, lid, full in tree]
+        extra = [("INBOX", "Inbox", None, 0, None), ("SPAM", "Spam", None, 0, None)] if move else []
+        extra.append(("__new__", "Create new label...", None, 0, None))
+        recent = list(self.G.get("mail_label_recent") or [])
+        names = {lid: full for _n, _i, lid, full in tree}
+
+        def chosen(k):
+            if k == "__new__" or str(k).startswith("__new__:"):
+                self.new_label("", str(k)[8:] if str(k).startswith("__new__:") else "")
+                return
+            if k == "INBOX":
+                self.modify(ids, add=["INBOX"] + ([] if self.S.get("imap_host") else ["CATEGORY_PERSONAL"]), remove=["TRASH", "SPAM"],
+                            cb=lambda: (self._drop_removed(ids) if self.label in ("TRASH", "SPAM") else None, self.say("Moved back to the Inbox")))
+                return
+            if k == "SPAM":
+                self.modify(ids, add=["SPAM"], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label not in ("SPAM", "ALL") else None, self.say("Moved to Spam")))
+                return
+            full = names.get(k, k)
+            rec = [k] + [x for x in (self.G.get("mail_label_recent") or []) if x != k]
+            self.G["mail_label_recent"] = rec[:12]
+            if move:
+                self.modify(ids, add=[k], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label == "INBOX" else None, self.say("Moved to " + full)))
+            elif k in have:
+                self.modify(ids, remove=[k], cb=lambda: self.say("Removed " + full))
+            else:
+                self.modify(ids, add=[k], cb=lambda: self.say("Labelled " + full))
+        n = len(ids)
+        title = ("Move %s to" if move else "Label %s as") % ("this email" if n == 1 else "%d emails" % n)
+        p = LabelPicker(self, title, entries, chosen, recent=recent, extra=extra)
+        p.popup(at or QCursor.pos())
 
     def _fill_label_menu(self):
         self.label_menu.clear()

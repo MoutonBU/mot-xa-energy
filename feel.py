@@ -101,8 +101,21 @@ def _quiet(fn):
         pass
 
 
+def _clean_old_updates(M):
+    """folders left by an update Windows would not let us remove at the time"""
+    try:
+        import glob
+        import shutil
+        d = M.code_update_dir()
+        for p in glob.glob(d + ".old-*") + [d + ".new"]:
+            shutil.rmtree(p, ignore_errors=True)
+    except Exception:
+        pass
+
+
 def install(win, M):
     _wrap_information(win, M)
+    _clean_old_updates(M)
     try:
         from PySide6.QtCore import QEvent, QObject
         from PySide6.QtWidgets import QApplication

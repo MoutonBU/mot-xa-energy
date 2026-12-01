@@ -2507,6 +2507,91 @@ def installed_version():
         return ()
 
 
+def install_code_folder(new, live):
+    """Put the unpacked quick update (folder new) in place of the code folder in use (live). Returns how it was done.
+    Windows does not let a folder be deleted or renamed while the running program (or a virus scanner checking the new files) uses it, so:
+    1. the whole folder is swapped when Windows allows it (the old one is renamed aside and removed later);
+    2. otherwise the files are copied over the old ones one by one. Every program file is first checked to be writable, so the update is all or
+       nothing; meta.json (which says which version it is) is written last. A compiled file that cannot be replaced is removed or left: Python
+       sees that it no longer matches its source file and ignores it."""
+    import shutil
+    import time as _t
+    if not os.path.isdir(live):
+        os.rename(new, live)
+        return "new"
+    aside = "%s.old-%d" % (live, int(_t.time()))
+    try:
+        os.rename(live, aside)
+    except OSError:
+        aside = None
+    if aside:
+        try:
+            os.rename(new, live)
+            shutil.rmtree(aside, ignore_errors=True)
+            return "swapped"
+        except OSError:
+            try:
+                os.rename(aside, live)                       # put the old one back and copy instead
+            except OSError:
+                pass
+    files = []
+    for root_, dirs_, fns_ in os.walk(new):
+        for fn_ in fns_:
+            src_ = os.path.join(root_, fn_)
+            files.append((src_, os.path.join(live, os.path.relpath(src_, new))))
+    code = [(s_, d_) for s_, d_ in files if not d_.endswith(".pyc") and os.path.basename(d_) != "meta.json"]
+    pyc = [(s_, d_) for s_, d_ in files if d_.endswith(".pyc")]
+    meta = [(s_, d_) for s_, d_ in files if os.path.basename(d_) == "meta.json"]
+    locked = []
+    for _s, d_ in code + meta:                               # all or nothing: every program file must be writable before any is changed
+        if os.path.exists(d_):
+            for _try in range(6):
+                try:
+                    with open(d_, "r+b"):
+                        pass
+                    break
+                except OSError:
+                    _t.sleep(0.5)
+            else:
+                locked.append(os.path.basename(d_))
+    if locked:
+        raise PermissionError("Windows keeps %s busy (a virus scanner checking it, or a second copy of the program). Nothing was changed: "
+                              "close other copies of the program, wait a minute and press Update again" % ", ".join(locked[:3]))
+
+    def put(s_, d_, must):
+        os.makedirs(os.path.dirname(d_), exist_ok=True)
+        for _try in range(6):
+            try:
+                shutil.copy2(s_, d_)
+                return True
+            except OSError:
+                _t.sleep(0.5)
+        if must:
+            raise PermissionError("Windows would not let the update replace %s" % os.path.basename(d_))
+        try:
+            os.remove(d_)
+        except OSError:
+            pass
+        return False
+    for s_, d_ in code:
+        put(s_, d_, True)
+    for s_, d_ in pyc:
+        put(s_, d_, False)
+    keep = {os.path.normcase(d_) for _s, d_ in files}
+    for root_, dirs_, fns_ in os.walk(live):                 # program files the new version no longer has
+        for fn_ in fns_:
+            p_ = os.path.join(root_, fn_)
+            if fn_.endswith(".py") and os.path.normcase(p_) not in keep:
+                try:
+                    os.remove(p_)
+                except OSError:
+                    pass
+    for s_, d_ in meta:
+        put(s_, d_, True)
+    shutil.rmtree(new, ignore_errors=True)
+    return "copied over the old files"
+
+
 def _precompile(folder):
     """Write the compiled (.pyc) form of every program file in folder, using only Python's own import machinery (always in the installer)."""
     try:
@@ -13494,8 +13579,8 @@ class MainWindow(QMainWindow):
                     raise RuntimeError("The update file is not complete.")
                 z.extractall(tmp)
             _precompile(tmp)                                          # compile once now, so every later start reads the ready-made files (much faster)
-            shutil.rmtree(d, ignore_errors=True)
-            os.rename(tmp, d)
+            how_ = install_code_folder(tmp, d)
+            self._upd_log("code update: folder %s" % how_)
         except Exception as ex:
             shutil.rmtree(tmp, ignore_errors=True)
             self.update_btn.setEnabled(True)
