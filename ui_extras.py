@@ -7350,7 +7350,7 @@ class MailPage(_QW):
         if self.label == "INBOX" and not self.query:
             self.load_list(reset=True)
 
-    MAIL_AHEAD = 8                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
+    MAIL_AHEAD = 4                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
 
     def _view(self):
         return (self.label, self.query, 0 if self.S.get("imap_host") else self.cat)
@@ -7379,17 +7379,17 @@ class MailPage(_QW):
             if prev_ and i > prev_ + 1:
                 lay.addWidget(_QL("..."))
             b = _QPB(str(i))
-            b.setFixedWidth(max(30, 10 * len(str(i)) + 18))
+            b.setFixedSize(max(34, 9 * len(str(i)) + 20), 34)
             ready_ = self._pkey(view, i) in self._lcache
-            if i == cur:
-                b.setStyleSheet("QPushButton{font-weight:700;border:2px solid %s;}" % ACCENT[0])
+            b.setStyleSheet("QPushButton{padding:0px;min-width:0px;%s}" % ("font-weight:700;border:2px solid %s;" % ACCENT[0] if i == cur else ""))
             b.setToolTip("Page %d (conversations %d-%d)%s" % (i, (i - 1) * MAIL_PAGE + 1, i * MAIL_PAGE, " - ready" if ready_ else " - loads when clicked"))
             b.clicked.connect(lambda _c=False, n=i: self._goto(n))
             lay.addWidget(b)
             prev_ = i
+        self.pages_w.setFixedWidth(sum(max(34, 9 * len(str(i)) + 20) + 3 for i in nums) + (24 * (len(nums) - 1 - len([1 for a, b in zip(nums, nums[1:]) if b == a + 1]))))
         self.pages_w.setVisible(len(nums) > 1)
 
-    def _goto(self, n):
+    def _goto(self, n, n_try=0):
         cur = len(self.tokens)
         if n == cur or n < 1:
             return
@@ -7419,6 +7419,8 @@ class MailPage(_QW):
         def done(res, err):
             if err:
                 self.say(err, True)
+                if ("limit" in str(err) or "catching up" in str(err)) and view == self._view() and n_try < 8:
+                    QTimer.singleShot(2500, lambda: self._goto(n, n_try + 1))
                 return
             if view != self._view():
                 return
@@ -7541,7 +7543,11 @@ class MailPage(_QW):
                 return
             if err:
                 self.say(err, True)
+                if ("limit" in str(err) or "catching up" in str(err)) and getattr(self, "_retry_n", 0) < 8:
+                    self._retry_n = getattr(self, "_retry_n", 0) + 1             # what you asked for is asked again by itself until Gmail lets it through
+                    QTimer.singleShot(2500, lambda: gen == self.gen and self.load_list(reset=False, keep_tokens=True, quiet=quiet))
                 return
+            self._retry_n = 0
             ths, nxt = res
             rows = [r for r in (mail_thread_row(t, self.me) for t in ths if t) if r]
             sig = lambda rs: [(r["id"], r["unread"], r["starred"], r["count"], r["snippet"]) for r in rs]
