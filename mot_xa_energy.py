@@ -3110,12 +3110,12 @@ def ai_track(usage, prov="", model=""):
 
 
 def ai_balance_text():
-    """'$12.40 left' (when a top-up amount is set) or '$0.35 used'."""
+    """'$12.40 left' once the balance from the Anthropic billing page is entered (Online mode > Balance now), or '$0.35 used' until then."""
     spent = float(SETTINGS.get("ai_spent", 0) or 0)
     start = float(SETTINGS.get("ai_credit", 0) or 0)
     if start > 0:
         return "$%.2f left" % max(0.0, start - spent)
-    return "$%.2f used" % spent
+    return "$%.2f used - set balance" % spent
 
 
 def online_ready():
@@ -14975,6 +14975,8 @@ class MainWindow(QMainWindow):
             return
         if online_ready():
             pill.setText("Online AI  \u00b7  " + ai_balance_text())
+            pill.setToolTip("What is left of the credit on your Anthropic account (a close estimate: the balance you entered minus what this program has spent since).\n"
+                            "Click to change it. The exact balance is on console.anthropic.com > Billing.")
             pill.setStyleSheet("background: rgba(255,50,64,90); border: 1px solid rgba(255,150,158,200);"
                                "border-radius: 9px; padding: 1px 8px; font-size: 11px; color: #ffffff; font-weight: 600;")
             if studio():
@@ -15081,7 +15083,8 @@ class MainWindow(QMainWindow):
         cred.setPrefix("$ ")
         cred.setDecimals(2)
         cred.setValue(float(SETTINGS.get("ai_credit", 0) or 0))
-        cred.setToolTip("The credit you loaded on your Anthropic account. The button then shows what is left after what this program spends.")
+        cred.setToolTip("Type the credit balance shown on your Anthropic Billing page (press 'Billing / credit...'). The top-right button then shows what is left after what this program spends from now on. "
+                        "Type it again whenever you top up or want to match the page.")
         spent = QLabel("")
         rin = QDoubleSpinBox()
         rout = QDoubleSpinBox()
@@ -15102,7 +15105,7 @@ class MainWindow(QMainWindow):
         reset.clicked.connect(do_reset)
         show_spent()
         g2 = QGridLayout()
-        for i_, (lab_, w_) in enumerate([("Model for product search and detail creation", sm), ("Thinking effort", se), ("Model for Guide chat and Writing", hm), ("Thinking effort ", he), ("Searches per request", uses_spin), ("", za_chk), ("Credit loaded", cred), ("Price in (tokens)", rin), ("Price out (tokens)", rout)]):
+        for i_, (lab_, w_) in enumerate([("Model for product search and detail creation", sm), ("Thinking effort", se), ("Model for Guide chat and Writing", hm), ("Thinking effort ", he), ("Searches per request", uses_spin), ("", za_chk), ("Balance now (see Billing)", cred), ("Price in (tokens)", rin), ("Price out (tokens)", rout)]):
             g2.addWidget(QLabel(lab_), i_, 0)
             g2.addWidget(w_, i_, 1)
         lay.addLayout(g2)
@@ -15129,7 +15132,11 @@ class MainWindow(QMainWindow):
         save.setProperty("accent", True)
         cancel = QPushButton("Cancel")
 
+        _credit0 = float(SETTINGS.get("ai_credit", 0) or 0)
+
         def apply_fields():
+            if abs(cred.value() - _credit0) > 0.004:                 # a new balance typed from the billing page: what was spent before it is already in it
+                SETTINGS["ai_spent"], SETTINGS["ai_calls"] = 0.0, 0
             SETTINGS.update({"online": on.isChecked(), "provider": prov.currentText(),
                              "api_key": key.text().strip(), "model": model.text().strip(),
                              "ai_credit": cred.value(), "search_model": sm.currentData(), "help_model": hm.currentData(), "search_effort": se.currentData(), "help_effort": he.currentData(), "search_uses": uses_spin.value(), "search_za_only": za_chk.isChecked(), "rate_in": rin.value(), "rate_out": rout.value()})
