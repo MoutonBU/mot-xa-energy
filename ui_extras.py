@@ -6817,7 +6817,9 @@ class MailPage(_QW):
         elif act is a_new:
             self.new_label()
         elif act is a_inb:                                                  # back into the Inbox (also out of Trash and Spam), whatever folder it is in now
-            self.modify(ids, add=["INBOX"], remove=["TRASH", "SPAM"], cb=lambda: (self._drop_removed(ids) if self.label in ("TRASH", "SPAM") else None, self.say("Moved back to the Inbox")))
+            self.modify(ids, add=["INBOX"] + ([] if self.S.get("imap_host") else ["CATEGORY_PERSONAL"]),
+                        remove=["TRASH", "SPAM"] + ([] if self.S.get("imap_host") else ["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]),
+                        cb=lambda: (self._drop_removed(ids) if self.label in ("TRASH", "SPAM") else None, self.say("Moved back to the Inbox (Primary)")))
         elif act is a_spam:
             self.modify(ids, add=["SPAM"], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label not in ("SPAM", "ALL") else None, self.say("Moved to Spam")))
         elif act in mvacts:                                                 # moved: in the label and no longer in the Inbox
@@ -7039,12 +7041,56 @@ class MailPage(_QW):
                 except Exception:
                     pass
             self._lcache[key] = (list(rows), nxt, self._hid)
+            if label == "INBOX" and not query:
+                self._primary_sweep()
             self._disk_soon()
             if len(self._lcache) > 40:
                 self._lcache.pop(next(iter(self._lcache)))
             if not same:
                 self._fill_list()
             self.say("")
+        self.run(work, done)
+
+    def _primary_sweep(self):
+        """Once per start and account: conversations of the last 30 days you replied to, whose other emails Gmail put in another tab (Updates ...),
+        are put back in the Inbox under Primary, where the Inbox list shows them (they seemed to be only under Sent)."""
+        if self.S.get("imap_host") or not self.S.get("gmail_modify"):
+            return
+        me = str(self.S.get("mail_address") or "").lower()
+        done_ = self.__dict__.setdefault("_psweep", set())
+        if me in done_:
+            return
+        done_.add(me)
+        S = self.S
+        TABS = ("CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS")
+
+        def work():
+            moved = []
+            try:
+                j = self.mo.gmail_call(S, "GET", "threads", {"q": "in:sent newer_than:30d", "maxResults": 40})
+                for t in j.get("threads", []) or []:
+                    try:
+                        th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
+                    except Exception:
+                        continue
+                    ms = [m.get("labelIds") or [] for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or [])]
+                    got_in = [lb for lb in ms if "INBOX" in lb]
+                    if not got_in or "SENT" not in sum(ms, []):
+                        continue                                            # archived on purpose, or nothing you sent: left alone
+                    if any(not any(x in lb for x in TABS) for lb in got_in):
+                        continue                                            # already in Primary
+                    self.mo.gmail_call(S, "POST", "threads/%s/modify" % t["id"], body={"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": list(TABS)})
+                    moved.append(t["id"])
+            except Exception:
+                pass
+            return moved
+
+        def done(res, err):
+            if err or not res:
+                return
+            self._diag("Mail: %d conversation(s) you replied to were in another tab; put back in the Inbox (Primary)" % len(res))
+            if self.label == "INBOX" and not self.query:
+                self.load_list(reset=False, quiet=True)
         self.run(work, done)
 
     # ----- auto-label rules -----

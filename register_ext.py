@@ -738,18 +738,30 @@ def keep_in_inbox(S, tids, sent_id=""):
     tids = list(dict.fromkeys(t for t in tids if t))
     if not tids:
         return
+    # Gmail sorts a client's mail into the Updates (or Promotions...) tab; the Inbox list shows Primary, and Gmail matches the Inbox label and the tab per email,
+    # so a conversation with someone you write back and forth with is moved to Primary when you reply (what Gmail's own 'Move to Primary' does).
+    TABS = ["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]
+    BODY = {"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": TABS}
+
+    def put(t_):
+        try:
+            mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body=BODY)
+        except Exception:                                                  # an account that refuses the tab labels still gets the Inbox one
+            mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
 
     def check(when):
         for t_ in tids:
             try:
                 th = mail_oauth.gmail_call(S, "GET", "threads/%s" % t_, {"format": "minimal"})
                 msgs = th.get("messages") or []
-                miss = [m.get("id") for m in msgs if "INBOX" not in (m.get("labelIds") or []) and "TRASH" not in (m.get("labelIds") or [])]
+                live = [m for m in msgs if "TRASH" not in (m.get("labelIds") or [])]
+                miss = [m.get("id") for m in live if "INBOX" not in (m.get("labelIds") or [])]
+                tabbed = [m.get("id") for m in live if any(x in (m.get("labelIds") or []) for x in TABS)]
                 has_sent = any(m.get("id") == sent_id for m in msgs) if sent_id else True
-                if miss or not has_sent:
-                    mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % t_, body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
-                    _mail_diag("reply %s: conversation %s put back in the Inbox at %s (%d of %d messages were without it%s)" % (
-                        sent_id, t_, when, len(miss), len(msgs), "" if has_sent else "; the reply was not in it yet"))
+                if miss or tabbed or not has_sent:
+                    put(t_)
+                    _mail_diag("reply %s: conversation %s put back in the Inbox (Primary) at %s (%d of %d messages were not in the Inbox, %d in another tab%s)" % (
+                        sent_id, t_, when, len(miss), len(msgs), len(tabbed), "" if has_sent else "; the reply was not in it yet"))
                     if not has_sent:
                         return False
                 elif when == "send":
@@ -760,7 +772,7 @@ def keep_in_inbox(S, tids, sent_id=""):
         return True
 
     try:
-        mail_oauth.gmail_call(S, "POST", "threads/%s/modify" % tids[0], body={"addLabelIds": ["INBOX"], "removeLabelIds": []})
+        put(tids[0])
     except Exception as e:
         _mail_diag("reply %s: first Inbox label on %s failed: %s" % (sent_id, tids[0], e))
     check("send")
