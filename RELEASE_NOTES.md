@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.482
+Current version: 1.86.483
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Email addresses as pebbles, like Gmail (1.86.483).** In Mail (To, Cc, Bcc) and in the Drawing register's email windows (send the register, preview and edit, reply to the client) every address is a rounded pebble with a coloured initial and an x to remove it. Type an address and press comma, semicolon, Enter or Tab (or pick a contact) and it becomes a pebble; paste several at once and each gets one. Backspace removes the last one; double-click a pebble to change it; one that is not a valid address has a red edge. Names show where they are known (from your contacts).
 - **Mail: conversations with clients stay in the Inbox (1.86.482).** Gmail often sorts a client's emails into the Updates tab; the Inbox list shows Primary, so after a reply the back-and-forth seemed to be only under Sent. Now a reply moves the whole conversation into the Inbox under Primary (what Gmail's own 'Move to Primary' does), checked again after 3 and 10 seconds. Conversations of the last 30 days that were already stuck like this are put back once, by themselves. 'Move to Inbox' (right-click) also puts a conversation in Primary.
 - **Mail: a reply keeps the conversation in the Inbox (1.86.481).** With Gmail, replying from the program could leave the conversation only under Sent. Gmail attaches a reply to its conversation a moment after accepting it, so the program put the Inbox label on before the reply was there (and a failure was silently ignored). Now the label is put on, the conversation is checked again after 3 and 10 seconds and repaired when needed, and the list refreshes once more. Each step is written to the diagnostics log, so a bug report shows what happened.
 - **Light mode readable everywhere (1.86.480).** The Guide (chat bubble) showed white text on light grey in light mode; it now has its own light and dark look. And a safety net for the whole program: when light mode turns a dark panel light, text that was meant for the dark panel is turned dark too, and in every style the text is kept clearly different from its background (white text on red buttons stays white). Every tool and every step was checked in light and dark mode.

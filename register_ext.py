@@ -158,11 +158,11 @@ class EmailPreviewDialog(QDialog):
         ed = QWidget()
         ev = QVBoxLayout(ed)
         f = QFormLayout()
-        self.to, self.cc, self.sub = QLineEdit(to), QLineEdit(cc), QLineEdit(subject)
+        import chips as _chips
+        self.to, self.cc, self.sub = _chips.AddressChips(to), _chips.AddressChips(cc), QLineEdit(subject)      # addresses as pebbles, like Gmail
         try:
-            import contacts
-            contacts.attach(self.to, lambda: page._M())
-            contacts.attach(self.cc, lambda: page._M())
+            self.to.contacts(lambda: page._M())
+            self.cc.contacts(lambda: page._M())
         except Exception:
             pass
         f.addRow("To", self.to)
@@ -1600,11 +1600,11 @@ class OrderReplyDialog(QDialog):
         self.resize(780, 680)
         v = QVBoxLayout(self)
         f = QFormLayout()
-        self.to, self.cc, self.sub = QLineEdit(to), QLineEdit(cc), QLineEdit(subject)
+        import chips as _chips
+        self.to, self.cc, self.sub = _chips.AddressChips(to), _chips.AddressChips(cc), QLineEdit(subject)      # addresses as pebbles, like Gmail
         try:
-            import contacts
-            contacts.attach(self.to, lambda: page._M())
-            contacts.attach(self.cc, lambda: page._M())
+            self.to.contacts(lambda: page._M())
+            self.cc.contacts(lambda: page._M())
         except Exception:
             pass
         f.addRow("To", self.to)
@@ -2026,19 +2026,19 @@ class SendDialog(QDialog):
         self.resize(760, 640)
         v = QVBoxLayout(self)
         f = QFormLayout()
-        self.to = QLineEdit(page.info.get("email", ""))
-        self.cc = QLineEdit(page.info.get("cc", ""))
+        import chips as _chips
+        self.to = _chips.AddressChips(page.info.get("email", ""))                # addresses as pebbles, like Gmail
+        self.cc = _chips.AddressChips(page.info.get("cc", ""))
         self.sub = QLineEdit(subject)
         try:
-            import contacts
-            contacts.attach(self.to, lambda: page._M())
-            contacts.attach(self.cc, lambda: page._M())
+            self.to.contacts(lambda: page._M())
+            self.cc.contacts(lambda: page._M())
         except Exception:
             pass
         f.addRow("To", self.to)
-        self.cc.setPlaceholderText("several people: separate the addresses with a comma or semicolon")
+        self.cc.setPlaceholderText("type an address, then a comma or Enter (as many as you like)")
         self.cc.setToolTip("Add as many addresses as you like, separated by a comma or a semicolon: name@a.com, other@b.com")
-        self.to.setPlaceholderText("several people: separate the addresses with a comma or semicolon")
+        self.to.setPlaceholderText("type an address, then a comma or Enter (as many as you like)")
         f.addRow("Cc", self.cc)
         f.addRow("Subject", self.sub)
         v.addLayout(f)

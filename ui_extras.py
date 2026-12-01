@@ -3985,11 +3985,12 @@ class MailCompose(_QD):
         self.resize(760, 640)
         v = _VB(self)
         g = {}
+        import chips as _chips
         for key, lab in (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc"), ("subject", "Subject")):
             row = _HB()
             l = _QL(lab)
             l.setFixedWidth(60)
-            e = _QLE()
+            e = _QLE() if key == "subject" else _chips.AddressChips()           # addresses as pebbles, like Gmail
             row.addWidget(l)
             row.addWidget(e, 1)
             v.addLayout(row)
@@ -4004,9 +4005,8 @@ class MailCompose(_QD):
                 g[k][1].hide()
         self._extra = g
         try:
-            import contacts
             for le in (self.to, self.cc, self.bcc):
-                contacts.attach(le, page.get_M)
+                le.contacts(page.get_M)
         except Exception:
             pass
         bar = _HB()
