@@ -78,6 +78,7 @@ class OfflineAIDialog(QDialog):
 
     def _model_changed(self):
         self.S["local_model"] = self._key()
+        LA.PREFERRED = self._key()
         self._refresh()
 
     def _save(self, *_a):

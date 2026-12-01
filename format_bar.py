@@ -73,8 +73,8 @@ class FormatBar(QWidget):
         for b in (self.b_left, self.b_mid, self.b_right):
             h.addWidget(b)
         h.addWidget(self._sep())
-        self.b_num = _btn("1.", "Numbered list (1, 2, 3)", lambda: self.list(QTextListFormat.Style.ListDecimal))
-        self.b_bul = _btn("•", "Bulleted list", lambda: self.list(QTextListFormat.Style.ListDisc))
+        self.b_num = _btn("1 2 3", "Numbered list: 1, 2, 3 (press Enter for the next number)", lambda: self.list(QTextListFormat.Style.ListDecimal))
+        self.b_bul = _btn("• • •", "Bullet points (press Enter for the next bullet)", lambda: self.list(QTextListFormat.Style.ListDisc))
         self.b_out = _btn("⇤", "Decrease indent", lambda: self.indent(-1))
         self.b_in = _btn("⇥", "Increase indent (also makes a sub-point in a list)", lambda: self.indent(1))
         self.b_quote = _btn("❝", "Quote", self.quote)

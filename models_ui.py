@@ -116,6 +116,8 @@ class ModelsDialog(QDialog):
     # ---- actions
     def _use(self, rid, key):
         self.S["voice_model" if rid.startswith("w:") else "local_model"] = key
+        if not rid.startswith("w:"):
+            LA.PREFERRED = key
         self.save()
         self.refresh()
 

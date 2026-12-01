@@ -14,7 +14,11 @@ import zipfile
 MODELS = {
     "light": ("Gemma 4 E2B (light, 2.8 GB, for weak laptops)", "ggml-org/gemma-4-E2B-it-GGUF", "gemma-4-E2B-it-Q4_0.gguf", 2841481184),
     "good": ("Gemma 4 E4B (better, 4.6 GB, needs 8 GB RAM)", "ggml-org/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_0.gguf", 4590807392),
+    "strong": ("Gemma 4 26B (strong, 14.6 GB, needs 24 GB RAM, still quick)", "ggml-org/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-Q4_0.gguf", 14618145824),
+    "max": ("Gemma 4 31B (strongest, 18 GB, needs 32 GB RAM or a big graphics card)", "ggml-org/gemma-4-31B-it-GGUF", "gemma-4-31B-it-Q4_0.gguf", 17992313088),
+    "ultra": ("Gemma 4 26B high quality (26.9 GB, needs 48 GB RAM)", "ggml-org/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-Q8_0.gguf", 26859860992),
 }
+PREFERRED = ""                   # the model chosen in Menu > Models (set by the program from its settings)
 IDLE_STOP = 600                  # seconds without use before the engine is stopped to give the memory back
 
 _lock = threading.RLock()
@@ -50,7 +54,8 @@ def ram_gb():
 
 
 def recommended():
-    return "good" if ram_gb() >= 7.5 else "light"
+    g = ram_gb()
+    return "strong" if g >= 23 else ("good" if g >= 7.5 else "light")
 
 
 def model_path(key):
@@ -75,8 +80,8 @@ def installed():
     """The key of the model that is ready to use (the recommended one first), or ''."""
     if not server_path():
         return ""
-    for k in (recommended(), "good", "light"):
-        if model_ready(k):
+    for k in (PREFERRED, recommended(), "strong", "good", "light"):
+        if k in MODELS and model_ready(k):
             return k
     return ""
 

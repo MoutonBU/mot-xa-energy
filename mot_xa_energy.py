@@ -10065,6 +10065,11 @@ class MainWindow(QMainWindow):
             self.main_tabs.addTab(self.costing_page, "Costing (WIP)")
         except Exception:
             self.costing_page = None
+        try:
+            import local_ai as _la_
+            _la_.PREFERRED = SETTINGS.get("local_model") or ""          # the Gemma chosen in Menu > Models is the one that is used
+        except Exception:
+            pass
         try:                                             # the speech model is fetched quietly in the background, so Speak never waits for it
             import voice_input as _vi_
             QTimer.singleShot(25000, lambda: _vi_.prefetch(_vi_.MODELS.get(SETTINGS.get("voice_model") or "fast", _vi_.MODELS["fast"])[0]))
@@ -13478,7 +13483,7 @@ class MainWindow(QMainWindow):
     def gh_check(self, manual=False):
         import time
         self._gh_busy = True
-        self._gh_next = time.time() + 3 * 3600
+        self._gh_next = time.time() + 1800
         th = _GhThread("check", gh_repo_name(), SETTINGS.get("gh_token", ""), parent=self)
         self._gh_th = th
 
@@ -13496,12 +13501,33 @@ class MainWindow(QMainWindow):
                 self.update_btn.setText("\u27F3  Update available (version %s%s) - click to update" % (vtext(res["ver"]), ", quick" if res.get("kind") == "code" else (", quick or full" if res.get("alt") else "")))
                 self.update_btn.show()
                 self.update_act.setText("Update available - click to install")
+                if not manual:
+                    self._offer_update(res)
                 if manual:
                     QMessageBox.information(self, APP_NAME, "Version %s is available (you have %s). Click the red update button at the bottom." % (vtext(res["ver"]), vtext(cur)))
             elif manual:
                 QMessageBox.information(self, APP_NAME, "You have the latest version (%s)." % vtext(cur))
         th.done.connect(done)
         th.start()
+
+    def _offer_update(self, res):
+        """A new version was found by the automatic check: tell the user once (per version) and offer to install it right away."""
+        if getattr(self, "_offered", None) == res["ver"]:
+            return
+        if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
+            QTimer.singleShot(60000, lambda: self._offer_update(res))          # not while a window is open: try again in a minute
+            return
+        self._offered = res["ver"]
+        mb = QMessageBox(self)
+        mb.setIcon(QMessageBox.Icon.Information)
+        mb.setWindowTitle("New update")
+        mb.setText("A new version of %s is ready: %s (you have %s)." % (APP_NAME, vtext(res["ver"]), vtext(app_version())))
+        mb.setInformativeText("Update now? Your work is saved first and the program opens again by itself. Choose Later to keep working; the red update button at the bottom stays until you update.")
+        now_b = mb.addButton("Update now", QMessageBox.ButtonRole.AcceptRole)
+        mb.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        mb.exec()
+        if mb.clickedButton() is now_b:
+            self._gh_install()
 
     def _upd_log(self, msg):
         try:

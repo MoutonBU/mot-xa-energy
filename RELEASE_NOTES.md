@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.526
+Current version: 1.86.527
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Update notice, stronger offline AI, clearer lists (1.86.527).** (1) The program checks for a new version by itself (at start and every 30 minutes). When one is found, a window says so and offers *Update now* or *Later*; the red update button stays until you update. (2) Menu > Models now lists stronger offline Gemma 4 models for powerful computers: 26B (14.6 GB, 24 GB RAM, still quick), 31B (18 GB, 32 GB RAM) and 26B high quality (26.9 GB, 48 GB RAM). The model you pick there is now the one the program really uses. (3) The list buttons in the formatting bar read *1 2 3* (numbered) and *bullets*.
 - **Formatting bar in New message (1.86.526).** Under the message box, like Gmail: font and size, bold, italic, underline, strike-through, text colour, highlight (yellow marker etc. for important parts), alignment, numbered and bullet lists (with indent for sub-points), quote, link, emoji and clear formatting. Works for Gmail and non-Gmail accounts, in new messages, replies and forwards.
 - **Copy addresses and subject (1.86.525).** The From / To / Cc / Bcc addresses of every email (received or sent) are now blue links. Click one for options, or right-click the header to copy that address, a whole line (To, Cc, Bcc), all addresses, or the subject. Right-click the subject at the top to copy it; it can also be selected with the mouse.
 - **Signature, clickable addresses and Cc on forwards (1.86.524).** (1) A mailbox of its own (e.g. mouton@mcparchitecture.co.za) now signs with its own address, no longer the main Gmail address. (2) The New message window has an *Edit signature* button for your own signature (name, position, phone, email, photo). (3) Every address in the To / Cc / Bcc line of the reading view is clickable: write to it, copy it, write to everybody on the email or copy all addresses. Forwards now carry the Cc and Bcc lines, with the addresses as links.
