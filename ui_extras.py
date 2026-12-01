@@ -5893,7 +5893,7 @@ class MailPage(_QW):
         self.say("%s is now the account Mail opens on." % a.get("address"))
         self._rebuild_acc_bar(True)
 
-    _ST_KEYS = ("_topen", "_lcache", "labels", "lcol", "_hid", "_counts_keep", "me", "label", "query", "cat", "rows", "tokens")
+    _ST_KEYS = ("_topen", "_lcache", "labels", "lcol", "_hid", "_counts_keep", "me", "label", "query", "cat", "rows", "tokens", "_vtok")
 
     def _switch_account(self, addr):
         acc = self._by_addr(addr)
@@ -5904,7 +5904,7 @@ class MailPage(_QW):
         self.S = MailAcct(self.G, acc)
         self._acc_tag += 1
         st = self._accst.get(self._acc_key(acc))
-        fresh = dict(_topen={}, _lcache={}, labels=[], lcol={}, _hid=None, _counts_keep={}, me="", label="INBOX", query="", cat=0, rows=[], tokens=[""])
+        fresh = dict(_topen={}, _lcache={}, labels=[], lcol={}, _hid=None, _counts_keep={}, me="", label="INBOX", query="", cat=0, rows=[], tokens=[""], _vtok={})
         for k in self._ST_KEYS:
             setattr(self, k, (st or fresh)[k] if (st or fresh).get(k) is not None else fresh[k])
         self._tlock, self._tpend, self._tbusy, self._qopen = {}, {}, set(), set()
@@ -6036,8 +6036,15 @@ class MailPage(_QW):
             if str(d.get("acct", "")).lower() != str(self.S.get("mail_address", "")).lower() or not d.get("acct"):
                 return
             for k, v in (d.get("lists") or {}).items():
+                parts = k.split("|")
+                pg_ = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                lab, cat = parts[0], parts[1]
+                self._lcache[(lab, "", int(cat), pg_ if pg_ > 1 else "")] = (v["rows"], v.get("next", ""), None)         # shown first, then checked against Gmail
+            vt_ = self.__dict__.setdefault("_vtok", {})
+            for k, t_ in (d.get("toks") or {}).items():
                 lab, cat = k.rsplit("|", 1)
-                self._lcache[(lab, "", int(cat), "")] = (v["rows"], v.get("next", ""), None)         # shown first, then checked against Gmail
+                if isinstance(t_, list) and t_:
+                    vt_[(lab, "", int(cat))] = list(t_)
             if d.get("labels"):
                 self.labels = d["labels"]
                 self.lcol = {x.get("id"): (x.get("color") or {}).get("backgroundColor") or MAIL_NOCOL for x in self.labels}
@@ -6057,10 +6064,12 @@ class MailPage(_QW):
             import os as _o0
             if not self.ready() or not self.S.get("mail_address") or (_o0.environ.get("MOT_TEST") and not getattr(self, "_disk_test", False)):
                 return
-            lists = {"%s|%d" % (k[0], k[2]): {"rows": v[0], "next": v[1]} for k, v in self._lcache.items() if not k[1] and not k[3]}
+            lists = {("%s|%d" % (k[0], k[2])) + ("" if not k[3] else "|%d" % k[3]): {"rows": v[0], "next": v[1]}
+                     for k, v in self._lcache.items() if not k[1] and (not k[3] or (isinstance(k[3], int) and k[3] <= 12))}
+            toks = {"%s|%d" % (v_[0], v_[2]): t_[:13] for v_, t_ in (getattr(self, "_vtok", {}) or {}).items() if not v_[1]}
             tmp = self._disk_path() + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                _j.dump({"acct": str(self.S.get("mail_address", "")).lower(), "lists": lists, "labels": self.labels}, f)
+                _j.dump({"acct": str(self.S.get("mail_address", "")).lower(), "lists": lists, "toks": toks, "labels": self.labels}, f)
             import os as _o
             _o.replace(tmp, self._disk_path())
         except Exception:
@@ -7140,26 +7149,40 @@ class MailPage(_QW):
         if self.label == "INBOX" and not self.query:
             self.load_list(reset=True)
 
+    MAIL_AHEAD = 8                                              # pages read ahead in the background (8 x 50 = 400 older conversations ready)
+
+    def _view(self):
+        return (self.label, self.query, 0 if self.S.get("imap_host") else self.cat)
+
+    def _vt(self, view=None):
+        """Gmail's page addresses of a list: [page 1, page 2, ...] (page 1 is ""). Kept per folder, so any page seen once is one click away."""
+        return self.__dict__.setdefault("_vtok", {}).setdefault(view or self._view(), [""])
+
+    def _pkey(self, view, n):
+        return (view[0], view[1], view[2], "" if n <= 1 else n)
+
     def _page_buttons(self):
-        """Page numbers: 1 ... current and the next three. A page further on is reached by asking Gmail only for the pages' addresses (fast), then loading it."""
-        lay = self.pages_l
+        """Page numbers: every page already known is a button (1 ... 4 5 6 7 ... 12)."""
+        lay = self.pages_w.layout()
         while lay.count():
             w = lay.takeAt(0).widget()
             if w:
                 w.deleteLater()
         cur = len(self.tokens)
-        last = cur + (3 if self.next_token else 0)
-        nums = [1] + [i for i in range(max(2, cur - 2), last + 1)]
-        nums = sorted(set(nums))
+        vt = self._vt()
+        known = max(cur + (1 if self.next_token else 0), len([t for t in vt if t]) + 1)
+        nums = sorted(set([1, known] + list(range(max(1, cur - 2), min(known, cur + 4) + 1))))
+        view = self._view()
         prev_ = 0
         for i in nums:
             if prev_ and i > prev_ + 1:
-                dots = _QL("...")
-                lay.addWidget(dots)
+                lay.addWidget(_QL("..."))
             b = _QPB(str(i))
-            b.setFixedWidth(max(30, 12 * len(str(i)) + 16))
+            b.setFixedWidth(max(30, 10 * len(str(i)) + 18))
+            ready_ = self._pkey(view, i) in self._lcache
             if i == cur:
                 b.setStyleSheet("QPushButton{font-weight:700;border:2px solid %s;}" % ACCENT[0])
+            b.setToolTip("Page %d (conversations %d-%d)%s" % (i, (i - 1) * MAIL_PAGE + 1, i * MAIL_PAGE, " - ready" if ready_ else " - loads when clicked"))
             b.clicked.connect(lambda _c=False, n=i: self._goto(n))
             lay.addWidget(b)
             prev_ = i
@@ -7169,56 +7192,98 @@ class MailPage(_QW):
         cur = len(self.tokens)
         if n == cur or n < 1:
             return
-        if n < cur:
-            self.tokens = self.tokens[:n]
+        vt = self._vt()
+        if n <= len(vt) and (n == 1 or vt[n - 1]):
+            self.tokens = list(vt[:n])                              # the page's address is known: straight there (from memory when it was read ahead)
             self.load_list(reset=False, keep_tokens=True)
             return
-        label, query, cat = self.label, self.query, self.cat
-        toks = list(self.tokens)
-        nxt0 = self.next_token
+        view = self._view()
+        toks = [""]
+        for t in vt[1:]:
+            if not t:
+                break
+            toks.append(t)
         self.say("Going to page %d..." % n)
 
         def work():
             t_ = list(toks)
-            nxt = nxt0
-            while len(t_) < n and nxt:
+            while len(t_) < n:
+                hit = self._lcache.get(self._pkey(view, len(t_)))
+                nxt = hit[1] if hit else self._page(view[0], view[1], view[2], t_[-1], ids_only=True)[1]
+                if not nxt:
+                    break
                 t_.append(nxt)
-                if len(t_) < n:
-                    nxt = self._page(label, query, cat, nxt, ids_only=True)[1]
             return t_
 
         def done(res, err):
             if err:
                 self.say(err, True)
                 return
-            if (label, query, cat) != (self.label, self.query, self.cat):
+            if view != self._view():
                 return
-            self.tokens = res
+            v_ = self._vt(view)
+            v_[:len(res)] = res
+            self.tokens = list(res)
             self.load_list(reset=False, keep_tokens=True)
         self.run(work, done)
 
     def _page_ahead(self):
-        """The next page is read in the background as soon as this one is on screen, so '>' and the page numbers show it at once."""
-        tok = self.next_token
-        label, query, cat = self.label, self.query, self.cat
-        if not tok or not self.ready() or self.mo.gmail_load() > 0.5 or self.mo.gmail_blocked():
+        """The next pages (up to MAIL_AHEAD) are read in the background as soon as a page is on screen, oldest mail included,
+        so the arrows and the page numbers show them at once. Kept on disk too, so they are there right after a restart."""
+        if not self.ready():
             return
-        key = (label, query, 0 if self.S.get("imap_host") else cat, tok)
-        if key in self._lcache or key in self.__dict__.setdefault("_ahead", set()):
+        view = self._view()
+        busy = self.__dict__.setdefault("_ahead", set())
+        if view in busy:
             return
-        self._ahead.add(key)
+        start = len(self.tokens)
+        vt0 = list(self._vt(view))
+        if len(vt0) < start + 1 and self.next_token:
+            vt0 = (vt0 + [""] * start)[:start] + [self.next_token]
+        cached = {n: self._lcache[self._pkey(view, n)][1] for n in range(start, start + self.MAIL_AHEAD + 1) if self._pkey(view, n) in self._lcache}
+        busy.add(view)
+        me_ = self.me
 
         def work():
             self.mo.background(True)
-            return self._page(label, query, key[2], tok)
+            vt, got, stopped = list(vt0), {}, False
+            for n in range(start + 1, start + self.MAIL_AHEAD + 1):
+                if len(vt) < n or not vt[n - 1]:
+                    break                                          # no older page
+                if n in cached:
+                    nx = cached[n]
+                else:
+                    if self.mo.gmail_blocked() or self.mo.gmail_load() > 0.35:
+                        stopped = True
+                        break                                      # the user's own clicks come first; carries on in a moment
+                    try:
+                        ths, nx = self._page(view[0], view[1], view[2], vt[n - 1])
+                    except Exception:
+                        stopped = True
+                        break
+                    got[n] = ([r for r in (mail_thread_row(t, me_) for t in ths if t) if r], nx)
+                if len(vt) == n:
+                    vt.append(nx)
+                else:
+                    vt[n] = nx
+            return vt, got, stopped
 
         def done(res, err):
-            self._ahead.discard(key)
+            busy.discard(view)
             if err or not res:
                 return
-            ths, nxt = res
-            rows = [r for r in (mail_thread_row(t, self.me) for t in ths if t) if r]
-            self._lcache[key] = (rows, nxt, self._hid)
+            vt, got, stopped = res
+            v_ = self._vt(view)
+            if len(vt) >= len(v_):
+                v_[:] = vt
+            for n, (rows, nx) in got.items():
+                self._lcache[self._pkey(view, n)] = (rows, nx, self._hid)
+            if got:
+                self._disk_soon()
+            if view == self._view():
+                self._page_buttons()
+            if stopped:
+                QTimer.singleShot(15000, lambda: view == self._view() and self._page_ahead())
         self.run(work, done)
 
     def _prev(self):
@@ -7245,7 +7310,13 @@ class MailPage(_QW):
         if self.S.get("imap_host"):
             cat = 0                                                  # other mail servers have no Promotions / Social tabs
         self.cats.setVisible(label == "INBOX" and not query and not self.S.get("imap_host"))
-        key = (label, query, cat, tok)
+        pg = len(self.tokens) or 1
+        key = (label, query, cat, "" if pg <= 1 else pg)
+        vt_ = self._vt((label, query, cat))
+        if len(vt_) < pg:
+            vt_.extend([""] * (pg - len(vt_)))
+        if pg > 1:
+            vt_[pg - 1] = tok
         hit = self._lcache.get(key)
         if hit and not quiet:
             self.rows, self.next_token = list(hit[0]), hit[1]
@@ -7282,11 +7353,16 @@ class MailPage(_QW):
                 except Exception:
                     pass
             self._lcache[key] = (list(rows), nxt, self._hid)
+            v2_ = self._vt((label, query, cat))
+            if nxt:
+                if len(v2_) <= pg:
+                    v2_.extend([""] * (pg + 1 - len(v2_)))
+                v2_[pg] = nxt
             if label == "INBOX" and not query:
                 self._primary_sweep()
                 self._repair_inbox(auto=True)
             self._disk_soon()
-            if len(self._lcache) > 40:
+            if len(self._lcache) > 400:
                 self._lcache.pop(next(iter(self._lcache)))
             if not same:
                 self._fill_list()
@@ -8044,6 +8120,11 @@ class MailPage(_QW):
         import email as _em
         import email.policy as _ep
         mk_ = self.__dict__.setdefault("_rawmiss", {})
+        hits_ = self.__dict__.setdefault("_rawhit", {})
+        if mid in hits_:                                            # found before: the pictures come from memory, Gmail is not asked again (each look-up cost a whole email and up to 12 conversations)
+            inline.update(hits_[mid])
+            if all(r in inline for r in refs) or _time.time() - mk_.get(mid, 0) < 1200:
+                return True
         if _time.time() - mk_.get(mid, 0) < 1200:                   # searched a moment ago and nothing was there: not asked of Gmail again on every open
             return True
         j = self.mo.gmail_call(self.S, "GET", "messages/%s" % mid, {"format": "raw"}, timeout=60)
@@ -8087,6 +8168,9 @@ class MailPage(_QW):
         self._diag("Mail picture fallback for message %s: %d references, %d picture(s) in the raw email, %d reference(s) still without one" % (mid, len(refs), len(pics), len([r for r in refs if r not in inline])))
         if [r for r in refs if r not in inline]:
             mk_[mid] = _time.time()
+        hits_[mid] = {r: inline[r] for r in list(refs) + list(allrefs) if r in inline and isinstance(inline[r], (bytes, bytearray))}
+        while len(hits_) > 60:
+            hits_.pop(next(iter(hits_)))
         return True
 
     def _big_text(self, m):

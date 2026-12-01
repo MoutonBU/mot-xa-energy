@@ -298,7 +298,7 @@ mp._lcache.clear(); mp._hid = "H1"; mp.label = "INBOX"; mp.query = ""; mp.cat = 
 time.sleep(0.3); app.processEvents()
 mp._lcache.clear()
 mp.load_list(reset=True)
-assert wait(lambda: len(mp._lcache) == 1)
+assert wait(lambda: ("INBOX", "", 0, "") in mp._lcache)
 time.sleep(0.3); app.processEvents()
 n0 = []
 _g = mo.gmail_call

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.487
+Current version: 1.86.488
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail pages open at once, older mail included (1.86.488).** As soon as a page is on screen, the next 8 pages (400 older conversations, weeks or months back) are read in the background, and kept on disk, so after a restart they are there too. Clicking >, or a page number, shows them in a few milliseconds. Every page already read gets a number button. Also: an email whose pictures had to be searched for (long forwarded emails) no longer searches Gmail again every time it is shown; that used up Gmail's per-minute limit ('Gmail's per-minute limit was reached').
 - **Mail: 50 conversations per page, with page numbers (1.86.487).** The list now shows 50 at a time, with page buttons (1 ... 4 5 6 7) beside the arrows: click a number to jump there. The next page is read in the background while you look at this one, so it shows at once.
 - **Old conversations only under Sent are put back in the Inbox (1.86.486).** The program now looks through the last year of Sent once by itself: every conversation where both you and somebody else wrote gets the Inbox label again (groups stay). Settings > 'Put conversations with replies back in the Inbox' runs it again any time.
 - **Back-and-forth with a client stays in the Inbox, in its group (1.86.485).** An email you send from the program (also one written from scratch, as long as the client has already written back in that conversation) keeps the whole conversation in the Inbox, and the labels/groups you put on the conversation are put on the reply too, so it stays in its group as well.
