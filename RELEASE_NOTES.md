@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.488
+Current version: 1.86.489
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Sending never stops on Gmail's limit; rounded New message window; drop files to attach (1.86.489).** (1) 'Not sent: Quota exceeded ... Units per minute per user': while an email goes out, all background reading (pages ahead, pictures, sorting) now waits, and if Gmail still says 'quota' the program waits a few seconds and sends again by itself (up to 5 tries). Background work uses at most a quarter of the allowance and stays away for 90 seconds after any refusal. (2) The New message window has rounded corners like the rest of the program, its own title bar (drag it by the top, resize at the bottom-right corner). (3) Drop any file (zip, video, PDF, pictures ...) anywhere on the window or the message box, or paste copied files with Ctrl+V: they are attached. Every attachment shows its size and a x to remove it; a folder is refused with a hint to zip it; over 20 MB gives a warning (Gmail delivers up to about 25 MB). A screenshot copied as a picture still goes into the text.
 - **Mail pages open at once, older mail included (1.86.488).** As soon as a page is on screen, the next 8 pages (400 older conversations, weeks or months back) are read in the background, and kept on disk, so after a restart they are there too. Clicking >, or a page number, shows them in a few milliseconds. Every page already read gets a number button. Also: an email whose pictures had to be searched for (long forwarded emails) no longer searches Gmail again every time it is shown; that used up Gmail's per-minute limit ('Gmail's per-minute limit was reached').
 - **Mail: 50 conversations per page, with page numbers (1.86.487).** The list now shows 50 at a time, with page buttons (1 ... 4 5 6 7) beside the arrows: click a number to jump there. The next page is read in the background while you look at this one, so it shows at once.
 - **Old conversations only under Sent are put back in the Inbox (1.86.486).** The program now looks through the last year of Sent once by itself: every conversation where both you and somebody else wrote gets the Inbox label again (groups stay). Settings > 'Put conversations with replies back in the Inbox' runs it again any time.

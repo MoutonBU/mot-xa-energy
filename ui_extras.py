@@ -3705,6 +3705,38 @@ class MailBody(_QTE):
     def canInsertFromMimeData(self, src):
         return src.hasImage() or self._files(src) != [] or super().canInsertFromMimeData(src)
 
+    files_dropped = _Signal(list)
+
+    @staticmethod
+    def _all_files(src):
+        out = []
+        if src.hasUrls():
+            for u in src.urls():
+                f = u.toLocalFile()
+                if f:
+                    out.append(f)
+        return out
+
+    def dragEnterEvent(self, e):
+        if self._all_files(e.mimeData()):
+            e.acceptProposedAction()
+            return
+        super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if self._all_files(e.mimeData()):
+            e.acceptProposedAction()
+            return
+        super().dragMoveEvent(e)
+
+    def dropEvent(self, e):
+        fl = self._all_files(e.mimeData())
+        if fl:
+            e.acceptProposedAction()
+            self.files_dropped.emit(fl)                          # any file dropped on the message is attached to the email
+            return
+        super().dropEvent(e)
+
     @staticmethod
     def _files(src):
         out = []
@@ -3741,10 +3773,9 @@ class MailBody(_QTE):
             img = src.imageData()
             if isinstance(img, QImage) and self.add_picture(img):
                 return
-        fl = self._files(src)
+        fl = self._all_files(src)
         if fl:
-            for f in fl:
-                self.add_picture(QImage(f))
+            self.files_dropped.emit(fl)                          # files copied in Explorer and pasted (Ctrl+V) are attached too
             return
         super().insertFromMimeData(src)
 
@@ -4110,7 +4141,36 @@ class MailCompose(_QD):
         self.files = []
         self.setWindowTitle("New message")
         self.resize(760, 640)
-        v = _VB(self)
+        # a rounded window like the rest of the program: no Windows frame, our own title bar, the corners drawn by the program
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAcceptDrops(True)
+        try:
+            _bg, _tx, _mu, _bd = palette_for(page.is_light())
+        except Exception:
+            _bg, _tx, _mu, _bd = "#1b1f26", "#e8eaed", "#8a9099", "#3a4150"
+        _outer = _VB(self)
+        _outer.setContentsMargins(2, 2, 2, 2)
+        self._frame = _QF()
+        self._frame.setObjectName("mcFrame")
+        self._frame.setStyleSheet("#mcFrame{background:%s;border:1px solid %s;border-radius:14px;}" % (_bg, _bd))
+        _outer.addWidget(self._frame)
+        v = _VB(self._frame)
+        v.setContentsMargins(14, 8, 14, 12)
+        self._hdr = _HB()
+        _tl = _QL("New message")
+        _tl.setStyleSheet("font-weight:700;color:%s;" % _tx)
+        _tl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        _xb = _QPB("\u00d7")
+        _xb.setFixedSize(30, 26)
+        _xb.setStyleSheet("QPushButton{font-size:18px;font-weight:700;border-radius:8px;}")
+        _xb.setFlat(True)
+        _xb.setToolTip("Close (Esc)")
+        _xb.clicked.connect(self.reject)
+        self._hdr.addWidget(_tl)
+        self._hdr.addStretch(1)
+        self._hdr.addWidget(_xb)
+        v.addLayout(self._hdr)
         g = {}
         import chips as _chips
         for key, lab in (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc"), ("subject", "Subject")):
@@ -4174,6 +4234,7 @@ class MailCompose(_QD):
         v.addWidget(self.att_lbl)
         self.body = MailBody()
         self.body.setAcceptRichText(True)
+        self.body.files_dropped.connect(self.add_files)
         if self.S.get("mail_spell", True):
             self.body.enable_spell(lambda: set(self.S.get("mail_dict") or ()), self._add_dict_word)
         if html_body:
@@ -4237,11 +4298,98 @@ class MailCompose(_QD):
         row.addWidget(self.later_btn)
         row.addWidget(cl)
         row.addStretch(1)
+        from PySide6.QtWidgets import QSizeGrip as _SG
+        row.addWidget(_SG(self), 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
         v.addLayout(row)
+        for le_ in self.findChildren(_QLE):
+            le_.setAcceptDrops(False)                                  # a file dropped on the To / Subject line goes to the window, which attaches it
+        self._drop = _QL("Drop the files here to attach them to this email", self._frame)
+        self._drop.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._drop.setStyleSheet("QLabel{background:rgba(74,163,223,60);color:%s;border:2px dashed #4aa3df;border-radius:14px;font-size:18px;font-weight:700;}" % _tx)
+        self._drop.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._drop.hide()
         (self.body if (html_body or quote) else self.subject if to else self.to).setFocus()      # a reply starts in the empty pane above the quote
+
+    # ---- window: dragged by its top bar, centred on the program, files dropped on it are attached
+    def mousePressEvent(self, e):
+        try:
+            if e.button() == Qt.MouseButton.LeftButton and e.position().y() < 46 and self.windowHandle():
+                self.windowHandle().startSystemMove()
+                return
+        except Exception:
+            pass
+        super().mousePressEvent(e)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.toLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+            self._drop.setGeometry(self._frame.rect())
+            self._drop.raise_()
+            self._drop.show()
+            return
+        super().dragEnterEvent(e)
+
+    def dragLeaveEvent(self, e):
+        self._drop.hide()
+        super().dragLeaveEvent(e)
+
+    def dropEvent(self, e):
+        self._drop.hide()
+        fl = [u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile()] if e.mimeData().hasUrls() else []
+        if fl:
+            e.acceptProposedAction()
+            self.add_files(fl)
+            return
+        super().dropEvent(e)
+
+    def add_files(self, fs):
+        """Files (any kind: zip, video, PDF, pictures ...) dropped on the window, pasted or chosen with Attach files are added to the email."""
+        self._drop.hide()
+        added, skipped = [], []
+        for f in fs:
+            if os.path.isdir(f):
+                skipped.append(os.path.basename(f))                 # a folder cannot be attached: put it in a zip first
+            elif f not in self.files:
+                self.files.append(f)
+                added.append(f)
+        self._att_show()
+        msg = ""
+        if skipped:
+            msg = "A folder cannot be attached (%s): zip it first, then drop the zip." % ", ".join(skipped[:3])
+        try:
+            tot = sum(os.path.getsize(f) for f in self.files)
+            if tot > 20 * 1048576:
+                msg = (msg + " " if msg else "") + "Together these are %.0f MB: Gmail only delivers emails up to about 25 MB. Send big files as a link instead." % (tot / 1048576.0)
+        except Exception:
+            pass
+        self.status.setText(msg)
+
+    def _att_show(self):
+        def size(f):
+            try:
+                n = os.path.getsize(f)
+            except Exception:
+                return ""
+            return ("%.1f MB" % (n / 1048576.0)) if n >= 1048576 else ("%d KB" % max(1, n // 1024))
+        if not self.files:
+            self.att_lbl.setText("")
+            return
+        self.att_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.att_lbl.setText("Attached: " + "  ".join("%s (%s) <a href='x:%d' style='color:#ff4056;text-decoration:none;font-weight:700'>&nbsp;\u00d7&nbsp;</a>" % (_html.escape(os.path.basename(f)), size(f), i) for i, f in enumerate(self.files)))
+        if not getattr(self, "_att_wired", False):
+            self._att_wired = True
+            self.att_lbl.linkActivated.connect(lambda h: (self.files.pop(int(h[2:])) if h.startswith("x:") and int(h[2:]) < len(self.files) else None, self._att_show()))
 
     def showEvent(self, e):
         super().showEvent(e)
+        if not getattr(self, "_centred", False):
+            self._centred = True
+            try:
+                w = self.page.window()
+                g = w.frameGeometry()
+                self.move(g.x() + max(0, (g.width() - self.width()) // 2), g.y() + max(0, (g.height() - self.height()) // 3))
+            except Exception:
+                pass
         if self.quote:
             self._requote()
 
@@ -4431,8 +4579,7 @@ class MailCompose(_QD):
             start = ""
         fs, _ = _QFD.getOpenFileNames(self, "Attach files", start)
         if fs:
-            self.files += fs
-            self.att_lbl.setText("Attached: " + ", ".join(os.path.basename(f) for f in self.files))
+            self.add_files(fs)
 
     def build(self):
         q = self.quote
@@ -7253,7 +7400,7 @@ class MailPage(_QW):
                 if n in cached:
                     nx = cached[n]
                 else:
-                    if self.mo.gmail_blocked() or self.mo.gmail_load() > 0.35:
+                    if self.mo.gmail_blocked() or self.mo.gmail_load() > 0.2:
                         stopped = True
                         break                                      # the user's own clicks come first; carries on in a moment
                     try:
@@ -8981,7 +9128,7 @@ class MailPage(_QW):
         d = MailCompose(self)
         d.files += list(paths)
         try:
-            d.att_lbl.setText("Attached: " + ", ".join(os.path.basename(f) for f in d.files))
+            d._att_show()
         except Exception:
             pass
         d.exec()

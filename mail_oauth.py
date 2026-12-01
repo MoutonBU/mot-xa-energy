@@ -203,7 +203,15 @@ def send(S, provider, msg, thread_id="", progress=None):
         if thread_id:
             body_["threadId"] = thread_id
         url_, raw_, hd_ = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", json.dumps(body_).encode(), {"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
-        st, txt = post_progress(url_, raw_, hd_, progress) if progress else post(url_, raw=raw_, headers=hd_)
+        _HOLD_BG[0] = _time.time() + 30.0                           # while an email goes out, the background reading waits
+        for _try in range(5):                                      # Gmail's "quota" answer lasts seconds: wait and send again, the person never sees it
+            st, txt = post_progress(url_, raw_, hd_, progress) if progress else post(url_, raw=raw_, headers=hd_)
+            low_ = (txt or "").lower()
+            if st in (403, 429) and ("quota" in low_ or "rate limit" in low_ or "ratelimit" in low_ or "too many" in low_) and _try < 4:
+                _HOLD_BG[0] = _time.time() + 90.0
+                _time.sleep((3, 6, 10, 15)[_try])
+                continue
+            break
         ok = st == 200
         if ok:
             try:
@@ -267,6 +275,7 @@ _UNITS = _col.deque()                 # (time, Gmail quota units) spent in the l
 _BUDGET = [12000.0]                   # units per minute we allow ourselves (Google allows 250 a second per user, about 15000 a minute); learned down if Google ever says no
 _PER_SEC = 120.0                      # and never more than this in any one second
 _BLOCK = [0.0]                        # until when Google asked us to wait
+_HOLD_BG = [0.0]                      # until when background work (reading ahead, pictures, sorting) keeps its hands off Gmail, so what you do (send, open) gets all of it
 _SEM = threading.BoundedSemaphore(8)  # requests in flight at the same time
 _ULOCK = threading.Lock()
 
@@ -318,7 +327,7 @@ def _spend(units, max_wait=25.0):
                 _UNITS.popleft()
             used = sum(u for _t, u in _UNITS)
             sec = sum(u for _t, u in _UNITS if now - _t < 1.0)
-            if bg and (now < _BLOCK[0] or used + units > _BUDGET[0] * 0.4):
+            if bg and (now < _BLOCK[0] or now < _HOLD_BG[0] or used + units > _BUDGET[0] * 0.25):
                 raise RuntimeError("busy")
             if now >= _BLOCK[0] and used + units <= _BUDGET[0] and (sec + units <= _PER_SEC or sec == 0):
                 _UNITS.append((now, units))
@@ -342,6 +351,7 @@ def _quota_hit(S=None, soft=False):
     with _ULOCK:
         _BUDGET[0] = max(9000.0, _BUDGET[0] * 0.9)               # a little less, never far down: one refusal must not slow the program for good
         _BLOCK[0] = now + (1.5 if soft else 6.0)
+        _HOLD_BG[0] = now + 90.0                                  # after any refusal, nothing in the background touches Gmail for 90 s
     if S is not None:
         S["gmail_budget2"] = _BUDGET[0]
 

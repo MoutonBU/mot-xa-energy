@@ -280,7 +280,7 @@ except RuntimeError as e:
     assert "catching up" in str(e)
 mo._UNITS.clear(); mo._UNITS.append((_t.time(), 1000)); mo._BUDGET[0] = 8000.0; _Sb = {}
 mo._quota_hit(_Sb)
-assert 4 < mo.gmail_blocked() < 8 and mo._BUDGET[0] == 9000.0, (mo.gmail_blocked(), mo._BUDGET[0])
+assert 4 < mo.gmail_blocked() < 8 and mo._BUDGET[0] == 9000.0 and mo._HOLD_BG[0] > _t.time() + 60, (mo.gmail_blocked(), mo._BUDGET[0])
 assert _Sb["gmail_budget2"] == 9000.0
 mo._BUDGET[0] = 12000.0; mo._learned(_Sb); assert mo._BUDGET[0] == 9000.0
 # Google's 'slow down' is waited out and asked again: the person never sees it when the second try works
