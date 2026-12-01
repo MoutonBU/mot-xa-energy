@@ -3115,7 +3115,7 @@ def ai_balance_text():
     start = float(SETTINGS.get("ai_credit", 0) or 0)
     if start > 0:
         return "$%.2f left" % max(0.0, start - spent)
-    return "$%.2f used - set balance" % spent
+    return "$%.2f used" % spent
 
 
 def online_ready():
@@ -14974,14 +14974,18 @@ class MainWindow(QMainWindow):
         if pill is None:
             return
         if online_ready():
-            pill.setText("Online AI  \u00b7  " + ai_balance_text())
-            pill.setToolTip("What is left of the credit on your Anthropic account (a close estimate: the balance you entered minus what this program has spent since).\n"
+            _bt = ai_balance_text()
+            pill.setText("Online AI  \u00b7  " + (_bt if _bt.endswith("left") else "set balance"))
+            pill.setToolTip("Spent so far by this program: " + _bt.replace(" left", "") + "\n" if not _bt.endswith("left") else "")
+            pill.setToolTip(pill.toolTip() + "What is left of the credit on your Anthropic account (a close estimate: the balance you entered minus what this program has spent since).\n"
                             "Click to change it. The exact balance is on console.anthropic.com > Billing.")
             pill.setStyleSheet("background: rgba(255,50,64,90); border: 1px solid rgba(255,150,158,200);"
                                "border-radius: 9px; padding: 1px 8px; font-size: 11px; color: #ffffff; font-weight: 600;")
             if studio():
                 pill.setStyleSheet("background: #d8132b; border: 1px solid #d8132b;"
                                    "border-radius: 9px; padding: 1px 8px; font-size: 11px; color: #ffffff; font-weight: 600;")
+            pill.ensurePolished()
+            pill.setFixedWidth(max(150, pill.sizeHint().width() + 14))                                # the whole text always fits
         else:
             pill.setText("Offline")
             pill.setStyleSheet("background: rgba(255,255,255,26); border: 1px solid rgba(255,255,255,90);"

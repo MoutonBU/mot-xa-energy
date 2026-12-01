@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.496
+Current version: 1.86.497
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Top-right AI button no longer cut off (1.86.497).** It grows to fit its text: 'Online AI · $0.51 left', or 'Online AI · set balance' until the balance from the Billing page is entered (the amount spent is in its tooltip).
 - **Top-right button shows the credit left (1.86.496).** Online mode > 'Balance now (see Billing)': type the balance from the Anthropic Billing page and the top-right button shows '$0.51 left', going down as the program spends. Typing a new balance starts the count again from it (it already includes earlier spending). Until a balance is entered the button says '$1.63 used - set balance'.
 - **Online mode: Sonnet 5.5 at low thinking effort, both settable (1.86.495).** 'Model for product search and detail creation' and 'Model for Guide chat and Writing' now start on Sonnet 5.5, each with its own 'Thinking effort' (Low / Medium / High, Low by default: quicker and cheaper). Detail creation follows the product-search choice. Effort is only sent to the current (5.x) models, so choosing an older model still works. Reading screenshots is unchanged.
 - **Mail pages read ahead faster (1.86.494).** The page addresses are fetched first (one quick request each), then the pages themselves three at a time, each shown the moment it is in; reading starts a quarter of a second after the first page appears, and the other folders (Sent, Drafts ...) wait until the pages of the folder you are in are ready. A page that still takes over 1.5 seconds is written to the bug report ('Mail: page N ... took X s'), so a slow page can be traced.
