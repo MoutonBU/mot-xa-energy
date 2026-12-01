@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.494
+Current version: 1.86.495
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Online mode: Sonnet 5.5 at low thinking effort, both settable (1.86.495).** 'Model for product search and detail creation' and 'Model for Guide chat and Writing' now start on Sonnet 5.5, each with its own 'Thinking effort' (Low / Medium / High, Low by default: quicker and cheaper). Detail creation follows the product-search choice. Effort is only sent to the current (5.x) models, so choosing an older model still works. Reading screenshots is unchanged.
 - **Mail pages read ahead faster (1.86.494).** The page addresses are fetched first (one quick request each), then the pages themselves three at a time, each shown the moment it is in; reading starts a quarter of a second after the first page appears, and the other folders (Sent, Drafts ...) wait until the pages of the folder you are in are ready. A page that still takes over 1.5 seconds is written to the bug report ('Mail: page N ... took X s'), so a slow page can be traced.
 - **Online mode: buttons to get and paste the API key (1.86.493).** 'Get my key at Anthropic...' opens the API keys page of the Anthropic account in the browser, 'Paste key' puts the copied key in the box (checks it starts with sk-ant-), 'Billing / credit...' opens the billing page.
 - **Mail: 20 per page, ten pages always ready (1.86.492).** The list shows 20 conversations per page (it was 50, which was slow to load); the next ten pages (200 conversations) are read in the background, so page 2, 3, 4 ... open at once. Settings > Online: a new 'Model for Guide chat and Writing' choice (cheapest model, Haiku 5.5, by default) used by the Guide chatbot and the Writing button in Mail (spelling, Afrikaans/English, shorter, friendlier).

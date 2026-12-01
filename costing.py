@@ -1887,7 +1887,8 @@ def ai_search(M, prompt, images_b64=(), max_uses=None, max_tokens=2500, domains=
         raise RuntimeError("Product search needs the Claude (Anthropic) provider, which has web search. "
                            "Change the provider in Online mode.")
     key = st.get("api_key", "").strip()
-    model = (st.get("search_model") or "").strip() or "claude-haiku-5-5"
+    model = (st.get("model") or "").strip() or (st.get("search_model") or "").strip() or "claude-sonnet-5-5"
+    eff = M.ai_effort("search", model) if hasattr(M, "ai_effort") else None
     headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}} for b in images_b64]
     content.append({"type": "text", "text": prompt})
@@ -1903,6 +1904,8 @@ def ai_search(M, prompt, images_b64=(), max_uses=None, max_tokens=2500, domains=
     urls, text = set(), ""
 
     def post(body):
+        if eff:
+            body = dict(body, output_config={"effort": eff})
         req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode(), headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=240) as resp:

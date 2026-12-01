@@ -156,6 +156,13 @@ def ai_request(prompt, image_b64, key, model):
             "messages": [{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image_b64}},
                 {"type": "text", "text": prompt}]}]}
+    try:
+        import sys as _s
+        _m = _s.modules.get("mot_xa_energy") or _s.modules.get("__main__")
+        if _m.ai_effort("search", model):
+            body["output_config"] = {"effort": _m.ai_effort("search", model)}
+    except Exception:
+        pass
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode(),
                                  headers={"x-api-key": key, "anthropic-version": "2023-06-01",
                                           "content-type": "application/json"}, method="POST")

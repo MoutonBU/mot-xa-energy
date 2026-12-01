@@ -3137,7 +3137,25 @@ def _image_b64(img, max_side=2000):
     return base64.b64encode(bytes(ba)).decode()
 
 
-def ai_request(prompt, images_b64=(), max_tokens=4096, model=None, system=None, history=None):
+EFFORT_CHOICES = [("low", "Low - fastest and cheapest"), ("medium", "Medium"), ("high", "High - slowest, thinks hardest")]
+
+
+def ai_effort(kind, model=None):
+    """'help' (Guide chat, Writing) or 'search' (product search, detail creation): how hard the model thinks. Low unless the person chose otherwise.
+    With a model given, None when that model is not one that takes the setting (older models would refuse the request)."""
+    v = str(SETTINGS.get(kind + "_effort") or "low").lower()
+    v = v if v in ("low", "medium", "high") else "low"
+    if model is not None and not re.match(r"^claude-(sonnet|opus|haiku|fable|mythos)-5", str(model)):
+        return None
+    return v
+
+
+def ai_model_for(kind):
+    """The model chosen in Online mode for that job (Sonnet 5.5 unless changed). The Model box at the top, when filled, is used for everything."""
+    return (SETTINGS.get("model") or "").strip() or (SETTINGS.get(kind + "_model") or "").strip() or "claude-sonnet-5-5"
+
+
+def ai_request(prompt, images_b64=(), max_tokens=4096, model=None, system=None, history=None, effort=None):
     """Send a prompt (and pictures) to the chosen provider; returns the reply text."""
     prov = SETTINGS.get("provider", "Claude (Anthropic)")
     key = SETTINGS.get("api_key", "").strip()
@@ -3154,6 +3172,8 @@ def ai_request(prompt, images_b64=(), max_tokens=4096, model=None, system=None, 
                 "messages": hist + [{"role": "user", "content": content}]}
         if system:
             body["system"] = system
+        if effort and re.match(r"^claude-(sonnet|opus|haiku|fable|mythos)-5", str(model)):
+            body["output_config"] = {"effort": effort}
     else:
         url = "https://api.openai.com/v1/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "content-type": "application/json"}
@@ -15030,16 +15050,24 @@ class MainWindow(QMainWindow):
         sm = QComboBox()
         for mid, lab, pi, po in MODEL_CHOICES:
             sm.addItem("%s  ($%.2f in / $%.2f out per million)" % (lab, pi, po), mid)
-        k_ = sm.findData(SETTINGS.get("search_model") or "claude-haiku-5-5")
+        k_ = sm.findData(SETTINGS.get("search_model") or "claude-sonnet-5-5")
         sm.setCurrentIndex(max(0, k_))
         sm.setToolTip("The model used by Find product and Update prices. Haiku is the cheapest and is enough to read shop pages; "
                       "pick Sonnet if its matches look poor. The web search itself costs the same on every model.")
         hm = QComboBox()
         for mid, lab, pi, po in MODEL_CHOICES:
             hm.addItem("%s  ($%.2f in / $%.2f out per million)" % (lab, pi, po), mid)
-        hm.setCurrentIndex(max(0, hm.findData(SETTINGS.get("help_model") or "claude-haiku-5-5")))
+        hm.setCurrentIndex(max(0, hm.findData(SETTINGS.get("help_model") or "claude-sonnet-5-5")))
         hm.setToolTip("Used by the Guide chat and the Writing button in Mail (spelling, translating, shorter, friendlier). Haiku is the cheapest and is plenty for these. "
                       "Only used when the Model box above is empty.")
+        se = QComboBox()
+        he = QComboBox()
+        for cb_, kind_ in ((se, "search"), (he, "help")):
+            for v_, lab_ in EFFORT_CHOICES:
+                cb_.addItem(lab_, v_)
+            cb_.setCurrentIndex(max(0, cb_.findData(ai_effort(kind_))))
+            cb_.setToolTip("How hard the model thinks before it answers. Low is quick and cheap and is enough for these jobs; "
+                           "raise it if the answers look careless.")
         uses_spin = QSpinBox()
         uses_spin.setRange(1, 20)
         uses_spin.setValue(int(SETTINGS.get("search_uses") or 5))
@@ -15074,7 +15102,7 @@ class MainWindow(QMainWindow):
         reset.clicked.connect(do_reset)
         show_spent()
         g2 = QGridLayout()
-        for i_, (lab_, w_) in enumerate([("Model for product search", sm), ("Model for Guide chat and Writing", hm), ("Searches per request", uses_spin), ("", za_chk), ("Credit loaded", cred), ("Price in (tokens)", rin), ("Price out (tokens)", rout)]):
+        for i_, (lab_, w_) in enumerate([("Model for product search and detail creation", sm), ("Thinking effort", se), ("Model for Guide chat and Writing", hm), ("Thinking effort ", he), ("Searches per request", uses_spin), ("", za_chk), ("Credit loaded", cred), ("Price in (tokens)", rin), ("Price out (tokens)", rout)]):
             g2.addWidget(QLabel(lab_), i_, 0)
             g2.addWidget(w_, i_, 1)
         lay.addLayout(g2)
@@ -15104,7 +15132,7 @@ class MainWindow(QMainWindow):
         def apply_fields():
             SETTINGS.update({"online": on.isChecked(), "provider": prov.currentText(),
                              "api_key": key.text().strip(), "model": model.text().strip(),
-                             "ai_credit": cred.value(), "search_model": sm.currentData(), "help_model": hm.currentData(), "search_uses": uses_spin.value(), "search_za_only": za_chk.isChecked(), "rate_in": rin.value(), "rate_out": rout.value()})
+                             "ai_credit": cred.value(), "search_model": sm.currentData(), "help_model": hm.currentData(), "search_effort": se.currentData(), "help_effort": he.currentData(), "search_uses": uses_spin.value(), "search_za_only": za_chk.isChecked(), "rate_in": rin.value(), "rate_out": rout.value()})
 
         def do_test():
             old = dict(SETTINGS)

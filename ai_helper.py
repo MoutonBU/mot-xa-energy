@@ -20,10 +20,18 @@ def _fast_model():
     try:
         m = _mod()
         if str(m.SETTINGS.get("provider", "Claude (Anthropic)")).startswith("Claude") and not (m.SETTINGS.get("model") or "").strip():
-            return (m.SETTINGS.get("help_model") or "").strip() or "claude-haiku-5-5"
+            return (m.SETTINGS.get("help_model") or "").strip() or "claude-sonnet-5-5"
     except Exception:
         pass
     return None
+
+
+def _effort():
+    try:
+        m = _mod()
+        return m.ai_effort("help") if str(m.SETTINGS.get("provider", "Claude (Anthropic)")).startswith("Claude") else None
+    except Exception:
+        return None
 
 
 def has_key():
@@ -61,7 +69,7 @@ OFFLINE = ("af", "en", "human")                  # what works without the intern
 
 
 def run(mode, text):
-    out = _mod().ai_request(text, max_tokens=2500, system=MODES[mode][1], model=_fast_model()).strip()
+    out = _mod().ai_request(text, max_tokens=2500, system=MODES[mode][1], model=_fast_model(), effort=_effort()).strip()
     out = re.sub(r"^```\w*\n|\n```$", "", out).strip()
     return out or text
 
@@ -102,4 +110,4 @@ def chat_system(topics_text):
 
 
 def ask(question, history, topics_text):
-    return _mod().ai_request(question, max_tokens=500, system=chat_system(topics_text), history=history, model=_fast_model()).strip()
+    return _mod().ai_request(question, max_tokens=500, system=chat_system(topics_text), history=history, model=_fast_model(), effort=_effort()).strip()

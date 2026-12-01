@@ -80,7 +80,26 @@ def api_key():
         return (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
 
 
+def _main():
+    import sys
+    return sys.modules.get("mot_xa_energy") or sys.modules.get("__main__")
+
+
+def _effort(model=None):
+    try:
+        m = _main()
+        return m.ai_effort("search", model) if hasattr(m, "ai_effort") else None
+    except Exception:
+        return None
+
+
 def api_model():
+    try:
+        m = _main()
+        if hasattr(m, "ai_model_for") and str(m.SETTINGS.get("provider", "Claude")).startswith("Claude"):
+            return m.ai_model_for("search")                   # the model chosen in Online mode for product search and detail creation
+    except Exception:
+        pass
     try:
         import mot_detail_notes_app as dn
         return dn.api_model()
@@ -160,6 +179,8 @@ def ask_claude(request, key, model, timeout=120, examples=""):
     """-> raw reply text. Raises GenError with a plain message."""
     body = {"model": model, "max_tokens": 8000, "system": SYSTEM + (examples or ""), "tools": [TOOL], "tool_choice": {"type": "auto"},
             "messages": [{"role": "user", "content": request.strip()}]}
+    if _effort(model):
+        body["output_config"] = {"effort": _effort(model)}
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode(),
                                  headers={"x-api-key": key, "anthropic-version": "2023-06-01",
                                           "content-type": "application/json"}, method="POST")
