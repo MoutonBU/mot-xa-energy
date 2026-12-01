@@ -2854,10 +2854,74 @@ def _lt(txt):
     return _UT.transform(t_, light()) if _UT.ACTIVE[0] is not None else t_
 
 
+_CSS_COL = re.compile(r"(?<![-\w])(color\s*:\s*)(#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|rgba?\([^)]*\)|white\b)")
+_CSS_BG = re.compile(r"background(?:-color)?\s*:\s*(#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|rgba?\([^)]*\)|white\b|black\b)")
+
+
+def _css_rgb(v):
+    v = v.strip().lower()
+    if v == "white":
+        return (255, 255, 255)
+    if v == "black":
+        return (0, 0, 0)
+    if v.startswith("#"):
+        h = v[1:]
+        if len(h) == 3:
+            h = "".join(c * 2 for c in h)
+        try:
+            return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            return None
+    m_ = re.match(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", v)
+    return tuple(int(x) for x in m_.groups()) if m_ else None
+
+
+def _css_lum(c):
+    f = lambda v: (v / 255.0) / 12.92 if v / 255.0 <= 0.03928 else ((v / 255.0 + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+
+
+def _readable(txt, orig):
+    """The safety net of the light theme: after the dark-to-light swap, text must still stand out from its background.
+    In each style rule with both, too little contrast -> dark text on a light background (white on a dark one). And where a dark panel was
+    swapped to light, near-white text in the rest of that style sheet (for example 'QLabel{color:#e8e8ea}') becomes dark too."""
+    try:
+        if "color" not in txt:
+            return txt
+        bgs_new = [_css_rgb(b_) for b_ in _CSS_BG.findall(txt)]
+        bgs_old = [_css_rgb(b_) for b_ in _CSS_BG.findall(orig)] if isinstance(orig, str) else []
+        went_light = any(o_ and n_ and _css_lum(o_) < 0.2 and _css_lum(n_) > 0.5 for o_, n_ in zip(bgs_old, bgs_new))
+
+        def fix_block(body):
+            mb = _CSS_BG.search(body)
+            bg = _css_rgb(mb.group(1)) if mb else None
+
+            def col(m_):
+                c = _css_rgb(m_.group(2))
+                if c is None:
+                    return m_.group(0)
+                lc = _css_lum(c)
+                if bg is not None:
+                    lb = _css_lum(bg)
+                    if (max(lc, lb) + 0.05) / (min(lc, lb) + 0.05) >= 2.5:
+                        return m_.group(0)
+                    return m_.group(1) + ("#1c1f23" if lb > 0.35 else "#eceef0")
+                if went_light and lc > 0.6:
+                    return m_.group(1) + "#1c1f23"
+                return m_.group(0)
+            return _CSS_COL.sub(col, body)
+        if "{" in txt:
+            return re.sub(r"\{([^{}]*)\}", lambda m_: "{" + fix_block(m_.group(1)) + "}", txt)
+        return fix_block(txt)
+    except Exception:
+        return txt
+
+
 def _lt0(txt):
     """Make colours written inside a label or style sheet readable on the light theme (white-ish -> dark-ish)."""
     if not isinstance(txt, str) or not light():
         return txt
+    orig_ = txt
     if "rgba(255,255,255," in txt or "rgba(255, 255, 255," in txt:
         txt = txt.replace("rgba(255,255,255,", "rgba(40,44,52,").replace("rgba(255, 255, 255,", "rgba(40, 44, 52,")
     for a_, b_ in _LIGHT_MAP:
@@ -2866,7 +2930,7 @@ def _lt0(txt):
     dn_ = sys.modules.get("mot_detail_notes_app")        # the Detail Notes palette, only once that tool is loaded
     if dn_ is not None and hasattr(dn_, "to_light"):
         txt = dn_.to_light(txt)
-    return txt
+    return _readable(txt, orig_)
 
 
 def light_qss(qss):

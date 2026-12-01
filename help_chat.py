@@ -37,9 +37,8 @@ class HelpPanel(QFrame):
         super().__init__(parent)
         self.setObjectName("helpPanel")
         self.setFixedSize(380, 520)
-        self.setStyleSheet("#helpPanel{background:#1b1d21;border:1px solid #d8132b;border-radius:12px;}QLabel{color:#e8e8ea;}"
-                           "QLineEdit{background:#121316;color:#ffffff;border:1px solid #3a3f46;border-radius:8px;padding:6px;}"
-                           "QPushButton{background:#2a2e34;color:#ffffff;border:1px solid #3a3f46;border-radius:8px;padding:5px 10px;}QPushButton:hover{border-color:#d8132b;}")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.restyle()
         v = QVBoxLayout(self)
         v.setContentsMargins(10, 10, 10, 10)
         top = QHBoxLayout()
@@ -96,6 +95,39 @@ class HelpPanel(QFrame):
         self._mode_look()
         self.clear()
 
+    # ---- light or dark, like the rest of the program
+    def _dark(self):
+        try:
+            return not _mod().light()
+        except Exception:
+            return True
+
+    def C(self):
+        if self._dark():
+            return dict(bg="#1b1d21", fg="#e8e8ea", inp="#121316", inp_fg="#ffffff", btn="#2a2e34", btn_fg="#ffffff", line="#3a3f46", me="#3a1217", them="#262a2f",
+                        mute="rgb(190,195,202)", on="rgb(90,210,140)")
+        return dict(bg="#ffffff", fg="#1c1f24", inp="#ffffff", inp_fg="#1c1f24", btn="#f1f3f5", btn_fg="#1c1f24", line="#c9ccd2", me="#fde4e7", them="#f1f3f5",
+                    mute="#5f6670", on="#1f8a4c")
+
+    def restyle(self):
+        c = self.C()
+        self._look = self._dark()
+        self.setStyleSheet(("#helpPanel{background:%(bg)s;border:1px solid #d8132b;border-radius:12px;}QLabel{color:%(fg)s;background:transparent;}"
+                            "QLineEdit{background:%(inp)s;color:%(inp_fg)s;border:1px solid %(line)s;border-radius:8px;padding:6px;}"
+                            "QPushButton{background:%(btn)s;color:%(btn_fg)s;border:1px solid %(line)s;border-radius:8px;padding:5px 10px;}"
+                            "QPushButton:hover{border-color:#d8132b;}") % c)
+        for l in self.findChildren(QLabel):
+            me = l.property("chat_me")
+            if me is not None:
+                l.setStyleSheet("background:%s;color:%s;border-radius:8px;padding:7px;" % (c["me"] if me else c["them"], c["fg"]))
+        if hasattr(self, "mode_b"):
+            self._mode_look()
+
+    def showEvent(self, e):
+        if getattr(self, "_look", None) != self._dark():        # the mode was switched while the panel was closed
+            self.restyle()
+        super().showEvent(e)
+
     # ---- mode: offline notes, or Claude with your own key
     def _win(self):
         return self.window()
@@ -106,7 +138,8 @@ class HelpPanel(QFrame):
     def _mode_look(self):
         on = self.online()
         self.mode_b.setText("● Online" if on else "○ Offline")
-        self.mode_b.setStyleSheet("QPushButton{color:%s;font-weight:700;}" % ("rgb(90,210,140)" if on else "rgb(190,195,202)"))
+        c = self.C()
+        self.mode_b.setStyleSheet("QPushButton{color:%s;font-weight:700;}" % (c["on"] if on else c["mute"]))
         self.mode_b.setToolTip("Online: Claude answers, using your own API key (a few cents a day).\nOffline: answers come from the program's built-in notes. Click to switch.")
 
     def toggle_mode(self):
@@ -135,7 +168,9 @@ class HelpPanel(QFrame):
         l = QLabel(text)
         l.setWordWrap(True)
         l.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        l.setStyleSheet("background:%s;border-radius:8px;padding:7px;" % ("#3a1217" if me else "#262a2f"))
+        c = self.C()
+        l.setProperty("chat_me", bool(me))
+        l.setStyleSheet("background:%s;color:%s;border-radius:8px;padding:7px;" % (c["me"] if me else c["them"], c["fg"]))
         return l
 
     def _note(self, text):
