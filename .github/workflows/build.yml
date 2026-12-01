@@ -79,6 +79,14 @@ jobs:
           gh release download --repo ENZYME-APD/tapir-archicad-automation --pattern "${NAME}" --dir tapir --clobber
           mv "tapir/${NAME}" tapir/TapirInstaller.exe
           echo "Tapir add-on for Archicad, by ENZYME-APD. https://github.com/ENZYME-APD/tapir-archicad-automation (installer: ${NAME})" > tapir/SOURCE.txt
+      - name: Put the speech model inside the installer (nobody has to download it)
+        if: env.KIND == 'full'
+        continue-on-error: true      # without it the program downloads the model itself the first time
+        shell: bash
+        run: |
+          python -c "from huggingface_hub import snapshot_download as s; s('Systran/faster-whisper-base', local_dir='bundled_models/plain-faster-whisper-base', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.*','preprocessor_config.json'])"
+          rm -rf bundled_models/plain-faster-whisper-base/.cache
+          ls -la bundled_models/plain-faster-whisper-base
       - if: env.KIND == 'full'
         run: choco install innosetup -y --no-progress
       - if: env.KIND == 'full'

@@ -25,6 +25,9 @@ PrivilegesRequired=lowest
 ChangesAssociations=yes
 [Files]
 Source: "dist\MCP_XA_Energy\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+#ifexist "bundled_models\plain-faster-whisper-base\model.bin"
+Source: "bundled_models\*"; DestDir: "{app}\models"; Flags: recursesubdirs ignoreversion
+#endif
 #ifexist "tapir\TapirInstaller.exe"
 Source: "tapir\*"; DestDir: "{app}\tapir"; Flags: ignoreversion
 #endif

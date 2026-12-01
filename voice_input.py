@@ -66,9 +66,20 @@ def _wipe(size):
             pass
 
 
+def _bundled(size):
+    """The speech model that came inside the installer (the folder 'models' next to the program), or '' when this build has none."""
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    p = os.path.join(base, "models", "plain-faster-whisper-" + size)
+    return p if _model_ok(os.path.join(p, "model.bin")) else ""
+
+
+def _where(size):
+    return _bundled(size) or _plain_dir(size)
+
+
 def model_cached(size):
-    """True when this Whisper model is already on the computer as ordinary files (so starting it needs no download)."""
-    return _model_ok(os.path.join(_plain_dir(size), "model.bin"))
+    """True when this Whisper model is already on the computer (inside the installer, or downloaded earlier), so starting it needs no download."""
+    return _model_ok(os.path.join(_where(size), "model.bin"))
 
 
 def _download(size, progress=None):
@@ -148,7 +159,7 @@ def load(size, progress=None):
             STATUS["text"] = "Loading the speech model..."
             if progress:
                 progress(STATUS["text"])
-            return WhisperModel(_plain_dir(size), device="cpu", compute_type="int8", cpu_threads=max(2, min(8, os.cpu_count() or 4)))
+            return WhisperModel(_where(size), device="cpu", compute_type="int8", cpu_threads=max(2, min(8, os.cpu_count() or 4)))
         if not model_cached(size):
             _wipe(size)
             _download(size, progress)

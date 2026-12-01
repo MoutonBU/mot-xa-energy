@@ -4,3 +4,4 @@ dist/
 installer_out/
 version.txt
 app_config.json
+bundled_models/
