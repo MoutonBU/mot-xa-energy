@@ -3262,6 +3262,17 @@ class MailRulesDialog(_QD):
 _SIGC = {}
 
 
+def mail_addr_html(value, scheme="mcpaddr:"):
+    """The addresses of a To / Cc / Bcc line, each one a link you can click (to write to it, copy it, reuse the whole list)."""
+    out = []
+    for nm, ad in _getaddr([str(value or "")]):
+        if not ad:
+            continue
+        shown = ("%s &lt;%s&gt;" % (_html.escape(nm), _html.escape(ad))) if nm and nm != ad else _html.escape(ad)
+        out.append("<a href='%s%s' style='color:inherit;text-decoration:none;border-bottom:1px dotted #8a9099'>%s</a>" % (scheme, _html.escape(ad, True), shown))
+    return ", ".join(out)
+
+
 def mail_sig_html(S):
     """My signature as the drawing register builds it: the banner cut into pieces, so the phone number, the email and the website are live links.
     Returns (html, [jpeg bytes for cid mcpsig0, mcpsig1, ...], plain text); cached until the signature settings change."""
@@ -4253,8 +4264,8 @@ class MailCompose(_QD):
         self.sig_pick = _QCB()
         self.sig_pick.setToolTip("Which signature goes at the end of this email")
         self.sig_pick.setMinimumWidth(190)
-        self.sig_edit = _QPB("Edit")
-        self.sig_edit.setToolTip("Change or delete this saved signature")
+        self.sig_edit = _QPB("Edit signature")
+        self.sig_edit.setToolTip("Change your signature here: name, position, phone, email and photo")
         self.sig_edit.clicked.connect(self._sig_edit_menu)
         self._sig_fill("default")
         self.sig_pick.activated.connect(self._sig_changed)
@@ -4463,7 +4474,7 @@ class MailCompose(_QD):
         self.sig_pick.setCurrentIndex(max(0, i))
         self.sig_pick.blockSignals(False)
         self._sig_key = self.sig_pick.currentData()
-        self.sig_edit.setVisible(str(self._sig_key).startswith("p:"))
+        self.sig_edit.setVisible(str(self._sig_key) == "default" or str(self._sig_key).startswith("p:"))
 
     def _sig_changed(self, _i=0):
         key = self.sig_pick.currentData()
@@ -4472,11 +4483,14 @@ class MailCompose(_QD):
             self._sig_fill(made or self._sig_key)
             return
         self._sig_key = key
-        self.sig_edit.setVisible(str(key).startswith("p:"))
+        self.sig_edit.setVisible(str(key) == "default" or str(key).startswith("p:"))
 
     def _sig_edit_menu(self):
         from PySide6.QtWidgets import QMenu
         key = str(self._sig_key)
+        if key == "default":
+            self.page._sig_edit_account(self)                       # your name, position, phone, email and photo, right here
+            return
         if not key.startswith("p:"):
             return
         m = QMenu(self)
@@ -4873,10 +4887,17 @@ class MailAcct:
     def _store(self, k):
         return self.a["sig"] if k in self.SIG_KEYS else self.a
 
+    def _acct_addr(self):
+        return str(self.a.get("address") or "") if (self.a is not None and not self.a.get("main")) else ""
+
     def get(self, k, d=None):
         if self._own(k):
             v = self._store(k).get(self.OWN.get(k, k))
+            if k == "sig_email" and not v and self._acct_addr():
+                return self._acct_addr()                       # an account of its own signs with its own address, never the main account's
             return d if v is None else v
+        if k == "sig_email" and self._acct_addr():
+            return self._acct_addr()
         if self._imap():
             if k == "mail_provider":
                 return "smtp"
@@ -6347,6 +6368,28 @@ class MailPage(_QW):
                 if "p:" + str(p.get("name")) == key:
                     return _SigView(S, p.get("sig") or {}, str((p.get("sig") or {}).get("sig_email") or ""))
         return None
+
+    def _sig_edit_account(self, parent):
+        """Edit the signature of the account this email is sent from (its own details; the main account edits the program's signature)."""
+        import register_ext
+        a = self._act
+        M = self.get_M()
+        if a is None or a.get("main") or not str(a.get("address") or ""):
+            register_ext.SignatureDialog(M, parent).exec()
+        else:
+            base = {k: (a.get("sig") or {}).get(k, self.G.get(k, "")) for k in MailAcct.SIG_KEYS}
+            base["sig_email"] = (a.get("sig") or {}).get("sig_email") or a.get("address")
+            base["mail_address"] = a.get("address")
+
+            def keep(st):
+                a["sig"] = {k: st.get(k, "") for k in MailAcct.SIG_KEYS}
+            register_ext.SignatureDialog(M, parent, store=base, on_save=keep, title="Signature of %s" % a.get("address"), tag="_a" + re.sub(r"[^a-z0-9]+", "", str(a.get("address")).lower())).exec()
+        _SIGC.clear()
+        try:
+            M.save_settings()
+        except Exception:
+            pass
+        self.say("Signature saved.")
 
     def _sig_new(self, parent, key=None):
         """A saved signature of its own (a second company, a shorter one): made here, kept in the settings, offered in every new email. Returns its key, or None."""
@@ -8966,10 +9009,14 @@ class MailPage(_QW):
             fr = mail_header(m, "From")
             to = mail_header(m, "To")
             cc = mail_header(m, "Cc")
-            hd = _QL("%s<b>%s</b> &lt;%s&gt; &nbsp; <span style='color:%s'>%s</span><br><span style='color:%s'>to %s%s</span>" % (
+            bcc = mail_header(m, "Bcc")
+            hd = _QL("%s<b>%s</b> &lt;%s&gt; &nbsp; <span style='color:%s'>%s</span><br><span style='color:%s'>to %s%s%s</span>" % (
                 "<span style='background:#2fb465;color:#ffffff;font-weight:800;'>&nbsp;NEW&nbsp;</span>&nbsp; " if fresh else "",
-                _html.escape(mail_name(fr)), _html.escape(_parseaddr(fr)[1]), mute, _html.escape(mail_full_date(m)), mute,
-                _html.escape(to or "me"), _html.escape(("   cc " + cc) if cc else "")))
+                _html.escape(mail_name(fr)), mail_addr_html(_parseaddr(fr)[1]) or _html.escape(_parseaddr(fr)[1]), mute, _html.escape(mail_full_date(m)), mute,
+                mail_addr_html(to) if to else "me", ("   cc " + mail_addr_html(cc)) if cc else "", ("   bcc " + mail_addr_html(bcc)) if bcc else ""))
+            hd.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.TextSelectableByMouse)
+            hd.linkActivated.connect(lambda lk, m=m: self._addr_clicked(lk, m))
+            hd.setToolTip("Click an address to write to it, copy it, or reuse the whole list of people on this email.")
             hd.setTextFormat(Qt.TextFormat.RichText)
             hd.setWordWrap(True)
             hd.setMinimumWidth(0)
@@ -9453,6 +9500,25 @@ class MailPage(_QW):
             f.write("<meta charset='utf-8'>" + body)
         webbrowser.open("file:///" + p.replace("\\", "/"))
 
+    def _addr_clicked(self, link, m):
+        """A click on an address of the header: write to it, copy it, or reuse everybody on the email (To, Cc and Bcc)."""
+        if not str(link).startswith("mcpaddr:"):
+            return
+        ad = str(link)[8:]
+        me = (self.S.get("mail_address") or self.me or "").lower()
+        allv = [a for _n, a in _getaddr([mail_header(m, h) for h in ("To", "Cc", "Bcc")]) if a]
+        allv = list(dict.fromkeys(a for a in allv if a.lower() != me))
+        ccv = [a for _n, a in _getaddr([mail_header(m, "Cc"), mail_header(m, "Bcc")]) if a and a.lower() != me]
+        tov = [a for _n, a in _getaddr([mail_header(m, "To")]) if a and a.lower() != me]
+        mn = _QMenu(self)
+        mn.addAction("New email to %s" % ad, lambda: MailCompose(self, ad, "", "", "").exec())
+        mn.addAction("Copy %s" % ad, lambda: (QApplication.clipboard().setText(ad), self.say("Copied %s" % ad)))
+        if len(allv) > 1:
+            mn.addSeparator()
+            mn.addAction("New email to all %d people on this email (To, Cc and Bcc)" % len(allv), lambda: MailCompose(self, ", ".join(tov), ", ".join(ccv), "", "").exec())
+            mn.addAction("Copy all %d addresses" % len(allv), lambda: (QApplication.clipboard().setText(", ".join(allv)), self.say("Copied %d addresses" % len(allv))))
+        mn.exec(QCursor.pos())
+
     def _reply(self, kind):
         if not getattr(self, "msgs", None):
             return
@@ -9473,7 +9539,11 @@ class MailPage(_QW):
         quote = re.sub(r"(?is)<(script|iframe|object|embed|link)\b.*?(</\1>|/>)", "", quote)
         if kind == "forward":
             hd_ = [("From", mail_header(m, "From")), ("Date", mail_header(m, "Date")), ("Subject", subj), ("To", mail_header(m, "To"))]
-            head_html = "---------- Forwarded message ----------<br>" + "<br>".join("%s: %s" % (k_, _html.escape(v_)) for k_, v_ in hd_)
+            for k_ in ("Cc", "Bcc"):
+                if mail_header(m, k_):
+                    hd_.append((k_, mail_header(m, k_)))                         # who else was on it travels with the forward
+            head_html = "---------- Forwarded message ----------<br>" + "<br>".join(
+                "%s: %s" % (k_, (mail_addr_html(v_, "mailto:") or _html.escape(v_)) if k_ in ("From", "To", "Cc", "Bcc") else _html.escape(v_)) for k_, v_ in hd_)
             head_plain = "---------- Forwarded message ----------\n" + "\n".join("%s: %s" % x for x in hd_)
             to = ""
         else:
