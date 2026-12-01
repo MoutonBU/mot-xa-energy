@@ -31,8 +31,11 @@ def call(S, method, path, params=None, body=None, **k):
             ids = ["recent_unfiled", "old_unfiled", "filed_sent"]
             assert "-has:userlabels" in q
         else:
-            ids = ["filed_old_inbox", "filed_new_inbox"]
+            ids = ["filed_old_inbox", "filed_new_inbox", "old_unread"]
         return {"threads": [{"id": i} for i in ids]}
+    if path == "messages/batchModify":
+        mods["batch"] = body
+        return {}
     if path.startswith("threads/") and path.endswith("/modify"):
         mods[path.split("/")[1]] = body
         return {}
@@ -41,11 +44,22 @@ def call(S, method, path, params=None, body=None, **k):
     return {}
 
 
+def batch(S, paths, timeout=60):
+    return [THREADS[p.split("/")[1].split("?")[0]] for p in paths]
+
+
+for k in THREADS.values():
+    for i, m in enumerate(k["messages"]):
+        m["id"] = k["id"] + str(i)
+THREADS["old_unread"] = th("old_unread", [(["INBOX", "Label_1", "UNREAD"], 90)])
+THREADS["old_unread"]["messages"][0]["id"] = "old_unread0"
+
+
 def stub():
     o = types.SimpleNamespace()
     o.S = {"gmail_modify": True, "mail_address": "me@x.com"}
     o.G = {}
-    o.mo = types.SimpleNamespace(gmail_call=call)
+    o.mo = types.SimpleNamespace(gmail_call=call, gmail_batch=batch)
     o.say = lambda *a, **k: None
     o._diag = lambda *a, **k: None
     o.run = lambda w, d: d(*(lambda r: (r, None))(w()))
@@ -63,5 +77,5 @@ assert set(mods) == {"recent_unfiled"}, mods                  # filed and old co
 mods.clear()
 o = stub()
 P._unfile_old(o)
-assert set(mods) == {"filed_old_inbox"} and mods["filed_old_inbox"] == {"removeLabelIds": ["INBOX"]}, mods
+assert set(mods) == {"batch"} and mods["batch"] == {"ids": ["filed_old_inbox0", "filed_old_inbox1"], "removeLabelIds": ["INBOX"]}, mods
 print("ok filed")
