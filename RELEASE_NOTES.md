@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.493
+Current version: 1.86.494
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail pages read ahead faster (1.86.494).** The page addresses are fetched first (one quick request each), then the pages themselves three at a time, each shown the moment it is in; reading starts a quarter of a second after the first page appears, and the other folders (Sent, Drafts ...) wait until the pages of the folder you are in are ready. A page that still takes over 1.5 seconds is written to the bug report ('Mail: page N ... took X s'), so a slow page can be traced.
 - **Online mode: buttons to get and paste the API key (1.86.493).** 'Get my key at Anthropic...' opens the API keys page of the Anthropic account in the browser, 'Paste key' puts the copied key in the box (checks it starts with sk-ant-), 'Billing / credit...' opens the billing page.
 - **Mail: 20 per page, ten pages always ready (1.86.492).** The list shows 20 conversations per page (it was 50, which was slow to load); the next ten pages (200 conversations) are read in the background, so page 2, 3, 4 ... open at once. Settings > Online: a new 'Model for Guide chat and Writing' choice (cheapest model, Haiku 5.5, by default) used by the Guide chatbot and the Writing button in Mail (spelling, Afrikaans/English, shorter, friendlier).
 - **Mail page numbers readable; paging waits out Gmail's limit by itself (1.86.491).** The page number buttons (1 2 3 4) were drawn empty: fixed. Going to a page (or any list load) that Gmail refuses for its per-minute limit is now asked again by itself every 2.5 seconds until it comes through, instead of staying on the old page with a red message. Pages read ahead: 4 instead of 8, so they use less of Gmail's allowance.

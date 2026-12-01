@@ -7452,26 +7452,55 @@ class MailPage(_QW):
         def work():
             self.mo.background(True)
             vt, got, stopped = list(vt0), {}, False
+            # 1) the pages' addresses, one quick request each (no conversations loaded yet)
             for n in range(start + 1, start + self.MAIL_AHEAD + 1):
                 if len(vt) < n or not vt[n - 1]:
-                    break                                          # no older page
-                if n in cached:
-                    nx = cached[n]
+                    break
+                if len(vt) > n and vt[n]:
+                    continue
+                if self._pkey(view, n) in self._lcache:
+                    nx = self._lcache[self._pkey(view, n)][1]
                 else:
-                    if self.mo.gmail_blocked() or self.mo.gmail_load() > 0.2:
+                    if self.mo.gmail_blocked():
                         stopped = True
-                        break                                      # the user's own clicks come first; carries on in a moment
+                        break
                     try:
-                        ths, nx = self._page(view[0], view[1], view[2], vt[n - 1])
+                        nx = self._page(view[0], view[1], view[2], vt[n - 1], ids_only=True)[1]
                     except Exception:
                         stopped = True
                         break
-                    got[n] = ([r for r in (mail_thread_row(t, me_) for t in ths if t) if r], nx)
                 if len(vt) == n:
                     vt.append(nx)
                 else:
                     vt[n] = nx
-            return vt, got, stopped
+            # 2) the pages themselves, three at a time (nearest first), each shown as soon as it is in
+            todo = [n for n in range(start + 1, start + self.MAIL_AHEAD + 1) if len(vt) >= n and vt[n - 1] and self._pkey(view, n) not in self._lcache]
+            lk = _th.Lock()
+            halt = []
+
+            def worker():
+                self.mo.background(True)
+                while not halt:
+                    with lk:
+                        if not todo:
+                            return
+                        n = todo.pop(0)
+                    if self.mo.gmail_blocked() or self.mo.gmail_load() > 0.3:
+                        halt.append(1)
+                        return                                      # the user's own clicks come first; carries on in a moment
+                    try:
+                        ths, nx = self._page(view[0], view[1], view[2], vt[n - 1])
+                    except Exception:
+                        halt.append(1)
+                        return
+                    rows_ = [r for r in (mail_thread_row(t, me_) for t in ths if t) if r]
+                    self._lcache[self._pkey(view, n)] = (rows_, nx, self._hid)
+            ws = [_th.Thread(target=worker, daemon=True) for _ in range(3)]
+            for w_ in ws:
+                w_.start()
+            for w_ in ws:
+                w_.join()
+            return vt, got, stopped or bool(halt)
 
         def done(res, err):
             busy.discard(view)
@@ -7537,12 +7566,19 @@ class MailPage(_QW):
         elif not quiet:
             self.say("Loading...")
 
+        _t_load = _time.time()
+
         def work():
             return self._page(label, query, cat, tok)
 
         def done(res, err):
             if gen != self.gen:
                 return
+            try:
+                if not err and _time.time() - _t_load > 1.5:
+                    self._diag("Mail: page %d of %s took %.1f s to load from Gmail (%s)" % (pg, label, _time.time() - _t_load, "shown from memory first" if hit else "nothing kept for it yet"))
+            except Exception:
+                pass
             if err:
                 self.say(err, True)
                 if ("limit" in str(err) or "catching up" in str(err)) and getattr(self, "_retry_n", 0) < 8:
@@ -7796,7 +7832,11 @@ class MailPage(_QW):
                 key = (lab, q, c, "")
                 if key in self._lcache:
                     continue
-                if self.mo.gmail_load() > 0.6 or self.mo.gmail_blocked():
+                for _w in range(60):                                 # the pages of the folder on screen are read first; the other folders wait for them
+                    if not self.__dict__.get("_ahead"):
+                        break
+                    _tp.sleep(0.5)
+                if self.mo.gmail_load() > 0.4 or self.mo.gmail_blocked():
                     break                                           # never take the quota the user is using
                 try:
                     ths, nxt = self._page(lab, q, c, "")
@@ -7919,7 +7959,7 @@ class MailPage(_QW):
         self.sel_all.blockSignals(False)
         self.update_bulk()
         QTimer.singleShot(400, self._prefetch)
-        QTimer.singleShot(1500, self._page_ahead)
+        QTimer.singleShot(250, self._page_ahead)
 
     def checked_ids(self):
         return [self.list.item(i).data(ROLE_THREAD) for i in range(self.list.count()) if self.list.item(i).data(ROLE_CHECK)]
