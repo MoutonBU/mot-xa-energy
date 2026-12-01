@@ -5630,6 +5630,11 @@ class MailPage(_QW):
         self.search.setPlaceholderText("Search mail  (for example: from:dewann has:attachment)")
         self.search.setClearButtonEnabled(True)
         self.search.returnPressed.connect(self._do_search)
+        self.search.textChanged.connect(self._search_typed)
+        self._st = QTimer(self)
+        self._st.setSingleShot(True)
+        self._st.setInterval(280)
+        self._st.timeout.connect(self._do_search)
         self.account = _QL("")
         top.addWidget(self.search, 1)
         top.addWidget(self.account)
@@ -6712,7 +6717,7 @@ class MailPage(_QW):
             pass
 
     def _tick(self):
-        # Gmail has no push to a desktop app, so ask for the tiny mailbox change marker every 3 s and reload only when it moves
+        # Gmail has no push to a desktop app, so ask for the tiny mailbox change marker every 2 s and reload only when it moves
         import time as _t0
         if self._busy and _t0.time() - getattr(self, "_busy_t", 0) > 12:
             self._busy = False                                       # an answer that never came back (account switched, line dropped) must not stop the mail from updating for good
@@ -7287,9 +7292,58 @@ class MailPage(_QW):
 
     # ---------------------------------------------------------------- list
     def _do_search(self):
-        self.query = self.search.text().strip()
+        self._st.stop()
+        q = self.search.text().strip()
+        if q == self.query and self.list.count() and not getattr(self, "_local_only", False):
+            return
+        self._local_only = False
+        self.query = q
         self.stack.setCurrentIndex(0)
         self.load_list(reset=True)
+
+    def _search_typed(self, text):
+        """Search as you type: the conversations already on this computer that fit show at once (every keystroke); Gmail's full answer replaces them 0.3 s after you stop."""
+        if getattr(self, "_loading_text", False) or not self.ready():
+            return
+        q = text.strip()
+        if not q:
+            self._st.stop()
+            if self.query:
+                self.query = ""
+                self.stack.setCurrentIndex(0)
+                self.load_list(reset=True)
+            return
+        self.stack.setCurrentIndex(0)
+        words, ops = [], []
+        for w_ in q.lower().split():
+            if ":" in w_:
+                k_, _s, v_ = w_.partition(":")
+                (ops if k_ in ("from", "to", "subject") and v_ else []).append((k_, v_))
+                if k_ not in ("from", "to", "subject"):
+                    ops = None
+                    break
+            else:
+                words.append(w_)
+        if ops is not None:
+            seen, rows = set(), []
+            for key_, ent in list(self._lcache.items()):
+                if key_[1]:
+                    continue
+                for r in ent[0]:
+                    if r["id"] in seen:
+                        continue
+                    seen.add(r["id"])
+                    hay = ((r.get("sender") or "") + " " + (r.get("subject") or "") + " " + (r.get("snippet") or "") + " " + (r.get("addr") or "") + " " + (r.get("_from") or "") + " " + (r.get("_to") or "")).lower()
+                    if all(w_ in hay for w_ in words) and all(v_ in {"from": (r.get("_from") or "") + (r.get("addr") or ""), "to": r.get("_to") or "", "subject": (r.get("subject") or "").lower()}[k_].lower() for k_, v_ in ops):
+                        rows.append(r)
+            rows.sort(key=lambda r: -int(r.get("date") or 0))
+            self._local_only = True
+            self.rows = rows[:MAIL_PAGE]
+            self.next_token = ""
+            self.tokens = [""]
+            self._fill_list()
+            self.page_lbl.setText("%d found here, asking Gmail for the rest..." % len(rows) if rows else "Asking Gmail...")
+        self._st.start()
 
     def _cat_changed(self, i):
         self.cat = i
@@ -7705,12 +7759,13 @@ class MailPage(_QW):
         """The Refresh button: always asks Gmail again (no cached list, no 'nothing changed' shortcut), folders and counts too."""
         if not self.ready():
             return
-        self._lcache.clear()
+        self._hid = None          # every kept page now differs from the mailbox: each is shown at once and checked again, nothing is wiped
         self._topen.clear()
         self._busy = False
         self._last_full = _time.time()
         self.load_labels(quiet=True)
         self.load_list(reset=False)
+        QTimer.singleShot(1200, self._page_ahead)
 
     def _startup_warm(self):
         # the mailbox is read in the background as the program starts, so the first time you open Mail it is already there
