@@ -26,6 +26,9 @@ mods = {}
 
 
 def call(S, method, path, params=None, body=None, **k):
+    assert method in ("GET", "POST"), "never DELETE or PUT"
+    assert "trash" not in path and "delete" not in path.lower(), path
+    assert "TRASH" not in str(body) and "SPAM" not in str(body), body
     if path == "threads":
         q = params["q"]
         if "in:sent" in q:
