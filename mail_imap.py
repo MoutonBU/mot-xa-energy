@@ -1046,7 +1046,17 @@ def _modify(S, c, tids, add, remove, trash):
                             cur.append(x)
                         lm[k] = cur
         elif "INBOX" in remove and f == roles["INBOX"]:
-            dest = roles.get("ARCHIVE") or roles.get("ALL") or "Archive"
+            # Done: an email that carries a label (a tag) goes into that label's folder; only one without any label is archived
+            have_ = {n for n, _ in folders(S, c)[1]}
+            groups = {}
+            for u in us:
+                tags = [x for x in lm.get(_xkey(S, f, u), []) if x in have_ and x != f]
+                groups.setdefault(tags[0] if tags else None, []).append(u)
+            for tag, uu in groups.items():
+                _move(c, ",".join(str(x) for x in uu), tag or roles.get("ARCHIVE") or roles.get("ALL") or "Archive", caps)
+                for u in uu:
+                    lm.pop(_xkey(S, f, u), None)
+            dest = None
         elif "INBOX" in add and f != roles["INBOX"]:
             dest = roles["INBOX"]
         for x in user_rm:

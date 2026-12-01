@@ -66,7 +66,8 @@ assert len(st.f["Trash"]) == 1 and len(st.f["INBOX"]) == 2, (len(st.f["Trash"]),
 G("POST", "threads/%s/modify" % ids[1], body={"addLabelIds": ["Clients"]})
 assert len(st.f["Clients"]) == 0 and len(G("GET", "threads", {"labelIds": ["Clients"]})["threads"]) == 1     # a tag, not a copy
 G("POST", "threads/%s/modify" % ids[1], body={"removeLabelIds": ["INBOX"]})
-assert len(st.f["Archive"]) == 1 and len(st.f["INBOX"]) == 1
+assert len(st.f["Clients"]) == 1 and len(st.f["Archive"]) == 0 and len(st.f["INBOX"]) == 1, {k: len(v) for k, v in st.f.items()}     # Done: it goes into the label it carries, never to the archive
+assert len(G("GET", "threads", {"labelIds": ["Clients"]})["threads"]) == 1
 tl = G("GET", "threads", {"labelIds": ["TRASH"]})
 assert len(tl["threads"]) == 1
 # history (new mail)
