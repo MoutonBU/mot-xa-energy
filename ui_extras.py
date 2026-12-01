@@ -1985,7 +1985,7 @@ from PySide6.QtWidgets import (QAbstractItemView as _AIV, QCheckBox as _QCheck, 
                                QScrollArea as _QSA, QSizePolicy as _QSP, QMenu as _QMenu, QComboBox as _QCombo, QInputDialog as _QID)
 
 MAIL_REPAIR_DAYS = 14        # only conversations this recent are ever put back in the Inbox by the repair
-MAIL_UNFILE_DAYS = 21        # a filed conversation with no new email for this long leaves the Inbox
+MAIL_UNFILE_DAYS = 90        # about 3 months stay in the Inbox; older conversations that carry your labels live in their label
 
 
 def _is_user_label(lid):
@@ -7845,7 +7845,7 @@ class MailPage(_QW):
                 self.say("This needs a Gmail account signed in with permission to change mail", True)
             return
         me = str(self.S.get("mail_address") or "").lower()
-        done_ = self.G.setdefault("mail_unfiled", {})
+        done_ = self.G.setdefault("mail_unfiled3", {})
         if auto and done_.get(me):
             return
         S = self.S

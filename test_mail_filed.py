@@ -16,7 +16,8 @@ THREADS = {
     "recent_unfiled": th("recent_unfiled", [(["SENT"], 2), (["SENT"], 1)]),          # replaced below
     "old_unfiled": th("old_unfiled", [(["INBOX"], 90), (["SENT"], 89)]),
     "filed_sent": th("filed_sent", [(["SENT", "Label_1"], 3), (["Label_1"], 4)]),
-    "filed_old_inbox": th("filed_old_inbox", [(["INBOX", "Label_1"], 60), (["SENT", "INBOX", "Label_1"], 59)]),
+    "filed_old_inbox": th("filed_old_inbox", [(["INBOX", "Label_1"], 130), (["SENT", "INBOX", "Label_1"], 120)]),
+    "filed_mid": th("filed_mid", [(["INBOX", "Label_1"], 70), (["SENT", "INBOX", "Label_1"], 60)]),
     "filed_new_inbox": th("filed_new_inbox", [(["INBOX", "Label_1"], 60), (["INBOX", "Label_1", "UNREAD"], 1)]),
 }
 THREADS["recent_unfiled"] = th("recent_unfiled", [(["SENT"], 2), ([], 1)])             # you wrote, they answered, nothing in the Inbox
@@ -31,7 +32,7 @@ def call(S, method, path, params=None, body=None, **k):
             ids = ["recent_unfiled", "old_unfiled", "filed_sent"]
             assert "-has:userlabels" in q
         else:
-            ids = ["filed_old_inbox", "filed_new_inbox", "old_unread"]
+            ids = ["filed_old_inbox", "filed_mid", "filed_new_inbox", "old_unread"]
         return {"threads": [{"id": i} for i in ids]}
     if path == "messages/batchModify":
         mods["batch"] = body
@@ -49,7 +50,7 @@ def batch(S, paths, timeout=60):
 
 
 for k in THREADS.values():
-    for i, m in enumerate(k["messages"]):
+    for i, m in enumerate(k["messages"]):  # ids
         m["id"] = k["id"] + str(i)
 THREADS["old_unread"] = th("old_unread", [(["INBOX", "Label_1", "UNREAD"], 90)])
 THREADS["old_unread"]["messages"][0]["id"] = "old_unread0"
