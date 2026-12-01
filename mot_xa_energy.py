@@ -16580,27 +16580,37 @@ class MainWindow(QMainWindow):
             frags.append(f'<p style="font-size:12pt; font-weight:bold; color:{RED}; margin-left:10px; margin-top:12px;">{e(r["name"])}</p>')
             rows = []
             if r.get("combined"):
-                rows.append([cell("BUILDINGS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
-            for bn in r["blocks"]:
-                b = blocks_by_name.get(bn, {})
-                rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
-                             cell(f"{cov_num(b.get('storeys', 1)):g}", "center"),
-                             cell(f"{cov_block_floor(b):.2f}", "right")])
-                for ln, la in (b.get("levels") or []):
-                    rows.append([cell(f"      {ln}", color="#555555"), cell(""), cell(""),
-                                 cell(f"{la:.2f}", "right", "#555555")])
-            rows.append([cell("Total buildings", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
-                         cell(f"{r['floor']:.2f}", "right", bold=True)])
-            if r.get("combined"):
-                rows.append([cell("CARPORTS AND OTHER ROOFS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
+                frags.append('<p style="font-size:8.5pt; color:#444444; margin-left:10px; margin-top:2px;">'
+                             'In plain words: <b>A</b> is every building. <b>B</b> is the carports and other roofs (they cover ground but have no upper floors). '
+                             '<b>A + B together</b> is what is used to check the <b>coverage</b>. Only the buildings (A) are used for the <b>floor area ratio (FAR)</b>.</p>')
+                rows.append([cell("A.  BUILDINGS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
+                for bn in r["blocks"]:
+                    b = blocks_by_name.get(bn, {})
+                    rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
+                                 cell(f"{cov_num(b.get('storeys', 1)):g}", "center"), cell(f"{cov_block_floor(b):.2f}", "right")])
+                rows.append([cell("Total of the buildings (A)", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
+                             cell(f"{r['floor']:.2f}", "right", bold=True)])
+                rows.append([cell("B.  CARPORTS AND OTHER ROOFS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
                 for x in st["roofs"]:
                     if x.get("on", True) and x.get("name", "") in r["roofs"]:
-                        rows.append([cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right"), cell(""), cell("-", "right", "#777777")])
-                rows.append([cell("Total carports and roofs", "right", bold=True), cell(f"{r['roof']:.2f}", "right", bold=True), cell(""), cell("-", "right", "#777777")])
-                rows.append([cell("GRAND TOTAL: buildings and carports", "right", bold=True, bg=DARK), cell(f"{r['foot'] + r['roof']:.2f}", "right", bold=True, bg=DARK),
-                             cell("", bg=DARK), cell(f"{r['floor']:.2f}", "right", bold=True, bg=DARK)])
-                frags.append(table(["Item", "Covered area m2", "Storeys", "Floor area m2"], rows, [40, 22, 14, 24]))
+                        rows.append([cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right"), cell("1", "center"),
+                                     cell("not counted", "right", "#888888")])
+                rows.append([cell("Total of the carports and roofs (B)", "right", bold=True), cell(f"{r['roof']:.2f}", "right", bold=True), cell(""),
+                             cell("not counted", "right", "#888888")])
+                rows.append([cell("GRAND TOTAL  (A + B)", "right", RED, True, bg="#FCE8EB"), cell(f"{r['foot'] + r['roof']:.2f}", "right", RED, True, bg="#FCE8EB"),
+                             cell("", bg="#FCE8EB"), cell(f"{r['floor']:.2f}", "right", RED, True, bg="#FCE8EB")])
+                frags.append(table(["Item", "Area covered on the ground (m2)", "Storeys", "Floor area of all storeys (m2)"], rows, [40, 24, 12, 24]))
             else:
+                for bn in r["blocks"]:
+                    b = blocks_by_name.get(bn, {})
+                    rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
+                                 cell(f"{cov_num(b.get('storeys', 1)):g}", "center"),
+                                 cell(f"{cov_block_floor(b):.2f}", "right")])
+                    for ln, la in (b.get("levels") or []):
+                        rows.append([cell(f"      {ln}", color="#555555"), cell(""), cell(""),
+                                     cell(f"{la:.2f}", "right", "#555555")])
+                rows.append([cell("Total buildings", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
+                             cell(f"{r['floor']:.2f}", "right", bold=True)])
                 frags.append(table(["Block", "Footprint m2", "Storeys", "Floor area m2"], rows, [40, 20, 15, 25]))
             if r["roofs"] and not r.get("combined"):
                 rr = [[cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right")]
@@ -16615,8 +16625,17 @@ class MainWindow(QMainWindow):
                     cell(f"{r['max_cov']:.1f}%" if r["max_cov"] > 0 else "-", "right"), verdict(r["cov_ok"], r["max_cov"])],
                    [cell("Floor area ratio (FAR)", bold=True), cell(f"{r['floor']:.2f} / {r['stand']:.2f} = {r['far']:.3f}", "right"),
                     cell(f"{r['max_far']:.2f}" if r["max_far"] > 0 else "-", "right"), verdict(r["far_ok"], r["max_far"])]]
-            frags.append('<p style="font-size:9pt; font-weight:bold; margin-left:10px; margin-top:8px;">Result</p>')
-            frags.append(table(["", "Calculation", "Limit", "Result"], res, [22, 40, 14, 24]))
+            if r.get("combined"):
+                frags.append('<p style="font-size:9pt; font-weight:bold; margin-left:10px; margin-top:8px;">Result: is the plan within the limits?</p>')
+                frags.append(table(["What is checked", "How it is worked out", "Allowed", "Result"], res, [22, 40, 14, 24]))
+                frags.append(f'<p style="font-size:8.5pt; color:#333333; margin-left:10px; margin-top:4px;">'
+                             f'<b>Coverage:</b> the buildings and carports together cover {r["foot"] + r["roof"]:.2f} m2 of the {r["stand"]:.2f} m2 stand, which is <b>{r["cov"]:.2f}%</b>'
+                             f'{(" (allowed: up to " + format(r["max_cov"], ".1f") + "%)") if r["max_cov"] > 0 else ""}.<br>'
+                             f'<b>Floor area ratio (FAR):</b> the floor area of all storeys of the buildings is {r["floor"]:.2f} m2, divided by the stand area of {r["stand"]:.2f} m2, which is <b>{r["far"]:.3f}</b>'
+                             f'{(" (allowed: up to " + format(r["max_far"], ".2f") + ")") if r["max_far"] > 0 else ""}.</p>')
+            else:
+                frags.append('<p style="font-size:9pt; font-weight:bold; margin-left:10px; margin-top:8px;">Result</p>')
+                frags.append(table(["", "Calculation", "Limit", "Result"], res, [22, 40, 14, 24]))
         _pk = parking_calc(st.get("parking") or {})
         if _pk["units"] or _pk["provided"]:
             _pc = (lambda ok: "#1B7F3B" if ok else RED)
