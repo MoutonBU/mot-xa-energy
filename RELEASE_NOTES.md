@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.530
+Current version: 1.86.531
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Faster downloads (1.86.531).** The models are fetched through 32 connections as before, but the program now looks up the real download address once instead of for every part (each part used to cost an extra round trip), takes bigger parts, reads bigger blocks, and shows the true current speed (the last few seconds) instead of an average since the start.
 - **Fix: big model downloads sat at 0% (1.86.530).** Before a large download (the 18 GB Gemma 31B, for example) the program made an empty file of the full size first, which on Windows writes every byte as zeros and looks like nothing is happening. The download now starts at once, shows the bar and the speed straight away, and carries on where it stopped if you press Download again. The text under the bar no longer gets replaced by *Not downloaded yet*.
 - **Which model fits this computer (1.86.529).** Menu > Models now reads your graphics card (name and video memory, even before the graphics-card engine is downloaded) and your memory, and tells you for every offline AI model: *fits fully in your graphics card (fast)*, *part on the card, part on the processor (slower)*, *runs on the processor*, or *too big for this computer*. The model that suits the computer best is marked with a star and chosen automatically (for example the 26B on a 16 GB card, the 31B on a 24 GB card). You can still choose *Processor only* with the switch in the same window.
 - **Offline AI on the graphics card (1.86.528).** Menu > Models has a new *Graphics-card engine* (Vulkan, about 50 MB; works with NVIDIA, AMD and Intel cards). Once it is downloaded, Gemma runs on the card, many times faster than on the processor: a 16 GB card holds the 26B model completely, and a model that is too big for the card is split between the card and the processor. If the card cannot take the model, the program tries fewer layers and then falls back to the processor by itself. A *Graphics card: Automatic / Off* switch is in the same window. All the processor-only models still work as before.

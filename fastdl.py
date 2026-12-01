@@ -4,6 +4,8 @@ import json
 import os
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 UA = {"User-Agent": "MCP-Practice-Suite"}
@@ -17,6 +19,30 @@ def _open(url, start=None, end=None, timeout=60):
         if end is None:
             h["Range"] = "bytes=%d-" % start
     return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def resolve(url):
+    """The address the file really comes from. Hugging Face sends every request on to its download network first; doing that once, not for each of the
+    hundreds of parts, saves a round trip per part (a lot on a line with a long delay)."""
+    op = urllib.request.build_opener(_NoRedirect)
+    for _ in range(6):
+        try:
+            r = op.open(urllib.request.Request(url, headers=dict(UA, Range="bytes=0-0")), timeout=30)
+            r.close()
+            return url
+        except urllib.error.HTTPError as e:
+            loc = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
+            if not loc:
+                return url
+            url = urllib.parse.urljoin(url, loc)
+        except Exception:
+            return url
+    return url
 
 
 def probe(url):
@@ -38,12 +64,13 @@ def probe(url):
 def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=None):
     """progress(done_bytes, total_bytes, bytes_per_second). Raises on failure. cancel: a threading.Event that stops it."""
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+    url = resolve(url)
     total, ranged = probe(url)
     total = total or size
     part, state = dest + ".part", dest + ".state"
     if not total or not ranged or total < 4 * 1024 * 1024:
         return _single(url, dest, total, progress, cancel)
-    seg = max(1 << 20, min(16 << 20, total // (connections * 2)))
+    seg = max(1 << 20, min(32 << 20, total // (connections * 2)))
     n = (total + seg - 1) // seg
     done = set()
     if os.path.isfile(part) and os.path.isfile(state):
@@ -64,6 +91,8 @@ def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=N
     t0, got0 = time.time(), got[0]
     err = []
     last_save = [time.time()]
+    cur = [url]
+    win = []                                                     # (time, bytes) of the last few seconds, for the live speed
 
     def save():
         try:
@@ -83,12 +112,12 @@ def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=N
                 for attempt in range(6):
                     mine = 0
                     try:
-                        r = _open(url, a, b, 90)
+                        r = _open(cur[0], a, b, 90)
                         if r.status != 206:
                             raise RuntimeError("the server did not accept a part request")
                         pos = a
                         while True:
-                            chunk = r.read(256 * 1024)
+                            chunk = r.read(1 << 20)
                             if not chunk:
                                 break
                             f.seek(pos)
@@ -98,7 +127,13 @@ def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=N
                             with lock:
                                 got[0] += len(chunk)
                             if progress:
-                                progress(got[0], total, (got[0] - got0) / max(0.5, time.time() - t0))
+                                now = time.time()
+                                with lock:
+                                    win.append((now, got[0]))
+                                    while win and now - win[0][0] > 4:
+                                        win.pop(0)
+                                    sp = (got[0] - win[0][1]) / max(0.3, now - win[0][0]) if len(win) > 1 else 0.0
+                                progress(got[0], total, sp)
                         if pos != b + 1:
                             raise RuntimeError("a part came in short")
                         with lock:
@@ -113,6 +148,8 @@ def download(url, dest, progress=None, connections=CONNECTIONS, size=0, cancel=N
                         if attempt == 5:
                             err.append(e)
                             return
+                        if attempt >= 1:
+                            cur[0] = resolve(url)                # the signed address may have run out: ask for a fresh one
                         time.sleep(1 + attempt)
         finally:
             f.close()
