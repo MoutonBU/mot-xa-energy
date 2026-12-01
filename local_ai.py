@@ -134,26 +134,13 @@ def download_engine(progress=None):
 
 
 def _fetch(url, dest, size, progress, label):
-    """Download with resume: a stopped download carries on where it ended."""
-    part = dest + ".part"
-    have = os.path.getsize(part) if os.path.isfile(part) else 0
-    req = urllib.request.Request(url, headers={"User-Agent": "MCP-Practice-Suite", **({"Range": "bytes=%d-" % have} if have else {})})
-    r = urllib.request.urlopen(req, timeout=60)
-    if have and r.status != 206:
-        have = 0
-    total = size or int(r.headers.get("Content-Length") or 0) + have
-    t0, got0 = time.time(), have
-    with open(part, "ab" if have else "wb") as f:
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            f.write(b)
-            have += len(b)
-            if progress:
-                sp = (have - got0) / max(0.5, time.time() - t0) / 1e6
-                progress("%s: %d%% (%.0f of %.0f MB, %.1f MB/s)" % (label, 100 * have / max(1, total), have / 1e6, total / 1e6, sp), have / max(1, total))
-    os.replace(part, dest)
+    """Download through 32 connections at once, with resume: a stopped download carries on where it ended."""
+    import fastdl
+
+    def prog(got, total, sp):
+        if progress:
+            progress("%s: %d%% (%.0f of %.0f MB, %.1f MB/s)" % (label, 100 * got / max(1, total), got / 1e6, total / 1e6, sp / 1e6), got / max(1, total))
+    fastdl.download(url, dest, prog, size=size)
 
 
 def download_model(key, progress=None):

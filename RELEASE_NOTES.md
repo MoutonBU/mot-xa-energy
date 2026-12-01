@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.519
+Current version: 1.86.520
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Models menu, Accurate speech model included, 32-connection downloads (1.86.520).** The installer now carries both the Fast (150 MB) and the Accurate (480 MB) speech models. A new Models menu at the top, next to File, opens one window that lists every speech model and the offline AI (Gemma) models: what is included, what is downloaded, Download, Use this one and Remove. The Most accurate speech model (1.5 GB) is a download from there. All model downloads now use 32 connections at once and carry on where they stopped when the internet drops.
 - **The speech model comes inside the installer (1.86.519).** The Fast speech model (Whisper base) is now part of the full installer, so Speak works at once, without any download. The program uses it from its own folder. Only the more accurate models (Accurate, Most accurate) are still downloaded when you choose them. Users who update with quick updates only still download the Fast model once, as before, until they install this full installer.
 - **Speak: quick model by default, honest status, Gemma tidies as you speak (1.86.518).** The speech model now starts as the Fast model (about 150 MB, much quicker on a small laptop; the Accurate models stay in the microphone menu). While the model is still downloading or loading, the screen says so with a percentage, instead of 'Working out what you said' for ages. What you say is typed at once exactly as heard, and when Gemma is already running it then tidies the spelling and grammar of just those words.
 - **Faster 'Working out what you said' and email from voice (1.86.517).** The words are now worked out while you talk and again the moment you pause, so when the recording ends the text is usually ready at once instead of starting a second, slow pass. The speech model also uses more of the processor (up to 8 cores). Spoken orders are recognised more widely ('write an email to Yuan saying ...', 'email Yuan saying ...', 'skryf vir ... n epos'), they are written by the offline Gemma model on this computer, and if Gemma is not set up yet the program offers to set it up.

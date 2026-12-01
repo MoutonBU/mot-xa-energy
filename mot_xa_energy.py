@@ -12014,6 +12014,9 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda *_a, f=fn: f())
             menu.addAction(act)
             return act
+        self._models_menu = mb.addMenu("Models")                      # next to File: speech models and the offline AI, with their downloads
+        add(self._models_menu, "Speech and offline AI models: download what you need...", self.open_models)
+        add(self._models_menu, "Offline AI (Gemma): test it and choose online or offline...", lambda: __import__("local_ai_ui").OfflineAIDialog(self, SETTINGS, save_settings).exec())
         add(m, "New project...", lambda: self.project_wizard())
         add(m, "Open project...", self.open_project)
         self.recent_menu = m.addMenu("Recent projects")
@@ -12113,6 +12116,10 @@ class MainWindow(QMainWindow):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.check_for_update)
         self._timer.start(3000)
+
+    def open_models(self):
+        import models_ui
+        models_ui.ModelsDialog(self, SETTINGS, save_settings).exec()
 
     def _set_project_label(self, note=""):
         name = os.path.basename(self.current_file) if getattr(self, "current_file", None) else "not saved yet"

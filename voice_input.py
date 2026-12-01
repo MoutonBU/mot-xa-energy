@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QWidget
 RATE = 16000
 STATUS = {"text": "", "busy": False}                 # what the speech model is doing now (downloading, loading), so the screen never just says "working"
 SIZES = {"tiny": 75, "base": 145, "small": 484, "medium": 1530}      # download sizes in MB
-MODELS = {"fast": ("base", "Fast, recommended (about 150 MB)"), "good": ("small", "Accurate (about 480 MB)"), "best": ("medium", "Most accurate, slower (about 1.5 GB)")}
+MODELS = {"fast": ("base", "Fast, recommended (about 150 MB)"), "good": ("small", "Accurate, included (about 480 MB)"), "best": ("medium", "Most accurate, slower (1.5 GB download)")}
 LANGS = {"": "Auto-detect", "en": "English", "af": "Afrikaans"}
 # helps Whisper spell the words of this program and of the trade
 HINT = "Architecture office in South Africa: erf, SANS 10400, building line, council submission, site development plan, costing, orders, drawing register, ArchiCAD, DXF, Projects, Inbox."
@@ -82,34 +82,51 @@ def model_cached(size):
     return _model_ok(os.path.join(_where(size), "model.bin"))
 
 
-def _download(size, progress=None):
-    from huggingface_hub import snapshot_download
+WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "vocabulary.json", "preprocessor_config.json")
+
+
+def _repo_files(size):
+    """The files of this speech model on Hugging Face (the model itself is the big one)."""
+    import json
+    import urllib.request
+    try:
+        r = urllib.request.urlopen(urllib.request.Request("https://huggingface.co/api/models/Systran/faster-whisper-" + size, headers={"User-Agent": "MCP-Practice-Suite"}), timeout=30)
+        names = [x["rfilename"] for x in json.load(r).get("siblings", [])]
+        got = [n for n in names if n in WHISPER_FILES]
+        if "model.bin" in got:
+            return got
+    except Exception:
+        pass
+    return ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"]
+
+
+def download_model(size, progress=None, cancel=None):
+    """Downloads one speech model through 32 connections at once into its own folder. progress(text, fraction)."""
+    import fastdl
     d = _plain_dir(size)
     os.makedirs(d, exist_ok=True)
     total = SIZES.get(size, 500) * 1024 * 1024
-    stop = threading.Event()
+    done_small = [0]
 
-    def poll():
-        while not stop.is_set():
-            got = 0
-            for root, _dirs, files in os.walk(d):
-                for f in files:
-                    try:
-                        got += os.path.getsize(os.path.join(root, f))
-                    except Exception:
-                        pass
-            t = "Downloading the speech model (one time only): %d%%" % min(99, int(got * 100 / total))
-            STATUS["text"] = t
-            if progress:
-                progress(t)
-            stop.wait(0.6)
-    threading.Thread(target=poll, daemon=True).start()
-    try:
-        snapshot_download("Systran/faster-whisper-" + size, local_dir=d,
-                          allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
-    finally:
-        stop.set()
-    if not _model_ok(os.path.join(d, "model.bin")):
+    def prog(got, tot, sp):
+        frac = min(0.99, (done_small[0] + got) / float(total))
+        t = "Downloading the speech model: %d%% (%.0f MB/s)" % (frac * 100, sp / 1e6)
+        STATUS["text"] = t
+        if progress:
+            progress(t, frac)
+    files = _repo_files(size)
+    for n in sorted(files, key=lambda x: x == "model.bin"):          # the small files first, the big one last
+        dest = os.path.join(d, n)
+        if os.path.isfile(dest) and (n != "model.bin" or _model_ok(dest)):
+            continue
+        fastdl.download("https://huggingface.co/Systran/faster-whisper-%s/resolve/main/%s" % (size, n), dest, prog if n == "model.bin" else None, cancel=cancel)
+        if n != "model.bin":
+            done_small[0] += os.path.getsize(dest)
+
+
+def _download(size, progress=None):
+    download_model(size, (lambda t, f: progress(t)) if progress else None)
+    if not _model_ok(os.path.join(_plain_dir(size), "model.bin")):
         raise RuntimeError("The speech model did not download completely. Check the internet connection and press Speak again.")
 
 
