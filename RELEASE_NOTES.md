@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.514
+Current version: 1.86.515
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Speak and Gemma are ready before you need them (1.86.515).** The speech model is downloaded and loaded quietly in the background shortly after the program starts, and Gemma is started in the background as soon as a New message or the Drawing register email opens. An email written from your voice now types itself into the message word by word while Gemma writes it, instead of appearing at the end. The recording stops after 0.9 seconds of silence (was 1.2). The New message window and the Drawing register now share the same Writing and Speak code.
 - **Drawing register: Writing help, Speak and a send progress bar (1.86.514).** Step 3 (Check and send) and the send window now have the same Writing menu (spelling, grammar, translate, shorter, friendlier...) and Speak button as the Mail tool. Select part of the text first and only that part is rewritten. While the email is sent a progress bar shows how far it is and turns green with 'Sent to ...' when done.
 - **Fix: 'speech model was damaged' (1.86.513).** The Whisper speech model is now downloaded as ordinary files in its own folder (no cache links, which Windows could not open) and checked for completeness. A damaged copy is replaced automatically.
 - **Fix: Whisper 'Unable to open file model.bin' (1.86.512).** A half-downloaded or empty speech model is now recognised, removed and downloaded again automatically the next time you press Speak, instead of failing every time.

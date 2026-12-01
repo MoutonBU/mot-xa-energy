@@ -205,7 +205,7 @@ def start(key=None):
         stop()
         port = _free_port()
         cmd = [server_path(), "-m", model_path(key), "--host", "127.0.0.1", "--port", str(port), "-c", "4096", "-t", str(max(2, (os.cpu_count() or 4) - 1)),
-               "--no-webui", "--jinja", "--reasoning", "off"]
+               "-np", "1", "--no-webui", "--jinja", "--reasoning", "off"]
         if _proc.get("plain"):
             cmd = cmd[:-2]                                    # an older engine without the --reasoning switch
         kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "cwd": os.path.dirname(server_path())}
@@ -256,6 +256,56 @@ def chat(system, user, max_tokens=1500, temperature=0.2):
         _proc["used"] = time.time()
     out = (r["choices"][0]["message"].get("content") or "").strip()
     return re.sub(r"^```\w*\n|\n```$", "", out).strip()
+
+
+def chat_stream(system, user, on_token, max_tokens=700, temperature=0.4):
+    """Like chat(), but every piece of text is handed to on_token(text) the moment Gemma writes it, so the email appears while it is being written."""
+    port = start()
+    body = json.dumps({"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                       "max_tokens": max_tokens, "temperature": temperature, "top_p": 0.9, "stream": True, "cache_prompt": True,
+                       "chat_template_kwargs": {"enable_thinking": False}}).encode()
+    req = urllib.request.Request("http://127.0.0.1:%d/v1/chat/completions" % port, data=body, headers={"Content-Type": "application/json"})
+    out = []
+    with urllib.request.urlopen(req, timeout=600) as r:
+        for raw in r:
+            line = raw.decode("utf-8", "ignore").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                piece = json.loads(data)["choices"][0]["delta"].get("content") or ""
+            except Exception:
+                continue
+            if piece:
+                out.append(piece)
+                on_token(piece)
+            with _lock:
+                _proc["used"] = time.time()
+    return "".join(out)
+
+
+_warming = {"on": False}
+
+
+def prewarm():
+    """Starts the engine in the background and loads the model into memory, so that the first email is written at once."""
+    key = installed()
+    if not key or _warming["on"]:
+        return
+    p = _proc["p"]
+    if p and p.poll() is None:
+        return
+    _warming["on"] = True
+
+    def go():
+        try:
+            start(key)
+        except Exception:
+            pass
+        _warming["on"] = False
+    threading.Thread(target=go, daemon=True).start()
 
 
 import atexit

@@ -81,6 +81,27 @@ def _download(size, progress=None):
         raise RuntimeError("The speech model did not download completely. Check the internet connection and press Speak again.")
 
 
+_prefetching = {"on": False}
+
+
+def prefetch(size):
+    """Gets the speech model in the background (download once, then load it), so pressing Speak never waits for it."""
+    if size in _model or _prefetching["on"]:
+        return
+    ok, _why = available()
+    if not ok:
+        return
+    _prefetching["on"] = True
+
+    def go():
+        try:
+            load(size)
+        except Exception:
+            pass
+        _prefetching["on"] = False
+    threading.Thread(target=go, daemon=True).start()
+
+
 def warm(size):
     """Loads the model in the background, so the first press of the microphone answers at once."""
     if size in _model or not model_cached(size):
@@ -135,7 +156,7 @@ class Voice(QObject):
     level = Signal(float)
     active = Signal(bool)    # True while recording
 
-    SILENCE = 1.2            # seconds of quiet that ends the recording
+    SILENCE = 0.9            # seconds of quiet that ends the recording
     MAXSEC = 90
     THRESH = 0.012
 

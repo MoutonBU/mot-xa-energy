@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox,
 class WritingTools(QObject):
     _ai_done = Signal()
     _draft_done = Signal()
+    _tok = Signal(str)
 
     def __init__(self, owner, S, save, get_text, set_text, status, insert_text=None, get_to=None, set_to=None, get_subject=None, set_subject=None, has_pics=None, edit=None):
         """owner: the window the dialogs belong to; S: the settings dict; save(): saves them.
@@ -21,7 +22,7 @@ class WritingTools(QObject):
         self.insert_text = insert_text
         self.get_to, self.set_to, self.get_subject, self.set_subject = get_to, set_to, get_subject, set_subject
         self.has_pics = has_pics or (lambda: False)
-        self.edit = edit                       # the text box: when part of the text is selected, only that part is rewritten
+        self._edit = edit                       # the text box: when part of the text is selected, only that part is rewritten
         self._sel = None
         self.ai_btn = QPushButton("Writing  ▾")
         self.ai_btn.setToolTip("Fix spelling and grammar, translate to Afrikaans or English, make it sound less like AI, shorter, more formal or friendlier. You see every change before it is used.")
@@ -38,6 +39,26 @@ class WritingTools(QObject):
         except Exception:
             self.vbar = None
         self._vc = None
+        self._tok.connect(self._on_tok)
+        self.prewarm()
+
+    def edit(self):
+        e = self._edit
+        return e() if callable(e) else e
+
+    def prewarm(self):
+        """The speech model and Gemma are made ready while the window opens, so nothing waits after you have spoken."""
+        try:
+            import voice_input as vi
+            vi.prefetch(vi.MODELS.get(self.S.get("voice_model") or "good", vi.MODELS["good"])[0])
+        except Exception:
+            pass
+        try:
+            import local_ai as LA
+            if self.S.get("writer", "auto") != "online":
+                LA.prewarm()
+        except Exception:
+            pass
 
     # ---- speaking
     def _voice_obj(self):
@@ -109,22 +130,103 @@ class WritingTools(QObject):
             return
         nm, ad, _first = _CT.find(instr)
         self._draft_to = (nm, ad)
+        self._stream = {"buf": "", "subj_done": False, "start": None, "live": False}
         self.status("Writing the email from what you said (%s)..." % ("on this computer" if eng == "local" else "Claude"))
         box = {}
+        lang = "Afrikaans" if __import__("local_ai").looks_afrikaans(instr) else "English"
+        ask = "WRITE THE EMAIL IN %s.\n\nInstruction: %s" % (lang.upper(), instr.strip()) + ("\n\n(The recipient is: %s)" % nm if nm else "")
 
         def work():
             try:
-                box["out"] = _AH.draft_email(instr, eng, nm)
+                if eng == "local":
+                    import local_ai as LA
+                    LA.chat_stream(_AH.DRAFT_SYSTEM, ask, self._tok.emit, max_tokens=450, temperature=0.4)
+                    box["streamed"] = True
+                else:
+                    box["out"] = _AH.draft_email(instr, eng, nm)
             except Exception as e:
                 box["err"] = str(e)
             self._draft_box = box
             self._draft_done.emit()
         _th.Thread(target=work, daemon=True).start()
 
+    def _append_live(self, text):
+        """Types text at the end of the email, the way a person would."""
+        ed = self.edit()
+        if ed is None:
+            cur = self.get_text()
+            self.set_text(cur + text)
+            return
+        from PySide6.QtGui import QTextCursor
+        c = ed.textCursor()
+        c.movePosition(QTextCursor.MoveOperation.End)
+        c.insertText(text)
+        ed.setTextCursor(c)
+
+    def _on_tok(self, piece):
+        st = getattr(self, "_stream", None)
+        if st is None:
+            return
+        if not st["subj_done"]:
+            st["buf"] += piece
+            first_line = st["buf"].lstrip()
+            low = first_line.lower()
+            if "\n" not in first_line and len(first_line) < 80 and (low.startswith("subject") or low.startswith("onderwerp") or "subject".startswith(low) or "onderwerp".startswith(low)):
+                return                                           # still reading the subject line
+            st["subj_done"] = True
+            import re as _re
+            m = _re.match(r"\s*(?:subject|onderwerp)\s*:\s*(.*?)\s*\n+(.*)$", st["buf"], _re.I | _re.S)
+            if m:
+                subj, rest = m.group(1).strip(), m.group(2)
+            else:
+                subj, rest = "", st["buf"]
+            if subj and self.set_subject and self.get_subject and not (self.get_subject() or "").strip():
+                self.set_subject(subj)
+            self._begin_live()
+            if rest:
+                self._append_live(rest)
+            return
+        self._append_live(piece)
+
+    def _begin_live(self):
+        st = self._stream
+        cur = self.get_text().rstrip()
+        if cur:
+            self._append_live("\n\n") if self.edit() is not None else None
+        ed = self.edit()
+        if ed is not None:
+            st["start"] = len(ed.toPlainText())
+        st["live"] = True
+        nm, ad = getattr(self, "_draft_to", ("", ""))
+        if ad and self.set_to and self.get_to and not (self.get_to() or "").strip():
+            self.set_to(ad)
+
     def _draft_finish(self):
         box = getattr(self, "_draft_box", {})
         if "err" in box:
             self.status("Could not write it: %s" % box["err"])
+            return
+        if box.get("streamed"):
+            st = self._stream or {}
+            if st and not st.get("subj_done") and st.get("buf"):
+                st["subj_done"] = True
+                self._begin_live()
+                self._append_live(st["buf"])
+            ed = self.edit()
+            if ed is not None and st.get("start") is not None:                     # take out lines that are only a [placeholder], like the model's own signature line
+                import re as _re
+                t = ed.toPlainText()
+                head, tail = t[:st["start"]], t[st["start"]:]
+                tail2 = "\n".join(l for l in tail.splitlines() if not _re.match(r"^\s*\[[^\]]+\]\s*$", l)).strip()
+                if tail2 != tail.strip():
+                    from PySide6.QtGui import QTextCursor
+                    c = ed.textCursor()
+                    c.setPosition(st["start"])
+                    c.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+                    c.insertText(tail2)
+            nm, ad = getattr(self, "_draft_to", ("", ""))
+            self._stream = None
+            self.status("Email written from your voice%s. Read it before you send." % ("" if ad or not nm else " (no saved address for %s: fill in To)" % nm))
             return
         subj, body = box.get("out", ("", ""))
         nm, ad = getattr(self, "_draft_to", ("", ""))
@@ -161,7 +263,8 @@ class WritingTools(QObject):
         import local_ai as _LA
         text, self._sel = self.get_text().strip(), None
         try:
-            c = self.edit.textCursor() if self.edit is not None else None
+            ed = self.edit()
+            c = ed.textCursor() if ed is not None else None
             if c is not None and c.hasSelection() and c.selectedText().strip():
                 self._sel = (c.selectionStart(), c.selectionEnd())
                 text = c.selectedText().replace("\u2029", "\n").strip()
@@ -263,9 +366,9 @@ class WritingTools(QObject):
             if self.has_pics():
                 self.status("The email has pictures in the typed part, so the corrected text was not put in. Copy it from the review if you want it.")
                 return
-            if self._sel and self.edit is not None:
+            if self._sel and self.edit() is not None:
                 try:
-                    c = self.edit.textCursor()
+                    c = self.edit().textCursor()
                     c.setPosition(self._sel[0])
                     c.setPosition(self._sel[1], c.MoveMode.KeepAnchor)
                     c.insertText(new)
