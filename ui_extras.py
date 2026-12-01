@@ -4330,6 +4330,9 @@ class MailCompose(_QD):
             self._rq.timeout.connect(self._requote)
         else:
             v.addWidget(self.body, 1)
+        from format_bar import FormatBar
+        self.fmt = FormatBar(self.body)                      # bold, italic, underline, highlight, lists, emoji ... as in Gmail
+        v.addWidget(self.fmt)
         self.status = _QL("")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
