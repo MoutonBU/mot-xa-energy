@@ -49,22 +49,36 @@ def _model_ok(p):
         return False
 
 
+def _plain_dir(size):
+    """Where the model is kept as ordinary files (no links: Windows often cannot follow the cache links and then cannot open model.bin)."""
+    return os.path.join(model_dir(), "plain-faster-whisper-" + size)
+
+
 def _wipe(size):
-    """Removes a broken or half-downloaded copy of the model so that it is fetched again."""
+    """Removes every copy of the model (old cache and plain folder) so that it is fetched again."""
     import shutil
-    try:
-        shutil.rmtree(os.path.join(model_dir(), "models--Systran--faster-whisper-" + size), ignore_errors=True)
-    except Exception:
-        pass
+    for p in (os.path.join(model_dir(), "models--Systran--faster-whisper-" + size), _plain_dir(size)):
+        try:
+            shutil.rmtree(p, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def model_cached(size):
-    """True when this Whisper model is already on the computer (so starting it needs no download)."""
-    try:
-        d = os.path.join(model_dir(), "models--Systran--faster-whisper-" + size, "snapshots")
-        return os.path.isdir(d) and any(_model_ok(os.path.join(d, x, "model.bin")) for x in os.listdir(d))
-    except Exception:
-        return False
+    """True when this Whisper model is already on the computer as ordinary files (so starting it needs no download)."""
+    return _model_ok(os.path.join(_plain_dir(size), "model.bin"))
+
+
+def _download(size, progress=None):
+    from huggingface_hub import snapshot_download
+    d = _plain_dir(size)
+    os.makedirs(d, exist_ok=True)
+    if progress:
+        progress("Getting the speech model (one time)...")
+    snapshot_download("Systran/faster-whisper-" + size, local_dir=d,
+                      allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
+    if not _model_ok(os.path.join(d, "model.bin")):
+        raise RuntimeError("The speech model did not download completely. Check the internet connection and press Speak again.")
 
 
 def warm(size):
@@ -89,15 +103,17 @@ def load(size, progress=None):
         if progress:
             progress("Getting the speech model (first time only)...")
         def make():
-            return WhisperModel(size, device="cpu", compute_type="int8", download_root=model_dir(), cpu_threads=max(2, (os.cpu_count() or 4) // 2))
+            return WhisperModel(_plain_dir(size), device="cpu", compute_type="int8", cpu_threads=max(2, (os.cpu_count() or 4) // 2))
         if not model_cached(size):
-            _wipe(size)                                      # nothing usable on disk: start clean
+            _wipe(size)
+            _download(size, progress)
         try:
             m = make()
         except Exception:
             if progress:
                 progress("The speech model was damaged. Getting it again (one time)...")
             _wipe(size)
+            _download(size, progress)
             m = make()
         _model[size] = m
         return m

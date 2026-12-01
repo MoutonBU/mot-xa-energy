@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.512
+Current version: 1.86.513
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Fix: 'speech model was damaged' (1.86.513).** The Whisper speech model is now downloaded as ordinary files in its own folder (no cache links, which Windows could not open) and checked for completeness. A damaged copy is replaced automatically.
 - **Fix: Whisper 'Unable to open file model.bin' (1.86.512).** A half-downloaded or empty speech model is now recognised, removed and downloaded again automatically the next time you press Speak, instead of failing every time.
 - **Fix: Drawing register tab visible again; Total areas is step 5 of Coverage and FAR (1.86.511).** In 1.86.510 the new Total areas page was added as a tab of its own, which moved the tab numbers of the program by one: the Drawing register tab ended up hidden and the Total areas tab could not be found. It is now the fifth step of the Coverage and FAR tool ('5  Total areas for the drawing'), and every tab is back where it was.
 - **Total areas tab, a Done tick on every Inbox row, ongoing conversations stay in the Inbox (1.86.510).** (1) New tab 'Total areas': the square metres of every building (all storeys together) and of the carports, with one red TOTAL AREA, made from the Coverage and FAR tab. Options: a heading of your own, show the floors of each block, include the carports. Save it as a picture (PNG), a small PDF cut to size, or copy the picture, and place it on the drawing. The confusing 'area covered on the ground' table is gone from the Coverage and FAR report: 'All blocks' now has just one extra line 'Coverage with the carports'. (2) A round tick on the left of every Inbox row (and 'Done' in the right-click menu and on the bar when rows are ticked): one click files the conversation under the label it already has and takes it out of the Inbox; one without a label asks which label. No more right-click, Move to. (3) Every few minutes the program checks the last 3 days: a conversation you replied to that Gmail left under Sent only goes back in the Inbox, with its labels, and stays there until you press Done; one you filed with Done only returns when something newer arrives in it.
