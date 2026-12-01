@@ -2086,6 +2086,7 @@ class SendDialog(QDialog):
                                has_pics=lambda: bool(getattr(page, "mail_pics", None)), edit=self.body)
         wr_.addWidget(self.wt.ai_btn)
         wr_.addWidget(self.wt.mic_btn)
+        wr_.addWidget(self.wt.voice_box)
         v.addLayout(wr_)
         if self.wt.vbar is not None:
             v.addWidget(self.wt.vbar)

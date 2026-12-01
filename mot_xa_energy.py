@@ -12014,6 +12014,12 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda *_a, f=fn: f())
             menu.addAction(act)
             return act
+        try:                                                         # every drop-down menu stays on the screen
+            import menu_fit
+            if not menu_fit._keep:
+                menu_fit.install(QApplication.instance())
+        except Exception:
+            pass
         self._models_menu = mb.addMenu("Models")                      # next to File: speech models and the offline AI, with their downloads
         add(self._models_menu, "Speech and offline AI models: download what you need...", self.open_models)
         add(self._models_menu, "Offline AI (Gemma): test it and choose online or offline...", lambda: __import__("local_ai_ui").OfflineAIDialog(self, SETTINGS, save_settings).exec())

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.520
+Current version: 1.86.521
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Menus stay on the screen; choose the voice level in the New message window (1.86.521).** Every drop-down menu of the program (Mail settings, the chat's voice menu, all tools) is now moved back onto the screen when it would run past the right or bottom edge, and a very long menu line is shortened with '...' (hover to read it all). The New message window, the Drawing register email and its send window have a 'Voice: Low / Medium / High' choice next to Speak (Fast, Accurate, Most accurate speech model); a model that is not on the computer yet is fetched in the background.
 - **Models menu, Accurate speech model included, 32-connection downloads (1.86.520).** The installer now carries both the Fast (150 MB) and the Accurate (480 MB) speech models. A new Models menu at the top, next to File, opens one window that lists every speech model and the offline AI (Gemma) models: what is included, what is downloaded, Download, Use this one and Remove. The Most accurate speech model (1.5 GB) is a download from there. All model downloads now use 32 connections at once and carry on where they stopped when the internet drops.
 - **The speech model comes inside the installer (1.86.519).** The Fast speech model (Whisper base) is now part of the full installer, so Speak works at once, without any download. The program uses it from its own folder. Only the more accurate models (Accurate, Most accurate) are still downloaded when you choose them. Users who update with quick updates only still download the Fast model once, as before, until they install this full installer.
 - **Speak: quick model by default, honest status, Gemma tidies as you speak (1.86.518).** The speech model now starts as the Fast model (about 150 MB, much quicker on a small laptop; the Accurate models stay in the microphone menu). While the model is still downloading or loading, the screen says so with a percentage, instead of 'Working out what you said' for ages. What you say is typed at once exactly as heard, and when Gemma is already running it then tidies the spelling and grammar of just those words.

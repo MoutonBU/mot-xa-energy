@@ -4258,6 +4258,7 @@ class MailCompose(_QD):
         self.ai_btn, self.mic_btn = self.wt.ai_btn, self.wt.mic_btn
         bar.addWidget(self.ai_btn)
         bar.addWidget(self.mic_btn)
+        bar.addWidget(self.wt.voice_box)
         bar.addStretch(1)
         v.addLayout(bar)
         self.vbar = self.wt.vbar

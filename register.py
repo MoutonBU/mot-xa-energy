@@ -849,6 +849,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
                                get_to=lambda: (self.info.get("email") or ""), set_to=self._wt_set_to, edit=self.mail, has_pics=lambda: bool(getattr(self, "mail_pics", None)))
         head.addWidget(self.wt.ai_btn)
         head.addWidget(self.wt.mic_btn)
+        head.addWidget(self.wt.voice_box)
         if self.wt.vbar is not None:
             v.addWidget(self.wt.vbar)
         v.addWidget(self.wt_status)

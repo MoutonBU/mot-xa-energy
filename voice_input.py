@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QWidget
 RATE = 16000
 STATUS = {"text": "", "busy": False}                 # what the speech model is doing now (downloading, loading), so the screen never just says "working"
 SIZES = {"tiny": 75, "base": 145, "small": 484, "medium": 1530}      # download sizes in MB
-MODELS = {"fast": ("base", "Fast, recommended (about 150 MB)"), "good": ("small", "Accurate, included (about 480 MB)"), "best": ("medium", "Most accurate, slower (1.5 GB download)")}
+MODELS = {"fast": ("base", "Low: fast, recommended (about 150 MB)"), "good": ("small", "Medium: accurate, included (about 480 MB)"), "best": ("medium", "High: most accurate, slower (1.5 GB download)")}
 LANGS = {"": "Auto-detect", "en": "English", "af": "Afrikaans"}
 # helps Whisper spell the words of this program and of the trade
 HINT = "Architecture office in South Africa: erf, SANS 10400, building line, council submission, site development plan, costing, orders, drawing register, ArchiCAD, DXF, Projects, Inbox."

@@ -4,7 +4,7 @@ import html as _html
 import threading as _th
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QTextBrowser, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QTextBrowser, QVBoxLayout)
 
 
 class WritingTools(QObject):
@@ -32,6 +32,13 @@ class WritingTools(QObject):
         self.mic_btn.setToolTip("Talk instead of typing. Say 'write a mail to Hennie saying we are busy with the drawings and he will have them shortly' and the email is written for you. "
                                 "Anything else you say is typed into the message where the cursor is.")
         self.mic_btn.clicked.connect(self._voice_toggle)
+        self.voice_box = QComboBox()
+        self.voice_box.setToolTip("How carefully your voice is listened to. Low is the fastest, High is the most accurate but slower (and a bigger model).")
+        for key, label in (("fast", "Voice: Low (fast)"), ("good", "Voice: Medium"), ("best", "Voice: High (slow)")):
+            self.voice_box.addItem(label, key)
+        self.voice_box.setCurrentIndex(max(0, self.voice_box.findData(self.S.get("voice_model") or "fast")))
+        self.voice_box.setMinimumWidth(150)
+        self.voice_box.activated.connect(self._voice_level)
         self._ai_done.connect(self._ai_finish)
         self._draft_done.connect(self._draft_finish)
         try:
@@ -61,6 +68,24 @@ class WritingTools(QObject):
                 LA.prewarm()
         except Exception:
             pass
+
+    def _voice_level(self, i):
+        import voice_input as vi
+        key = self.voice_box.itemData(i)
+        self.S["voice_model"] = key
+        try:
+            self.save()
+        except Exception:
+            pass
+        if self._vc is not None:
+            self._vc.size = key
+        name = vi.MODELS.get(key, vi.MODELS["fast"])[0]
+        if vi.model_cached(name):
+            self.status("Voice set to %s." % self.voice_box.itemText(i).replace("Voice: ", ""))
+            vi.warm(name)
+        else:
+            self.status("Getting the %s voice model (%d MB) in the background. You can also follow it in the Models menu." % (self.voice_box.itemText(i).replace("Voice: ", ""), vi.SIZES.get(name, 500)))
+            vi.prefetch(name)
 
     # ---- speaking
     def _voice_obj(self):
