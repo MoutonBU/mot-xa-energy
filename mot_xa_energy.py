@@ -5677,7 +5677,7 @@ def cov_scenario(st, name, blocks, with_roofs, park=None):
 
 
 def cov_scenarios(st):
-    """Every calculation the tab shows: each block alone, all the blocks, and all the blocks with the carport roofs."""
+    """Every calculation the tab shows: each block alone, all the blocks, and the buildings and carports together (one table, each with its own total and a grand total)."""
     blocks = [dict(b, name=(b.get("name") or "").strip() or f"Block {i}") for i, b in enumerate(st.get("blocks", []), 1)]
     on = [b for b in blocks if b.get("on", True)]
     out = []
@@ -5686,7 +5686,9 @@ def cov_scenarios(st):
     if on:
         out.append(cov_scenario(st, f"All blocks ({len(on)})", on, False))
         if any(r.get("on", True) and cov_num(r.get("area", 0)) > 0 for r in st.get("roofs", [])):
-            out.append(cov_scenario(st, f"All blocks ({len(on)}) with carport roofs", on, True))
+            _c = cov_scenario(st, "Buildings and carports (site total)", on, True)
+            _c["combined"] = True
+            out.append(_c)
         pk = parking_calc(st.get("parking"))
         if pk["covered_area"] > 0 or pk["far_area"] > 0:
             out.append(cov_scenario(st, f"All blocks ({len(on)}) with covered parking", on, True, pk))
@@ -16566,7 +16568,7 @@ class MainWindow(QMainWindow):
                 f'{self._project_info_html()}')
         frags = [head]
         frags.append(f'<p style="font-size:8.5pt; color:#444444;">Coverage = footprint of the buildings'
-                     f'{" and carport roofs" if any("carport" in r["name"] for r in scen) else ""} / stand area. '
+                     f'{" and carport roofs" if any(r.get("combined") for r in scen) else ""} / stand area. '
                      f'FAR = total floor area of all storeys / stand area. Limits used: coverage '
                      f'{(str(round(cov_num(st["max_cov"]), 1)) + "%") if cov_num(st["max_cov"]) > 0 else "none set"}, FAR '
                      f'{round(cov_num(st["max_far"]), 2) if cov_num(st["max_far"]) > 0 else "none set"}.</p>')
@@ -16577,6 +16579,8 @@ class MainWindow(QMainWindow):
         for r in scen:
             frags.append(f'<p style="font-size:12pt; font-weight:bold; color:{RED}; margin-left:10px; margin-top:12px;">{e(r["name"])}</p>')
             rows = []
+            if r.get("combined"):
+                rows.append([cell("BUILDINGS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
             for bn in r["blocks"]:
                 b = blocks_by_name.get(bn, {})
                 rows.append([cell(bn, bold=True), cell(f"{cov_num(b.get('fp')):.2f}", "right"),
@@ -16587,8 +16591,18 @@ class MainWindow(QMainWindow):
                                  cell(f"{la:.2f}", "right", "#555555")])
             rows.append([cell("Total buildings", "right", bold=True), cell(f"{r['foot']:.2f}", "right", bold=True), cell(""),
                          cell(f"{r['floor']:.2f}", "right", bold=True)])
-            frags.append(table(["Block", "Footprint m2", "Storeys", "Floor area m2"], rows, [40, 20, 15, 25]))
-            if r["roofs"]:
+            if r.get("combined"):
+                rows.append([cell("CARPORTS AND OTHER ROOFS", bold=True, bg=GREY), cell("", bg=GREY), cell("", bg=GREY), cell("", bg=GREY)])
+                for x in st["roofs"]:
+                    if x.get("on", True) and x.get("name", "") in r["roofs"]:
+                        rows.append([cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right"), cell(""), cell("-", "right", "#777777")])
+                rows.append([cell("Total carports and roofs", "right", bold=True), cell(f"{r['roof']:.2f}", "right", bold=True), cell(""), cell("-", "right", "#777777")])
+                rows.append([cell("GRAND TOTAL: buildings and carports", "right", bold=True, bg=DARK), cell(f"{r['foot'] + r['roof']:.2f}", "right", bold=True, bg=DARK),
+                             cell("", bg=DARK), cell(f"{r['floor']:.2f}", "right", bold=True, bg=DARK)])
+                frags.append(table(["Item", "Covered area m2", "Storeys", "Floor area m2"], rows, [40, 22, 14, 24]))
+            else:
+                frags.append(table(["Block", "Footprint m2", "Storeys", "Floor area m2"], rows, [40, 20, 15, 25]))
+            if r["roofs"] and not r.get("combined"):
                 rr = [[cell(x.get("name", ""), bold=True), cell(f"{cov_num(x.get('area')):.2f}", "right")]
                       for x in st["roofs"] if x.get("on", True) and x.get("name", "") in r["roofs"]]
                 rr.append([cell("Total carport / roof area", "right", bold=True), cell(f"{r['roof']:.2f}", "right", bold=True)])
@@ -16669,10 +16683,10 @@ class MainWindow(QMainWindow):
                 continue
             painter.save()
             painter.setPen(QColor("#9A9A9A"))
-            painter.setFont(QFont("Arial", 7))
+            painter.setFont(_foot_font())
             painter.drawLine(0, int(ph - 24), int(pw), int(ph - 24))
-            painter.drawText(QRectF(0, ph - 22, pw * 0.8, 16), int(Qt.AlignmentFlag.AlignLeft),
-                             f"{company}  |  {self.rd.get('project') or 'Coverage and FAR'}  |  Coverage and FAR")
+            painter.drawText(QRectF(0, ph - 22, pw - 100, 16), int(Qt.AlignmentFlag.AlignLeft),
+                             _foot_elide(painter, f"{company}  |  {self.rd.get('project') or 'Coverage and FAR'}  |  Coverage and FAR", pw - 100))
             painter.drawText(QRectF(0, ph - 22, pw, 16), int(Qt.AlignmentFlag.AlignRight), f"Page {i + 1} of {len(pages)}")
             painter.restore()
         painter.end()
@@ -16689,7 +16703,7 @@ class MainWindow(QMainWindow):
         st = self.cov_state()
         scen = cov_scenarios(st)
         singles = [r for r in scen if r["name"].startswith("Single block - ")]
-        alls = [r for r in scen if r["name"].startswith("All blocks")]
+        alls = [r for r in scen if r["name"].startswith("All blocks") or r.get("combined")]
         names = [r["name"] for r in singles] + (["All blocks"] if alls else [])
         if list_only:
             return names
@@ -16746,7 +16760,7 @@ class MainWindow(QMainWindow):
                 rl.append([cell("Carport / roof area counted", "right", bold=True), cell(f"{rr['roof']:.2f}", "right", bold=True)])
                 frags.append('<p style="font-size:9pt; font-weight:bold; margin-top:6px; margin-bottom:2px;">Carports and other roofs</p>')
                 frags.append(table(["Roof", "Area m2"], rl, [70, 30]))
-                res += results(rr, " (with carport roofs)")[:1]
+                res += results(rr, " (buildings and carports)")[:1]
             frags.append('<p style="font-size:9pt; font-weight:bold; margin-top:6px; margin-bottom:2px;">Result</p>')
             frags.append(table(["", "Calculation", "Limit", "Result"], res, [24, 38, 14, 24]))
         else:
@@ -21167,10 +21181,10 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
                 continue
             painter.save()
             painter.setPen(QColor("#9A9A9A"))
-            painter.setFont(QFont("Arial", 7))
+            painter.setFont(_foot_font())
             painter.drawLine(0, int(ph - 24), int(pw), int(ph - 24))
-            painter.drawText(QRectF(0, ph - 22, pw * 0.8, 16), int(Qt.AlignmentFlag.AlignLeft),
-                             f"{company}  |  {self.rd.get('project') or 'Energy efficiency report'}  |  SANS 10400-XA" + (f"  |  {only}" if only else ""))
+            painter.drawText(QRectF(0, ph - 22, pw - 100, 16), int(Qt.AlignmentFlag.AlignLeft),
+                             _foot_elide(painter, f"{company}  |  {self.rd.get('project') or 'Energy efficiency report'}  |  SANS 10400-XA" + (f"  |  {only}" if only else ""), pw - 100))
             painter.drawText(QRectF(0, ph - 22, pw, 16), int(Qt.AlignmentFlag.AlignRight), f"Page {i + 1} of {total}")
             painter.restore()
         painter.end()
@@ -22128,10 +22142,10 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
             if kind != "cover":
                 painter.save()
                 painter.setPen(QColor(MID))
-                painter.setFont(QFont("Arial", 7))
+                painter.setFont(_foot_font())
                 painter.drawLine(0, int(ph - 24), int(pw), int(ph - 24))
-                painter.drawText(QRectF(0, ph - 22, pw * 0.8, 16), int(Qt.AlignmentFlag.AlignLeft),
-                                 f"{rd['company']}  |  {rd['project'] or 'Rational design report'}  |  Rev {rd['rev']}" + (f"  |  {only}" if only else ""))
+                painter.drawText(QRectF(0, ph - 22, pw - 100, 16), int(Qt.AlignmentFlag.AlignLeft),
+                                 _foot_elide(painter, f"{rd['company']}  |  {rd['project'] or 'Rational design report'}  |  Rev {rd['rev']}" + (f"  |  {only}" if only else ""), pw - 100))
                 painter.drawText(QRectF(0, ph - 22, pw, 16), int(Qt.AlignmentFlag.AlignRight),
                                  f"Page {i + 1} of {total}")
                 painter.restore()
@@ -22522,10 +22536,10 @@ Glazing limit: glazing may not exceed {GLAZE_LIMIT[0]:g}% of the net floor area,
                 continue
             painter.save()
             painter.setPen(QColor("#9A9A9A"))
-            painter.setFont(QFont("Arial", 7))
+            painter.setFont(_foot_font())
             painter.drawLine(0, int(ph - 24), int(pw), int(ph - 24))
-            painter.drawText(QRectF(0, ph - 22, pw * 0.8, 16), int(Qt.AlignmentFlag.AlignLeft),
-                             f"{company}  |  Light & Ventilation Report  |  SANS 10400-O")
+            painter.drawText(QRectF(0, ph - 22, pw - 100, 16), int(Qt.AlignmentFlag.AlignLeft),
+                             _foot_elide(painter, f"{company}  |  Light & Ventilation Report  |  SANS 10400-O", pw - 100))
             painter.drawText(QRectF(0, ph - 22, pw, 16), int(Qt.AlignmentFlag.AlignRight), f"Page {i + 1} of {len(pages)}")
             painter.restore()
         painter.end()
@@ -22567,6 +22581,21 @@ _LOGO_CACHE = {}
 
 
 PDF_SS = 4          # PDF pages are drawn at 4 x 96 = 384 dpi (the layout stays in 96 dpi units), so text and lines are crisp
+
+
+def _foot_font():
+    """The small grey footer font of the reports. The report pages are drawn at PDF_SS x 96 dpi and scaled back, so the size is set in pixels (a size in points came out about 4 times too big and ran over the page number)."""
+    from PySide6.QtGui import QFont
+    f = QFont("Arial")
+    f.setPixelSize(9)
+    return f
+
+
+def _foot_elide(painter, text, width):
+    """The left footer text cut short with ... when it would run into the page number."""
+    from PySide6.QtCore import Qt as _Qt
+    return painter.fontMetrics().elidedText(text, _Qt.TextElideMode.ElideRight, int(width))
+
 
 
 def logo_pixmap():
