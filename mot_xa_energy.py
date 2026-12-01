@@ -14985,7 +14985,7 @@ class MainWindow(QMainWindow):
                 pill.setStyleSheet("background: #d8132b; border: 1px solid #d8132b;"
                                    "border-radius: 9px; padding: 1px 8px; font-size: 11px; color: #ffffff; font-weight: 600;")
             pill.ensurePolished()
-            pill.setFixedWidth(max(150, pill.sizeHint().width() + 14))                                # the whole text always fits
+            pill.setFixedWidth(min(232, max(140, pill.sizeHint().width() + 14)))                                # the whole text always fits
         else:
             pill.setText("Offline")
             pill.setStyleSheet("background: rgba(255,255,255,26); border: 1px solid rgba(255,255,255,90);"
@@ -23239,7 +23239,7 @@ def apply_glass_theme(app, win):
     # both sides get the same width, so the logo sits exactly over the middle of the page
     lw_, rw_ = QWidget(), QWidget()
     for w_, wid_, al_ in ((lw_, spacer, Qt.AlignmentFlag.AlignLeft), (rw_, pill, Qt.AlignmentFlag.AlignRight)):
-        w_.setFixedWidth(206)
+        w_.setFixedWidth(270)                                               # room for the zoom button and the whole credit text
         hl_ = QHBoxLayout(w_)
         hl_.setContentsMargins(0, 0, 0, 0)
         hl_.setSpacing(6)
