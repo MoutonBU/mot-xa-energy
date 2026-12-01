@@ -6152,6 +6152,7 @@ class MailPage(_QW):
         ar.setCheckable(True)
         ar.setChecked(bool(self.G.get("mail_auto_read", True)))
         ar.toggled.connect(lambda on: (self.G.__setitem__("mail_auto_read", bool(on)), self.get_M().save_settings()))
+        m.addAction("Put conversations with replies back in the Inbox", lambda: self._repair_inbox())
         m.addAction("Automatic sorting (rules)...", self._rules_dialog)
         m.addAction("New project label (sort emails by project words)...", self._project_dialog)
         n_ = len(self.G.get("mail_scheduled") or [])
@@ -7196,12 +7197,73 @@ class MailPage(_QW):
             self._lcache[key] = (list(rows), nxt, self._hid)
             if label == "INBOX" and not query:
                 self._primary_sweep()
+                self._repair_inbox(auto=True)
             self._disk_soon()
             if len(self._lcache) > 40:
                 self._lcache.pop(next(iter(self._lcache)))
             if not same:
                 self._fill_list()
             self.say("")
+        self.run(work, done)
+
+    def _repair_inbox(self, auto=False):
+        """Conversations that went back and forth with someone (you AND somebody else wrote in them) but are now only under Sent get the Inbox label again.
+        Their groups (labels) stay. Runs once by itself per account, and any time from Settings."""
+        if self.S.get("imap_host") or not self.S.get("gmail_modify"):
+            if not auto:
+                self.say("This needs a Gmail account signed in with permission to change mail", True)
+            return
+        me = str(self.S.get("mail_address") or "").lower()
+        done_ = self.G.setdefault("mail_repaired", {})
+        if auto and done_.get(me):
+            return
+        S = self.S
+        TABS = ("CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS")
+        if not auto:
+            self.say("Looking for conversations that are only under Sent...")
+
+        def work():
+            fixed, tok, pages = 0, "", 0
+            while pages < 6:
+                prm = {"q": "in:sent -in:inbox -in:trash -in:spam newer_than:365d", "maxResults": 100}
+                if tok:
+                    prm["pageToken"] = tok
+                j = self.mo.gmail_call(S, "GET", "threads", prm) or {}
+                for t in j.get("threads", []) or []:
+                    try:
+                        th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
+                        ms = [m.get("labelIds") or [] for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or [])]
+                        if any("INBOX" in lb for lb in ms) and not any(x in lb for lb in ms for x in TABS):
+                            continue
+                        if not any("SENT" in lb for lb in ms) or not any("SENT" not in lb and "DRAFT" not in lb for lb in ms):
+                            continue                                        # not a conversation: only you wrote, or nobody answered
+                        self.mo.gmail_call(S, "POST", "threads/%s/modify" % t["id"], body={"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": list(TABS)})
+                        fixed += 1
+                    except Exception as e:
+                        if "limit" in str(e).lower():
+                            return fixed, True
+                tok = j.get("nextPageToken", "")
+                pages += 1
+                if not tok:
+                    break
+            return fixed, False
+
+        def done(res, err):
+            if err:
+                self.say("Could not finish: %s" % err, True)
+                return
+            n, stopped = res
+            if not stopped:
+                done_[me] = True
+                try:
+                    self.get_M().save_settings()
+                except Exception:
+                    pass
+            self._diag("Mail: %d conversation(s) with replies from both sides put back in the Inbox%s" % (n, " (Gmail limit reached; run again later)" if stopped else ""))
+            self.say("%d conversation%s put back in the Inbox%s" % (n, "" if n == 1 else "s", "; Gmail's limit was reached, press it again in a minute" if stopped else ""))
+            self._lcache.clear()
+            self.load_labels(quiet=True)
+            self.load_list(reset=False, quiet=True)
         self.run(work, done)
 
     def _primary_sweep(self):
