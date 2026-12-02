@@ -7483,7 +7483,8 @@ class MailPage(_QW):
             m.addSeparator()
         a_lab = m.addAction("Label as...")                              # a small searchable list, not a menu of every label
         a_mov = m.addAction("Move to...")
-        acts, mvacts, a_new, a_inb, a_spam = {}, {}, object(), object(), object()
+        acts, mvacts, a_new, a_spam = {}, {}, object(), object()
+        a_inb = m.addAction("\u21a9  Move back to the Inbox") if self.label != "INBOX" else object()        # one click, from any label, Trash or Spam
         m.addSeparator()
         a_proj = m.addAction("Create a project from this mail") if (len(ids) == 1 and getattr(self.host, "board_page", None) is not None) else None
         a_link = m.addAction("Add to a project...") if (getattr(self.host, "board_page", None) is not None) else None
@@ -7530,7 +7531,7 @@ class MailPage(_QW):
         elif act is a_inb:                                                  # back into the Inbox (also out of Trash and Spam), whatever folder it is in now
             self.modify(ids, add=["INBOX"] + ([] if self.S.get("imap_host") else ["CATEGORY_PERSONAL"]),
                         remove=["TRASH", "SPAM"] + ([] if self.S.get("imap_host") else ["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]),
-                        cb=lambda: (self._drop_removed(ids) if self.label in ("TRASH", "SPAM") else None, self.say("Moved back to the Inbox (Primary)")))
+                        cb=lambda: (self._drop_removed(ids) if self.label != "INBOX" else None, self.say("Moved back to the Inbox")))
         elif act is a_spam:
             self.modify(ids, add=["SPAM"], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label not in ("SPAM", "ALL") else None, self.say("Moved to Spam")))
         elif act in mvacts:                                                 # moved: in the label and no longer in the Inbox
@@ -7611,7 +7612,7 @@ class MailPage(_QW):
                 return
             if k == "INBOX":
                 self.modify(ids, add=["INBOX"] + ([] if self.S.get("imap_host") else ["CATEGORY_PERSONAL"]), remove=["TRASH", "SPAM"],
-                            cb=lambda: (self._drop_removed(ids) if self.label in ("TRASH", "SPAM") else None, self.say("Moved back to the Inbox")))
+                            cb=lambda: (self._drop_removed(ids) if self.label != "INBOX" else None, self.say("Moved back to the Inbox")))
                 return
             if k == "SPAM":
                 self.modify(ids, add=["SPAM"], remove=["INBOX"], cb=lambda: (self._drop_removed(ids) if self.label not in ("SPAM", "ALL") else None, self.say("Moved to Spam")))

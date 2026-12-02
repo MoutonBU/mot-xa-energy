@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.553
+Current version: 1.86.554
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Right-click: Move back to the Inbox (1.86.554).** Right-click an email in any label, Trash or Spam and choose *Move back to the Inbox* (one click; before it was only hidden inside Move to...). The email leaves the label view at once.
 - **Order watching: subject words now belong to a company or an area (1.86.553).** The *Watch my Gmail inbox for orders* window no longer has the global *Extra subject words* box or the *anyone whose SUBJECT...* option. By default only mail from your companies' addresses (and the addresses you list) is looked at. If a company or an area has *email words* (right-click > Edit), mail whose subject has those words is looked at too, for that company or area.
 - **Full installer with everything from 1.86.550 and 1.86.551 (1.86.552).** Same program as 1.86.551 (PDF reader with note tools in the mail, update fixes, signature picture fix), packed as a complete installer so the quick updates fit from here on.
 - **Fix: no more "picture could not be read: a web page" in signatures (1.86.551).** A signature logo kept on a web page (for example a Google Drive link) came back as a login page instead of a picture and the email showed an error line. Only real pictures are used now, Google Drive picture links are fetched in their picture form, and when nothing usable comes back the email simply shows no picture.
