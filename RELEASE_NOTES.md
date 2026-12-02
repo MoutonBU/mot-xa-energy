@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.564
+Current version: 1.86.565
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Sending no longer looks frozen when Gmail is busy (1.86.565).** When Gmail answers "quota exceeded", sending now waits and tries again for up to about two minutes, and the sending bar says *Gmail is busy, trying again in N s* with a countdown instead of sitting at 99%. Works in the email window, the Drawing register and Send feedback.
 - **Drawing register: Send to client now really sends from the account you chose (1.86.564).** The *Send from* choice was only used by the order reply; *Send to the client...* still went out through the main Gmail account. It now sends through the chosen account (for example the mcparchitecture.co.za mailbox), with the From address and the Sent copy of that account.
 - **Drawing register: Send from and Address book are on the Check and send page (1.86.563).** The account list and the address book (load Gmail contacts, export, import) are now visible on the *Check and send* page itself, above the Send button, and the Email account window points to them.
 - **Feedback window: sending bar, new name and address (1.86.562).** *Send feedback to MCP Architecture* (was *to Mouton*) now shows the same sending bar as the email window and the Drawing register: red with the steps while it goes, green *Sent to...* when done. Feedback now goes to mouton@mcparchitecture.co.za instead of info@mcparchitecture.co.za.

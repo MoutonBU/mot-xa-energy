@@ -706,7 +706,7 @@ def deliver(S, m, bcc_me=False, thread_id="", progress=None):
     if k in ("gmail", "outlook"):
         if bcc_me and me:
             m["Bcc"] = me
-        info = mail_oauth.send(S, k, m, thread_id, progress=(lambda f: progress(f, "Sending")) if progress else None) or {}
+        info = mail_oauth.send(S, k, m, thread_id, progress=(lambda f, l="Sending": progress(f, l)) if progress else None) or {}
         if k == "gmail" and (thread_id or info.get("threadId")):
             if progress:
                 progress(1.0, "Keeping it in the conversation")                           # a reply belongs to the conversation: it stays in the inbox (Gmail files what you send under Sent only)

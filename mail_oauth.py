@@ -204,12 +204,19 @@ def send(S, provider, msg, thread_id="", progress=None):
             body_["threadId"] = thread_id
         url_, raw_, hd_ = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", json.dumps(body_).encode(), {"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
         _HOLD_BG[0] = _time.time() + 30.0                           # while an email goes out, the background reading waits
-        for _try in range(5):                                      # Gmail's "quota" answer lasts seconds: wait and send again, the person never sees it
+        waits_ = (5, 10, 15, 20, 20, 25, 30)
+        for _try in range(len(waits_) + 1):                        # Gmail's "quota" answer lasts up to a minute: wait (saying so) and send again
             st, txt = post_progress(url_, raw_, hd_, progress) if progress else post(url_, raw=raw_, headers=hd_)
             low_ = (txt or "").lower()
-            if st in (403, 429) and ("quota" in low_ or "rate limit" in low_ or "ratelimit" in low_ or "too many" in low_) and _try < 4:
+            if st in (403, 429) and ("quota" in low_ or "rate limit" in low_ or "ratelimit" in low_ or "too many" in low_) and _try < len(waits_):
                 _HOLD_BG[0] = _time.time() + 90.0
-                _time.sleep((3, 6, 10, 15)[_try])
+                for left_ in range(waits_[_try], 0, -1):
+                    if progress:
+                        try:
+                            progress(0.5, "Gmail is busy, trying again in %d s" % left_)
+                        except Exception:
+                            pass
+                    _time.sleep(1)
                 continue
             break
         ok = st == 200
