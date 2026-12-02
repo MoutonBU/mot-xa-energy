@@ -7312,13 +7312,15 @@ class MailPage(_QW):
 
         def work():
             n = 0
-            j = self.mo.gmail_call(S, "GET", "threads", {"q": "in:sent -in:inbox -in:trash -in:spam newer_than:3d", "maxResults": 30}) or {}
+            j = self.mo.gmail_call(S, "GET", "threads", {"q": "in:sent -in:inbox -in:trash -in:spam -has:userlabels newer_than:3d", "maxResults": 30}) or {}
             for t in j.get("threads", []) or []:
                 try:
                     th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
                     ms = [m for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or [])]
                     if not any("SENT" in (m.get("labelIds") or []) for m in ms) or not any("SENT" not in (m.get("labelIds") or []) and "DRAFT" not in (m.get("labelIds") or []) for m in ms):
                         continue                                            # not a conversation: only you wrote
+                    if any(_is_user_label(x) for m in ms for x in (m.get("labelIds") or [])):
+                        continue                                            # filed under a label of yours: it NEVER goes back to the Inbox by itself
                     newest = max(int(m.get("internalDate") or 0) for m in ms)
                     dts = done.get(t["id"])
                     if dts and newest <= dts + 8000:

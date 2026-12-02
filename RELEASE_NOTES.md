@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.555
+Current version: 1.86.556
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Fix: nothing you filed in a label is ever put back in the Inbox by the program (1.86.556).** The automatic *put back* sweep (conversations you replied to in the last 3 days) also took conversations that sit in your own labels and moved them to the Inbox. It now skips every conversation that carries a label of yours, and the other automatic sweeps already did. Only you move filed mail back (right-click > Move back to the Inbox).
 - **Fix: a reply to a conversation you filed in a label now shows in the Inbox (Gmail) (1.86.555).** The Primary list used a search that threw out a whole conversation when ONE older message in it was in another Gmail tab (for example a company mailing with a disclaimer in Updates), so new replies to it stayed hidden in the label although Gmail itself showed them in the Inbox. Primary now uses Gmail's own Primary label, with mail that has no tab (sent to yourself) added in date order.
 - **Right-click: Move back to the Inbox (1.86.554).** Right-click an email in any label, Trash or Spam and choose *Move back to the Inbox* (one click; before it was only hidden inside Move to...). The email leaves the label view at once.
 - **Order watching: subject words now belong to a company or an area (1.86.553).** The *Watch my Gmail inbox for orders* window no longer has the global *Extra subject words* box or the *anyone whose SUBJECT...* option. By default only mail from your companies' addresses (and the addresses you list) is looked at. If a company or an area has *email words* (right-click > Edit), mail whose subject has those words is looked at too, for that company or area.
