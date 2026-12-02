@@ -8488,6 +8488,7 @@ class MailPage(_QW):
         ids = [t["id"] for t in thl]
         snips = {t["id"]: t.get("snippet", "") for t in thl}
         hids = {t["id"]: t.get("historyId", "") for t in thl}
+        self.__dict__.setdefault("_hid_known", {}).update({k: v for k, v in hids.items() if v})
         cache = self.__dict__.setdefault("_tcache", {})
         out = [None] * len(ids)
         import threading as _thr
@@ -8863,8 +8864,52 @@ class MailPage(_QW):
             if got:
                 lk.release()
 
+    # ---------------------------------------------- opened conversations are kept on disk (per account); Gmail is asked again only when the conversation changed
+    def _raw_dir(self):
+        import os as _o
+        acc = self._act
+        nm = "main" if (acc is None or acc.get("main")) else re.sub(r"[^a-z0-9]+", "_", str(acc.get("address", "")).lower())
+        d = _o.path.join(_o.path.dirname(self.get_M().SETTINGS_PATH), "mail_threads", nm)
+        _o.makedirs(d, exist_ok=True)
+        return d
+
+    def _raw_get(self, tid):
+        import os as _o, gzip as _gz, json as _j
+        try:
+            known = self.__dict__.get("_hid_known", {}).get(tid)
+            if not known:
+                return None                                              # no change marker from the list: ask Gmail
+            with _gz.open(_o.path.join(self._raw_dir(), re.sub(r"[^A-Za-z0-9_-]", "", tid) + ".json.gz"), "rt", encoding="utf-8") as f:
+                th = _j.load(f)
+            if th.get("historyId") == known:
+                return th
+        except Exception:
+            pass
+        return None
+
+    def _raw_put(self, tid, th):
+        import os as _o, gzip as _gz, json as _j
+        try:
+            d = self._raw_dir()
+            with _gz.open(_o.path.join(d, re.sub(r"[^A-Za-z0-9_-]", "", tid) + ".json.gz"), "wt", encoding="utf-8") as f:
+                _j.dump(th, f)
+            n = self.__dict__["_raw_n"] = self.__dict__.get("_raw_n", 0) + 1
+            if n % 40 == 0:                                              # only the newest 600 are kept; nothing in the mailbox is touched
+                fs = sorted((_o.path.join(d, x) for x in _o.listdir(d)), key=lambda x: _o.path.getmtime(x), reverse=True)
+                for x in fs[600:]:
+                    try:
+                        _o.remove(x)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def _fetch_thread2(self, tid):
-        th = self.mo.gmail_call(self.S, "GET", "threads/" + tid, {"format": "full"})
+        th = self._raw_get(tid)
+        if th is None:
+            th = self.mo.gmail_call(self.S, "GET", "threads/" + tid, {"format": "full"})
+            if th.get("messages"):
+                self._raw_put(tid, th)
         res = []
         todo = []
         lazy = []
