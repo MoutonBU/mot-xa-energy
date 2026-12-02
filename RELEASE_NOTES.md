@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.569
+Current version: 1.86.570
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Drawing register: find a register by development and stand (1.86.570).** Each register now has a *Development* (for example Sammy Marks Ext 5) and a *Stand* number, shown beside the register button. Click the register button to open *Find a register*: type a stand number, development or client and the list filters at once; with nothing typed you see your 5 most recent registers, then every development with its stands in number order (folded open or closed). *+ New register...* asks for the development (a list of the ones you already have) and the stand, names the register for you, and can start with the client and contacts of the register that is open. Older registers named like "SM X 50 STAND 2061" are sorted in automatically; change the two boxes any time.
 - **PDF mark-ups now always come through; marked pages sit inside the reply with a red border (1.86.569).** Pen, marker, box, circle, arrow and text are now drawn into the PDF page itself (before they were PDF notes that some viewers, the pen line especially, did not show), so *Reply with this PDF* and *Save a copy* carry every mark. *Reply with this PDF* also puts the marked pages (up to 6) inside the email under your text with a red border, as well as attaching the PDF; *Reply with this picture* (Crop) puts the cut-out inside the email with the red border.
 - **Email signature: drop-downs and presets (1.86.568).** In every signature window (the Drawing register, the Mail tab accounts and signature sets) *Email* and *Phone* are now drop-downs: your main address, every account of the Mail tab and every email and number you used before; you can still type a new one. At the top, a *Preset* list switches name, position, phone and email in one click; *Save as preset...* stores the current details (for example Gmail and Office) and *Delete preset* removes one.
 - **The saved-emails cache is kept tiny (1.86.567).** At most 120 conversations and 10 MB per account, nothing older than 21 days, and a conversation over 200 KB packed is not saved at all; the oldest go first.

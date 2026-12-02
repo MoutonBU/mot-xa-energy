@@ -9,7 +9,7 @@ import time
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import (QStackedWidget, QCheckBox, QGridLayout, QMenu, QTabWidget, QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QDialog, QStackedWidget, QCheckBox, QGridLayout, QMenu, QTabWidget, QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 STATUSES = ["For information", "For comment", "For approval", "For council submission", "For tender", "For construction", "As built", "Superseded"]
@@ -560,6 +560,134 @@ def reg_last(set_to=None):
         return ""
 
 
+_STAND_RX = re.compile(r"^(.*?)[\s,\-\u2013]*\b(?:stand|erf|st\.?|house|huis)\s*(?:no\.?|nr\.?)?\s*(\d+\w*)\s*$", re.I)
+
+
+def split_name(name):
+    """('SM X 50', '2061') from 'SM X 50 STAND 2061' (or 'SM X 50 - Stand 2061'); ('', '') when the name has no stand number."""
+    m = _STAND_RX.match(str(name or "").strip())
+    return (m.group(1).strip(" -,"), m.group(2)) if m and m.group(1).strip(" -,") else ("", "")
+
+
+def reg_meta():
+    """Every register with what the picker needs: [{rid, name, dev, stand, client, saved}], newest saved first."""
+    out = []
+    try:
+        for fn in os.listdir(REG_DIR):
+            if not fn.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(REG_DIR, fn), encoding="utf-8") as f:
+                    d = json.load(f)
+                st = d.get("state") or {}
+                nm = str(d.get("name", fn[:-5]))
+                dv, sd = str(st.get("dev") or ""), str(st.get("stand") or "")
+                if not dv and not sd:
+                    dv, sd = split_name(nm)
+                out.append({"rid": fn[:-5], "name": nm, "dev": dv, "stand": sd, "client": str((st.get("info") or {}).get("client", "")), "saved": float(d.get("saved") or 0)})
+            except Exception:
+                pass
+    except OSError:
+        pass
+    return sorted(out, key=lambda x: -x["saved"])
+
+
+class RegPicker(QPushButton):
+    """The register chooser: shows the current register; a click opens a search box with the recent registers and every development with its stands."""
+    picked = Signal(str)
+
+    def __init__(self, page):
+        super().__init__("Choose a register")
+        self.page = page
+        self.setMinimumWidth(300)
+        self.setStyleSheet("text-align:left;padding:6px 12px;")
+        self.clicked.connect(self.open_list)
+        self.setToolTip("Click to find a register: type a stand number, a development or a client.")
+
+    def open_list(self):
+        from PySide6.QtWidgets import QLineEdit as _LE, QTreeWidget, QTreeWidgetItem
+        self.page.save_register()
+        metas = reg_meta()
+        dlg = QDialog(self.window())
+        dlg.setWindowTitle("Find a register")
+        dlg.resize(520, 560)
+        v = QVBoxLayout(dlg)
+        q = _LE()
+        q.setPlaceholderText("Type a stand number, development or client...")
+        q.setClearButtonEnabled(True)
+        v.addWidget(q)
+        tr = QTreeWidget()
+        tr.setHeaderHidden(True)
+        tr.setIndentation(16)
+        v.addWidget(tr, 1)
+        info = QLabel("")
+        info.setStyleSheet("color:gray;")
+        v.addWidget(info)
+        res = {"rid": ""}
+
+        def label(m):
+            return ("Stand %s" % m["stand"] if m["stand"] and m["dev"] else m["name"]) + ("   (%s)" % m["client"] if m["client"] else "")
+
+        def fill(t=""):
+            tr.clear()
+            t = t.strip().lower()
+            ok = [m for m in metas if not t or all(w in (" ".join((m["name"], m["dev"], m["stand"], m["client"]))).lower() for w in t.split())]
+            if not t:
+                rec = QTreeWidgetItem(["Recent"])
+                rec.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                for m in ok[:5]:
+                    it = QTreeWidgetItem([("%s  -  %s" % (m["dev"], label(m))) if m["dev"] else label(m)])
+                    it.setData(0, Qt.ItemDataRole.UserRole, m["rid"])
+                    rec.addChild(it)
+                if rec.childCount():
+                    tr.addTopLevelItem(rec)
+                    rec.setExpanded(True)
+            devs = {}
+            for m in sorted(ok, key=lambda x: (x["dev"].lower(), [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", x["stand"] or x["name"].lower())])):
+                devs.setdefault(m["dev"] or "Other registers", []).append(m)
+            for dv, ms in sorted(devs.items(), key=lambda x: (x[0] == "Other registers", x[0].lower())):
+                top = QTreeWidgetItem(["%s   (%d)" % (dv, len(ms))])
+                top.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                f = top.font(0)
+                f.setBold(True)
+                top.setFont(0, f)
+                for m in ms:
+                    it = QTreeWidgetItem([label(m)])
+                    it.setData(0, Qt.ItemDataRole.UserRole, m["rid"])
+                    if m["rid"] == self.page.rid:
+                        f2 = it.font(0)
+                        f2.setBold(True)
+                        it.setFont(0, f2)
+                    top.addChild(it)
+                tr.addTopLevelItem(top)
+                top.setExpanded(bool(t) or any(m["rid"] == self.page.rid for m in ms) or len(devs) <= 3)
+            info.setText("%d of %d registers" % (len(ok), len(metas)))
+            first = None
+            for i in range(tr.topLevelItemCount()):
+                top = tr.topLevelItem(i)
+                for j in range(top.childCount()):
+                    if first is None and top.child(j).data(0, Qt.ItemDataRole.UserRole):
+                        first = top.child(j)
+            if t and first is not None:
+                tr.setCurrentItem(first)
+
+        def choose(it=None):
+            it = it or tr.currentItem()
+            rid = it.data(0, Qt.ItemDataRole.UserRole) if it else ""
+            if rid:
+                res["rid"] = rid
+                dlg.accept()
+        tr.itemDoubleClicked.connect(lambda it, _c: choose(it))
+        tr.itemActivated.connect(lambda it, _c: choose(it))
+        q.textChanged.connect(fill)
+        q.returnPressed.connect(choose)
+        fill()
+        q.setFocus()
+        dlg.exec()
+        if res["rid"] and res["rid"] != self.page.rid:
+            self.picked.emit(res["rid"])
+
+
 def _empty_register(name=""):
     return {"groups": [{"name": "Main house", "rows": []}], "info": {"project": name}, "cur": 0, "mail": "", "history": [], "log": [], "reports": []}
 
@@ -598,11 +726,23 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         # 0  which register (kept by the program, saves itself, works without a project)
         rb = QHBoxLayout()
         rb.addWidget(QLabel("<b>Register:</b>"))
-        self.rbox = QComboBox()
-        self.rbox.setMinimumWidth(240)
-        self.rbox.setToolTip("Every register is kept by the program and saves itself, also when you press Send. It does not depend on the project that is open.")
-        self.rbox.activated.connect(self._reg_picked)
+        self.rbox = RegPicker(self)
+        self.rbox.setToolTip("Every register is kept by the program and saves itself, also when you press Send. Click to find one by stand number, development or client.")
+        self.rbox.picked.connect(self._reg_picked)
         rb.addWidget(self.rbox)
+        self.dev, self.stand = "", ""
+        rb.addWidget(QLabel("Development"))
+        self.dev_ed = QLineEdit()
+        self.dev_ed.setPlaceholderText("e.g. Sammy Marks Ext 5")
+        self.dev_ed.setMinimumWidth(170)
+        self.dev_ed.editingFinished.connect(self._dev_stand_edited)
+        rb.addWidget(self.dev_ed)
+        rb.addWidget(QLabel("Stand"))
+        self.stand_ed = QLineEdit()
+        self.stand_ed.setPlaceholderText("2061")
+        self.stand_ed.setMaximumWidth(90)
+        self.stand_ed.editingFinished.connect(self._dev_stand_edited)
+        rb.addWidget(self.stand_ed)
         for txt, tip, fn in (("+ New register...", "Starts a new, empty register, for example for a new job.", self.reg_new),
                              ("Rename...", "Changes the name of this register.", self.reg_rename),
                              ("Delete", "Removes this register and its issue history (asks first).", self.reg_delete),
@@ -1163,7 +1303,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
 
     def _state(self):
         return {"groups": self.groups, "info": self.info, "cur": self.cur, "mail": self.mail.toPlainText(), "mail_manual": bool(self._mail_manual), "history": self.history, "log": self.log, "areas": self.areas, "companies": self.companies,
-                "reports": [k for k, c in getattr(self, "rep_chk", {}).items() if c.isChecked()]}
+                "reports": [k for k, c in getattr(self, "rep_chk", {}).items() if c.isChecked()], "dev": getattr(self, "dev", ""), "stand": getattr(self, "stand", "")}
 
     def set_state(self, d):
         """From a project (or empty). The register kept by the program wins over the copy inside the project, so the history is never behind."""
@@ -1203,14 +1343,19 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         self.link_bar.refresh()
 
     def _reg_combo(self):
-        self.rbox.blockSignals(True)
-        self.rbox.clear()
-        for rid, nm in reg_list():
-            self.rbox.addItem(nm, rid)
-        i = self.rbox.findData(self.rid)
-        if i >= 0:
-            self.rbox.setCurrentIndex(i)
-        self.rbox.blockSignals(False)
+        """The picker shows the current register as 'Development  >  Stand 2061' (or its name), and the two boxes beside it hold those fields."""
+        if not (self.dev or self.stand):
+            self.dev, self.stand = split_name(self.rname)
+        self.rbox.setText(("%s  \u203a  Stand %s" % (self.dev, self.stand)) if self.dev and self.stand else (self.rname or "Choose a register"))
+        for w, t in ((self.dev_ed, self.dev), (self.stand_ed, self.stand)):
+            w.blockSignals(True)
+            w.setText(t)
+            w.blockSignals(False)
+
+    def _dev_stand_edited(self):
+        self.dev, self.stand = self.dev_ed.text().strip(), self.stand_ed.text().strip()
+        self.save_register()
+        self._reg_combo()
 
     def save_register(self):
         if self.rid and self._loaded and not self._saving:
@@ -1227,8 +1372,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             self._save_timer.timeout.connect(self.save_register)
         self._save_timer.start(500)
 
-    def _reg_picked(self, i):
-        rid = self.rbox.itemData(i)
+    def _reg_picked(self, rid):
         if not rid or rid == self.rid:
             return
         self.save_register()
@@ -1239,12 +1383,45 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             self._reg_combo()
 
     def reg_new(self):
-        name, ok = QInputDialog.getText(self, "New register", "Name of the register (for example the job number, ODN 14243):")
-        name = name.strip()
-        if not ok or not name:
+        from PySide6.QtWidgets import QDialogButtonBox
+        d = QDialog(self)
+        d.setWindowTitle("New register")
+        d.resize(460, 220)
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel("Which development and stand is it for? (For example Sammy Marks Ext 5, stand 2061.)"))
+        f = QFormLayout()
+        devs = sorted({m["dev"] for m in reg_meta() if m["dev"]}, key=str.lower)
+        dv = QComboBox()
+        dv.setEditable(True)
+        dv.addItems(devs)
+        dv.setCurrentText(self.dev or "")
+        st = QLineEdit()
+        st.setPlaceholderText("2061")
+        nm = QLineEdit()
+        nm.setPlaceholderText("(made from the two above; change it if you want another name)")
+        f.addRow("Development", dv)
+        f.addRow("Stand number", st)
+        f.addRow("Name", nm)
+        v.addLayout(f)
+        same = QCheckBox("Start with the client, address and contacts of the register that is open now")
+        same.setChecked(True)
+        v.addWidget(same)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        v.addWidget(bb)
+        if not d.exec():
+            return
+        dev, stand = dv.currentText().strip(), st.text().strip()
+        name = nm.text().strip() or (("%s - Stand %s" % (dev, stand)) if dev and stand else (dev or ("Stand " + stand if stand else "")))
+        if not name:
             return
         self.save_register()
-        self._switch("r%d" % int(time.time() * 1000), name, _empty_register(name))
+        keep = {k: v_ for k, v_ in self.info.items() if k in ("client", "to", "email", "cc", "client_logo", "issued_by")} if same.isChecked() else {}
+        stt = _empty_register(name)
+        stt["info"].update(keep)
+        stt["dev"], stt["stand"] = dev, stand
+        self._switch("r%d" % int(time.time() * 1000), name, stt)
 
     def reg_rename(self):
         name, ok = QInputDialog.getText(self, "Rename register", "New name:", text=self.rname)
@@ -1304,6 +1481,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         self.groups = [dict(name=g.get("name", "Group"), rows=[dict(r, revs=[tuple(x) for x in (r.get("revs") or []) if isinstance(x, (list, tuple))]) for r in g.get("rows", [])]) for g in d.get("groups", []) if isinstance(g, dict)]
         if not self.groups:
             self.groups = [{"name": "Main house", "rows": []}]
+        self.dev, self.stand = str(d.get("dev") or ""), str(d.get("stand") or "")
         self.info.clear()
         self.info.update(self._info0)
         self.info.update({k: str(v) for k, v in (d.get("info") or {}).items() if k in self.info})
