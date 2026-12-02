@@ -2099,6 +2099,34 @@ def mail_b64(d):
     return _b64.urlsafe_b64decode(d + "=" * (-len(d) % 4))
 
 
+def mail_strip_active(html):
+    """Take script, iframe, object, embed and link tags out of an email. One pass, no backtracking: the old pattern re-read the rest of the email for
+    every unclosed <link> tag, so a big newsletter froze the whole program for many seconds when it was opened."""
+    html = html or ""
+    low = html.lower()
+    out, i = [], 0
+    pat = re.compile(r"<(script|iframe|object|embed)\b", re.I)
+    while True:
+        m = pat.search(html, i)
+        if not m:
+            out.append(html[i:])
+            break
+        out.append(html[i:m.start()])
+        e = low.find(">", m.end())
+        if e < 0:
+            break
+        if html[e - 1] == "/":                                   # <embed ... />: only that tag
+            i = e + 1
+            continue
+        close = low.find("</" + m.group(1).lower(), e)
+        if close < 0:
+            i = e + 1                                            # never closed: only the opening tag goes
+            continue
+        e2 = low.find(">", close)
+        i = (e2 + 1) if e2 >= 0 else len(html)
+    return re.sub(r"(?is)<link\b[^>]*>", "", "".join(out))
+
+
 def mail_header(msg, name):
     for h in (msg.get("payload") or {}).get("headers", []) or []:
         if str(h.get("name", "")).lower() == name.lower():
@@ -9044,8 +9072,10 @@ class MailPage(_QW):
                         body = "<p style='color:#8a9099'>(no new text)</p>"
             page_bg = None
             if body:
-                body = re.sub(r"(?is)<(script|iframe|object|embed|link)\b.*?(</\1>|/>)", "", body)
-                body = re.sub(r"(?is)<script.*?>.*?</script>", "", body)
+                body = mail_strip_active(body)
+                if len(body) > 900000:                       # a huge email makes the page layout take many seconds and the whole program wait: shown as plain text instead
+                    body = "<p style='color:#8a9099'>(This email is very large, so it is shown as plain text.)</p><pre style='font-family:Arial;white-space:pre-wrap'>%s</pre>" % _html.escape(
+                        (plain or re.sub(r"(?is)<style.*?</style>|<[^>]+>", " ", body[:3000000]))[:150000])
             else:
                 body = "<pre style='font-family:Arial;white-space:pre-wrap'>%s</pre>" % _html.escape(plain or m.get("snippet", ""))
             # designed emails stay on a soft light page (as the sender made them); simple ones wear the program's dark look
@@ -9576,7 +9606,7 @@ class MailPage(_QW):
         subj2 = subj if re.match(r"(?i)\s*(re|fwd?):", subj) else pre + subj
         when = mail_date_text(m.get("internalDate", 0))
         quote = html or "<pre style='font-family:Arial;white-space:pre-wrap'>%s</pre>" % _html.escape(plain or "")
-        quote = re.sub(r"(?is)<(script|iframe|object|embed|link)\b.*?(</\1>|/>)", "", quote)
+        quote = mail_strip_active(quote)
         if kind == "forward":
             hd_ = [("From", mail_header(m, "From")), ("Date", mail_header(m, "Date")), ("Subject", subj), ("To", mail_header(m, "To"))]
             for k_ in ("Cc", "Bcc"):

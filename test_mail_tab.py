@@ -858,3 +858,9 @@ _b = [c for c in _calls40 if c[1] == "messages/batchModify"][0][2]
 assert _b["ids"] == ["m1", "m2"] and _b["removeLabelIds"] == ["UNREAD"], _b
 mo.gmail_call = _prev40
 print("ok40")
+
+# an email full of unclosed <link> tags no longer freezes the page (the old pattern took seconds)
+_bd = "<html><head>" + "<link rel=stylesheet href=a.css>" * 1500 + "</head><body>" + "<p>text text text</p>" * 20000 + "</body></html>"
+_t0 = time.time(); _r = U.mail_strip_active(_bd); assert time.time() - _t0 < 0.5 and "<link" not in _r and _r.count("<p>") == 20000
+assert U.mail_strip_active("a<script>x()</script>b<iframe src=x></iframe>c<embed src=y/>d") == "abcd"
+print("ok41")
