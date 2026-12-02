@@ -2700,6 +2700,33 @@ def gh_latest_release(repo, token, timeout=15, base=()):
             raise RuntimeError("GitHub answered %s." % ex.code)
     except Exception as ex:
         raise RuntimeError("Could not reach GitHub: %s" % ex)
+    # GitHub's list of releases can be hours behind (a release is there, its page and files work, but the list does not show it yet), so the versions after the newest one
+    # the list knows are asked for one by one by their tag (stops after three that do not exist)
+    try:
+        vs = [tuple(int(x) for x in re.findall(r"\d+", str(d.get("tag_name", "")))) for d in rels]
+        top = max([v for v in vs if v] + [tuple(base) if base else ()])
+        have = {v for v in vs if v}
+        if len(top) >= 3:
+            miss, n = 0, top[2]
+            while miss < 3 and n < top[2] + 40:
+                n += 1
+                v = top[:2] + (n,)
+                if v in have:
+                    miss = 0
+                    continue
+                try:
+                    rq = urllib.request.Request(GH_API + "/repos/%s/releases/tags/v%s" % (repo, ".".join(str(x) for x in v)),
+                                                headers={"Accept": "application/vnd.github+json", "User-Agent": "MCP-XA-Energy", **({"Authorization": "Bearer " + token} if token else {})})
+                    with urllib.request.urlopen(rq, timeout=timeout) as r2:
+                        rels.append(json.loads(r2.read().decode("utf-8")))
+                    miss = 0
+                except urllib.error.HTTPError as ex2:
+                    if ex2.code == 404:
+                        miss += 1
+                    else:
+                        break
+    except Exception:
+        pass
     best_full, codes = None, []
     for d in rels:
         if d.get("draft"):

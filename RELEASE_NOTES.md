@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.574
+Current version: 1.86.575
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Updates are found even when GitHub's list is behind (1.86.575).** GitHub's list of releases can be hours behind: a new release is there but the list does not show it, so the program said "You have the latest version". It now also asks for the next versions by their own address, so a new version is found at once. This release is a full installer: install it once, and updates are found from then on.
 - **Drawing register: the drawings list stays inside its frame; new Received column (1.86.574).** The columns now share the width of the frame and are refitted whenever the window changes size, so the headings, the rows and the drop-downs line up and nothing runs out of the register (with all details on, the list scrolls sideways inside its own frame). New *Received* column (also in the short view) for the date the drawing came in: press *Received on...* to set it for the selected (or ticked) drawings, or type it in the cell. It is printed in the register that is sent out and in the CSV export.
 - **Updates: quick updates fit again from the 1.86.572 installer (1.86.573).** Every release since 1.86.566 was built as a full installer because the build still measured against an older one. From the full installer 1.86.572 on, small releases are quick (code only) updates again.
 - **Mail search: the email that holds the stand number gets a red frame (1.86.572).** When you search (for example 2062), the rows that contain that stand number (or all your words) in the subject, the text, the sender or a file name are drawn with a red frame, so you see at once which email it is among the results.
