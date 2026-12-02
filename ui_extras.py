@@ -8411,9 +8411,9 @@ class MailPage(_QW):
                 params["labelIds"] = [label]
             if label == "INBOX":
                 cat = max(0, min(cat, len(MAIL_CATEGORIES) - 1))
-                if cat == 0:                                   # Primary is everything that is not in another tab: mail you send to yourself has no tab label and would be lost
-                    params["labelIds"] = ["INBOX"]
-                    q = "-category:promotions -category:social -category:updates -category:forums"
+                if cat == 0:                                   # Primary: the conversations Gmail itself puts in Primary (a conversation with one older Updates message in it still belongs here when a new reply is Primary);
+                    params["labelIds"] = ["INBOX"] if self.S.get("imap_host") else ["INBOX", "CATEGORY_PERSONAL"]
+                    q = "-category:promotions -category:social -category:updates -category:forums" if self.S.get("imap_host") else ""    # mail you send to yourself (no tab label) is added below
                 else:
                     params["labelIds"] = ["INBOX", MAIL_CATEGORIES[cat][0]]
         if q:
@@ -8423,9 +8423,21 @@ class MailPage(_QW):
         j = self.mo.gmail_call(self.S, "GET", "threads", params)
         if ids_only:                                                    # only the page's address: used to jump to page 5 without loading pages 2-4
             return [], j.get("nextPageToken", "")
-        ids = [t["id"] for t in j.get("threads", []) or []]
-        snips = {t["id"]: t.get("snippet", "") for t in j.get("threads", []) or []}
-        hids = {t["id"]: t.get("historyId", "") for t in j.get("threads", []) or []}
+        thl = list(j.get("threads", []) or [])
+        extra_ids = set()
+        if label == "INBOX" and not query and cat == 0 and not tok and not self.S.get("imap_host"):
+            try:                                                        # Inbox mail with no tab label at all (sent to yourself...) is Primary too
+                j2 = self.mo.gmail_call(self.S, "GET", "threads", {"maxResults": MAIL_PAGE, "labelIds": ["INBOX"], "q": "-category:promotions -category:social -category:updates -category:forums -category:personal"})
+                have_ = {t["id"] for t in thl}
+                for t in j2.get("threads", []) or []:
+                    if t["id"] not in have_:
+                        thl.append(t)
+                        extra_ids.add(t["id"])
+            except Exception:
+                pass
+        ids = [t["id"] for t in thl]
+        snips = {t["id"]: t.get("snippet", "") for t in thl}
+        hids = {t["id"]: t.get("historyId", "") for t in thl}
         cache = self.__dict__.setdefault("_tcache", {})
         out = [None] * len(ids)
         import threading as _thr
@@ -8473,6 +8485,15 @@ class MailPage(_QW):
             w.start()
         for w in ws:
             w.join()
+        if extra_ids:                                                   # the extra ones are put in date order among the rest
+            def _last(th):
+                try:
+                    return max(int(m.get("internalDate") or 0) for m in (th or {}).get("messages", []))
+                except Exception:
+                    return 0
+            keep = [t for t in out if t]
+            keep.sort(key=_last, reverse=True)
+            out = keep[:MAIL_PAGE + len(extra_ids)]
         try:
             self._gm_attach_names(out, params, q)
         except Exception:

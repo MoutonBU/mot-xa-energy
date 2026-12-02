@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.554
+Current version: 1.86.555
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Fix: a reply to a conversation you filed in a label now shows in the Inbox (Gmail) (1.86.555).** The Primary list used a search that threw out a whole conversation when ONE older message in it was in another Gmail tab (for example a company mailing with a disclaimer in Updates), so new replies to it stayed hidden in the label although Gmail itself showed them in the Inbox. Primary now uses Gmail's own Primary label, with mail that has no tab (sent to yourself) added in date order.
 - **Right-click: Move back to the Inbox (1.86.554).** Right-click an email in any label, Trash or Spam and choose *Move back to the Inbox* (one click; before it was only hidden inside Move to...). The email leaves the label view at once.
 - **Order watching: subject words now belong to a company or an area (1.86.553).** The *Watch my Gmail inbox for orders* window no longer has the global *Extra subject words* box or the *anyone whose SUBJECT...* option. By default only mail from your companies' addresses (and the addresses you list) is looked at. If a company or an area has *email words* (right-click > Edit), mail whose subject has those words is looked at too, for that company or area.
 - **Full installer with everything from 1.86.550 and 1.86.551 (1.86.552).** Same program as 1.86.551 (PDF reader with note tools in the mail, update fixes, signature picture fix), packed as a complete installer so the quick updates fit from here on.
