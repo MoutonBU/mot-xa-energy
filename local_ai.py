@@ -17,6 +17,9 @@ MODELS = {
     "strong": ("Gemma 4 26B (strong, 14.6 GB, needs 24 GB RAM, still quick)", "ggml-org/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-Q4_0.gguf", 14618145824),
     "max": ("Gemma 4 31B (strongest, 18 GB, needs 32 GB RAM or a big graphics card)", "ggml-org/gemma-4-31B-it-GGUF", "gemma-4-31B-it-Q4_0.gguf", 17992313088),
     "ultra": ("Gemma 4 26B high quality (26.9 GB, needs 48 GB RAM)", "ggml-org/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-Q8_0.gguf", 26859860992),
+    "qwen8": ("Qwen 3 8B (5 GB, needs 8 GB RAM)", "unsloth/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf", 5027784512),
+    "qwen14": ("Qwen 3 14B (9 GB, needs 16 GB RAM)", "unsloth/Qwen3-14B-GGUF", "Qwen3-14B-Q4_K_M.gguf", 9001753984),
+    "qwen30": ("Qwen 3 30B-A3B (18.6 GB, needs 32 GB RAM)", "unsloth/Qwen3-30B-A3B-GGUF", "Qwen3-30B-A3B-Q4_K_M.gguf", 18556686912),
 }
 GPU_MODE = "auto"                # "auto" = use the graphics card when its engine is installed and the card is found; "off" = processor only
 _gpu = {"bad": False, "info": "unset"}
@@ -113,7 +116,7 @@ def gpu_info(refresh=False):
     return info
 
 
-RAM_NEED = {"light": 4, "good": 8, "strong": 24, "max": 32, "ultra": 48}      # GB of memory for running a model on the processor
+RAM_NEED = {"light": 4, "good": 8, "strong": 24, "max": 32, "ultra": 48, "qwen8": 8, "qwen14": 16, "qwen30": 32}      # GB of memory for running a model on the processor
 
 
 def gpu_guess():

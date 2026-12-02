@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.543
+Current version: 1.86.544
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Models window: compact and clearer, plus Qwen models (1.86.544).** Menu > Models now shows one short row per model with a plain-words description, whether it is ready or in use, and whether it runs fast on your graphics card; the list scrolls instead of filling the screen. New downloads: Qwen 3 8B, 14B and 30B (Alibaba), good at neat, structured answers such as detail notes. Press *Download*, then *Use*.
 - **New (work in progress): Research and draw a detail with the offline AI (1.86.543).** In the Detail tool, open *Draw a detail from words*, type for example *280 cavity wall with 60 mm insulation to South African standards* and press *Research and draw (offline AI)*. No Claude key or credit is used: the program searches the internet and your library, the offline AI (Gemma) reads what it found and writes the notes, and the detail is drawn with the notes and the sources listed. First version: cavity walls only (other details to follow). Sizes not in your words (footing, wall height) are examples; check every size and note before issuing.
 - **Fix: long email conversations broke (1.86.543).** Old emails quoted inside a reply by Outlook (the *From / Sent / To / Subject* block, *Original Message* lines) are now folded behind *Show quoted text* like Gmail does, so conversations stay short and the signatures stop piling up. The message height is also recalculated when pictures finish loading, which cut off big pictures at the bottom of a message.
 - **Fix: a reply no longer shows as a second email (1.86.542).** In a non-Gmail account (IMAP), your reply used to appear as its own row in the Inbox next to the email you answered. Emails are now joined into one conversation the way Gmail does it (through their Message-ID / References headers): the original and all replies, including what you sent, show as ONE row, and opening it shows every message in date order, so you can keep replying inside that conversation. Moving, trashing or marking the row applies to the whole conversation.
