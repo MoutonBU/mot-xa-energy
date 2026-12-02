@@ -148,6 +148,34 @@ def ask_local(question, history, notes_text, on_token, destinations=""):
     return LA.chat_stream(sysm, ask, on_token, max_tokens=500, temperature=0.2).strip()
 
 
+def web_query(question, history=None):
+    """Gemma decides whether the internet is needed for this question: returns the search words, or '' when it can answer without. (A tiny tool call.)"""
+    import local_ai as LA
+    sysm = ("You decide if a question needs a web search. Reply with exactly one line: either NO, or SEARCH: followed by good search words (4 to 10 words, in English, "
+            "spell out acronyms, add 'South Africa' for rules, laws, prices or products). Questions about current facts, regulations, prices, products, standards, "
+            "news, people or places need SEARCH. Questions about how to use the MCP Practice Suite, or about writing or translating, are NO.")
+    out = LA.chat(sysm, question, max_tokens=40, temperature=0.0).strip()
+    m = re.search(r"(?i)SEARCH\s*:\s*(.+)", out)
+    return m.group(1).strip().strip('"')[:120] if m else ""
+
+
+def ask_docs(question, history, library_text, web_pages, on_token):
+    """Answer from the user's own library pieces and/or web pages, with the sources named. Returns the full text."""
+    import local_ai as LA
+    parts = []
+    if library_text:
+        parts.append("YOUR LIBRARY (the user's own documents):\n" + library_text)
+    for i, p in enumerate(web_pages or [], 1):
+        parts.append("WEB PAGE %d: %s (%s)\n%s" % (i, p["title"], p["url"], p["text"][:2600]))
+    sysm = ("You answer questions for a South African architecture practice. Use ONLY the extracts below. Quote numbers, clause numbers and limits exactly as they appear. "
+            "Name where each fact comes from: for the library write [document name, page N]; for the web give the page title. If the extracts do not contain the answer, say so plainly "
+            "and do not guess. Keep it short and practical. If the user writes Afrikaans, answer in Afrikaans. Rules and numbers must be checked against the official document "
+            "before a submission: say so in one short sentence when you give a regulation figure.\n\n" + "\n\n".join(parts)[:11000])
+    chat = "".join("%s: %s\n" % ("User" if r == "user" else "Assistant", t[:600]) for r, t in (history or [])[-4:])
+    ask = (("Earlier in this chat:\n" + chat + "\n") if chat else "") + "Question: " + question
+    return LA.chat_stream(sysm, ask, on_token, max_tokens=700, temperature=0.2).strip()
+
+
 def run_offline(mode, text):
     """(text, note) without the internet: stock phrases out for 'human'; standard email wording for the translations."""
     import help_write as HW

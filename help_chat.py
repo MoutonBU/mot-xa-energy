@@ -33,6 +33,7 @@ def _icon(name, color, size):
 
 class _Bridge(QObject):
     got = Signal(object, str, bool)
+    fallback = Signal(object, str)                     # the library and the web had nothing: answer from the help notes instead
     part = Signal(object, str)                         # the answer so far, while the offline Gemma is still writing it
 
 
@@ -109,6 +110,7 @@ class HelpPanel(QFrame):
         self.hist = []
         self.br = _Bridge()
         self.br.got.connect(self._reply)
+        self.br.fallback.connect(self._fallback)
         self.br.part.connect(lambda lbl, t: (lbl.setText(re.sub(r"\[\[go:.*", "", t).strip() or "..."), self.sa.verticalScrollBar().setValue(0)))
         self.busy = None
         self._mode_look()
@@ -448,6 +450,14 @@ class HelpPanel(QFrame):
                 self.br.got.emit(a, ("I could not reach the AI (%s).%s" % (e, ("\n\nFrom the built-in notes:\n" + fb) if fb else "")), False)
         threading.Thread(target=work, daemon=True).start()
 
+    def _fallback(self, a, q):
+        if self.busy is a:
+            self.busy = None
+        if self.hist and self.hist[-1][0] == "user":
+            self.hist = self.hist[:-1]
+        self.busy = None
+        self._ask_gemma_notes(q, a)
+
     def _notes_for(self, q):
         """The notes that match the question, as plain text for the offline Gemma (it has a small window, so only the best ones go in)."""
         parts = []
@@ -460,8 +470,92 @@ class HelpPanel(QFrame):
             parts.append("BUTTONS AND MENUS ON SCREEN:\n" + "\n".join("- %s > %s" % (w, l) for _s, w, l in wi))
         return "\n".join(parts) or help_topics.overview()[:3000]
 
+    _LIBQ = re.compile(r"^\s*(?:library|bibliotheek|my documents?)\s*[:\-]\s*(.+)$", re.I | re.S)
+    _WEBQ = re.compile(r"^\s*(?:search(?: the (?:web|internet))?|google|look up|soek(?: op die internet)?)\s*[:\-]\s*(.+)$", re.I | re.S)
+    _USAGE = re.compile(r"\b(how (?:do|can|to|should) (?:i|we|you)|where (?:do|can|is|are)|which (?:button|tab|menu)|button|tab|menu|click|take me|show me where|open the|in the program|"
+                        r"in the suite|hoe (?:doen|kan|werk)|waar)\b", re.I)
+    _RULEQ = re.compile(r"\b(sans|nbr|by-?law|zoning|regulation|clause|section|requirement|requires?|allowed|permitted|minimum|maximum|coverage|building line|setback|"
+                        r"fire|escape|glazing|climatic|xa\b|10400|council|scheme|standard|spec(?:ification)?|wet\s?fabric)\b", re.I)
+
+    def _lib_dir(self):
+        return _mod().SETTINGS.get("library_dir") or __import__("library").default_dir()
+
+    def _ask_docs_path(self, q, a, force_lib=False, force_web=False):
+        """Library first, then the internet (when switched on): the answer is written by Gemma from the pieces found, with the sources named."""
+        import library as LIB
+        import websearch as WS
+        M = _mod()
+        web_on = bool(M.SETTINGS.get("ai_web"))
+        self.busy = a
+        hist = list(self.hist[-4:])
+        self.hist += [("user", q)]
+        folder = self._lib_dir()
+
+        def work():
+            try:
+                acc = []
+
+                def tok(t):
+                    acc.append(t)
+                    self.br.part.emit(a, "".join(acc))
+                lib_txt, srcs, pages = "", [], []
+                if not force_web and LIB.files(folder):
+                    self.br.part.emit(a, "Searching your library...")
+                    try:
+                        LIB.index(folder)                                  # new or changed files only; quick when nothing changed
+                    except Exception:
+                        pass
+                    lib_txt, srcs = LIB.context(folder, q)
+                if not lib_txt and (web_on or force_web):
+                    wq = q if force_web else ai_helper.web_query(q)
+                    if force_web and len(wq.split()) > 12:
+                        wq = ai_helper.web_query(q) or wq
+                    if wq:
+                        self.br.part.emit(a, "Searching the internet for: %s ..." % wq)
+                        pages = WS.gather(wq)
+                        srcs = [p["url"] for p in pages]
+                if not lib_txt and not pages:
+                    return False
+                self.br.part.emit(a, "Gemma is reading %s..." % ("your documents" if lib_txt else "the web pages"))
+                txt = ai_helper.ask_docs(q, hist, lib_txt, pages, tok)
+                if srcs:
+                    txt += "\n\nSources: " + "; ".join(srcs[:6])
+                self.br.got.emit(a, txt, True)
+                return True
+            except Exception as e:
+                self.br.got.emit(a, "That did not work: %s" % e, False)
+                return True
+        return work
+
     def _ask_gemma(self, q, a):
         """Offline, with Gemma installed: the best notes are handed to Gemma, which writes the answer here, live."""
+        mq = self._LIBQ.match(q)
+        wq_ = self._WEBQ.match(q)
+        M = _mod()
+        usage = bool(self._USAGE.search(q))                      # 'how do I ...', 'where is the button': that is about the program itself
+        import library as _LIB
+        lib_has = bool(_LIB.files(self._lib_dir()))                  # documents in the folder (they are read into the index when first asked)
+        if mq or wq_ or (not usage and (lib_has or M.SETTINGS.get("ai_web"))):
+            qq = (mq or wq_).group(1).strip() if (mq or wq_) else q
+            work = self._ask_docs_path(qq, a, force_lib=bool(mq), force_web=bool(wq_))
+            if mq and not lib_has:
+                a.setText("The library is empty. Add your documents in Models > Library and internet..., then ask again.")
+                self.busy = None
+                self.hist = self.hist[:-1] if self.hist and self.hist[-1][0] == "user" else self.hist
+                return
+            a.setText("...")
+            res = {"ok": None}
+
+            def wrap():
+                res["ok"] = work()
+                if res["ok"] is False:                       # nothing in the library and no web: the normal help notes
+                    self.br.part.emit(a, "...")
+                    self.br.fallback.emit(a, q)
+            threading.Thread(target=wrap, daemon=True).start()
+            return
+        self._ask_gemma_notes(q, a)
+
+    def _ask_gemma_notes(self, q, a):
         self.busy = a
         hist = list(self.hist[-4:])
         self.hist += [("user", q)]

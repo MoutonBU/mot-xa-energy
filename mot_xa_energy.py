@@ -12037,6 +12037,7 @@ class MainWindow(QMainWindow):
         self._models_menu = mb.addMenu("Models")                      # next to File: speech models and the offline AI, with their downloads
         add(self._models_menu, "Speech and offline AI models: download what you need...", self.open_models)
         add(self._models_menu, "Offline AI (Gemma): test it and choose online or offline...", lambda: __import__("local_ai_ui").OfflineAIDialog(self, SETTINGS, save_settings).exec())
+        add(self._models_menu, "Library and internet: your documents and web search for the offline AI...", lambda: __import__("library_ui").LibraryDialog(self, SETTINGS, save_settings).exec())
         add(m, "New project...", lambda: self.project_wizard())
         add(m, "Open project...", self.open_project)
         self.recent_menu = m.addMenu("Recent projects")
