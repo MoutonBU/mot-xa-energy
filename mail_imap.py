@@ -466,7 +466,13 @@ def _criteria(q, label):
             v = t2.strip('"')
             out += (["NOT"] if neg else []) + ["TEXT", v]
         else:
-            out += (["NOT"] if neg else []) + ["TEXT", t2.strip('"')]
+            w_ = t2.strip('"')
+            if not t.startswith('"') and w_.lower() in ("stand", "erf", "plot") and len([x for x in toks if x.lower() not in ("stand", "erf", "plot")]) >= 1:
+                continue                                                     # filler words are left out when something more specific is typed
+            if not t.startswith('"') and w_.lower() in ("extension", "extensions", "ext", "uitbreiding") and not neg:
+                out += ["OR", "TEXT", "ext", "OR", "TEXT", "extension", "TEXT", "uitbreiding"]
+                continue
+            out += (["NOT"] if neg else []) + ["TEXT", w_]
     if label == "STARRED":
         out = ["FLAGGED"] + out
     return out

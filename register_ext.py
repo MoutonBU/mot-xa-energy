@@ -1157,8 +1157,18 @@ class MarkupCanvas(QWidget):
         from PySide6.QtCore import QRectF, QPointF
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self.zoom < 0.7:                                             # shown smaller than it is: a properly averaged small copy (kept), so lines and text stay crisp instead of jagged
+            from PySide6.QtCore import QSize
+            sz = QSize(max(1, int(self.img.width() * self.zoom)), max(1, int(self.img.height() * self.zoom)))
+            ck = getattr(self, "_small", None)
+            if ck is None or ck[0] != (sz.width(), sz.height(), self.img.cacheKey()):
+                ck = ((sz.width(), sz.height(), self.img.cacheKey()), self.img.scaled(sz, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                self._small = ck
+            p.drawImage(0, 0, ck[1])
         p.scale(self.zoom, self.zoom)
-        p.drawImage(0, 0, self.img)
+        if self.zoom >= 0.7:
+            p.drawImage(0, 0, self.img)
         dr = self.drag
         moving = dr is not None and dr.get("kind") == "shape"
         rest = [sh for i, sh in enumerate(self.shapes) if not (moving and i == self.sel)]

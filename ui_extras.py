@@ -2194,6 +2194,29 @@ def mail_img_src(tag):
     return _html.unescape((m.group(1) or m.group(2) or m.group(3) or "").strip()) if m else ""
 
 
+_SQ_DROP = {"stand", "erf", "plot", "the", "for", "of", "and", "van", "die"}
+_SQ_EXT = {"extension", "extensions", "ext", "uitbreiding"}
+
+
+def mail_smart_q(q):
+    """What a person types ('stand 2037 Blue Hills extension') becomes a search that finds the mail: filler words (stand, erf) are left out when something more specific is there,
+    and extension / ext / uitbreiding find each other. Words with a colon (from:, has:) are left exactly as typed."""
+    toks = re.findall(r'(-?\w+:"[^"]*"|-?\w+:\S+|"[^"]*"|\S+)', q or "")
+    plain = [t for t in toks if ":" not in t and not t.startswith('"')]
+    keep_drop = len([t for t in plain if t.lower() not in _SQ_DROP]) >= 1
+    out = []
+    for t in toks:
+        lw = t.lower()
+        if ":" not in t and not t.startswith('"'):
+            if keep_drop and lw in _SQ_DROP:
+                continue
+            if lw in _SQ_EXT:
+                out.append("(extension OR ext OR uitbreiding)")
+                continue
+        out.append(t)
+    return " ".join(out)
+
+
 def mail_sniff(data):
     """What a block of picture bytes really is, in a word (for the message when Qt cannot read it)."""
     h = bytes(data[:16])
@@ -6246,6 +6269,18 @@ class MailPage(_QW):
     _ST_KEYS = ("_topen", "_lcache", "labels", "lcol", "_hid", "_counts_keep", "me", "label", "query", "cat", "rows", "tokens", "_vtok")
 
     def _switch_account(self, addr):
+        _t0 = _time.time()
+        try:
+            return self._switch_account_(addr)
+        finally:
+            dt_ = _time.time() - _t0
+            if dt_ > 0.4:
+                try:
+                    self._diag("Mail: switching account took %.1f s on the screen thread" % dt_)
+                except Exception:
+                    pass
+
+    def _switch_account_(self, addr):
         acc = self._by_addr(addr)
         if acc is None or acc is self._act:
             return
@@ -7765,6 +7800,8 @@ class MailPage(_QW):
                     break
             else:
                 words.append(w_)
+        if any(w_ not in _SQ_DROP for w_ in words):
+            words = [("ext" if w_ in _SQ_EXT else w_) for w_ in words if w_ not in _SQ_DROP]          # same smart words as the full search
         if ops is not None:
             seen, rows = set(), []
             for key_, ent in list(self._lcache.items()):
@@ -8430,7 +8467,7 @@ class MailPage(_QW):
                 else:
                     params["labelIds"] = ["INBOX", MAIL_CATEGORIES[cat][0]]
         if q:
-            params["q"] = q
+            params["q"] = q if (self.S.get("imap_host") or not query) else mail_smart_q(q)
         if tok:
             params["pageToken"] = tok
         j = self.mo.gmail_call(self.S, "GET", "threads", params)
@@ -9779,7 +9816,14 @@ class MailPage(_QW):
                 self.say("Could not start the reply: %s" % ex, True)
         r = PdfReader(data, name, self, on_reply=reply, on_external=lambda d_, n_: self._open_bytes(n_, d_, external=True))
         r.show()
-        self._pdf_windows = [w for w in getattr(self, "_pdf_windows", []) if w.isVisible()] + [r]
+        keep = []
+        for w in getattr(self, "_pdf_windows", []):
+            try:
+                if w.isVisible():
+                    keep.append(w)
+            except RuntimeError:
+                pass                                                  # that window was closed and deleted
+        self._pdf_windows = keep + [r]
 
     def _open_bytes(self, name, data, external=False):
         import tempfile

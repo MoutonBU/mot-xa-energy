@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.557
+Current version: 1.86.558
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **PDF reader: crisp, wheel zoom, error fixed; smarter mail search (1.86.558).** The PDF reader no longer reports *PdfReader already deleted* when opening a second PDF; pages are drawn at a much higher resolution and smoothed when shown smaller, so lines and text stay crisp. The mouse wheel now zooms in and out around the pointer (Shift + wheel scrolls sideways). Mail search understands what you type: *stand 2037 Blue Hills extension* leaves out the filler word *stand* and finds *ext*, *extension* and *uitbreiding* alike (Gmail and other accounts). Switching accounts writes to the diagnostics when it takes longer than expected.
 - **A reply brings a filed conversation back to the Inbox, but only the last 3 days are ever looked at (1.86.557).** A conversation you filed in a label (or archived) comes back to the Inbox, with its labels, when somebody sends NEW mail in it after you filed it. Only conversations with mail in the last 3 days are checked, never the old mailbox (a version before moved far too much). Your own sent reply never takes a conversation out of its label, and anything you filed stays filed until something newer arrives. Replaces the earlier 1.86.556 change.
 - **Fix: a reply to a conversation you filed in a label now shows in the Inbox (Gmail) (1.86.555).** The Primary list used a search that threw out a whole conversation when ONE older message in it was in another Gmail tab (for example a company mailing with a disclaimer in Updates), so new replies to it stayed hidden in the label although Gmail itself showed them in the Inbox. Primary now uses Gmail's own Primary label, with mail that has no tab (sent to yourself) added in date order.
 - **Right-click: Move back to the Inbox (1.86.554).** Right-click an email in any label, Trash or Spam and choose *Move back to the Inbox* (one click; before it was only hidden inside Move to...). The email leaves the label view at once.

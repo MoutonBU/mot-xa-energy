@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap, QShortcu
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
 
-RENDER_LONG = 3200          # the page is drawn up to this many pixels on its long side (zooming in stays sharp on an A1 sheet)
+RENDER_LONG = 5200          # the page is drawn up to this many pixels on its long side (zooming in stays sharp on an A1 sheet)
 THUMB_MAX_PAGES = 80
 
 
@@ -369,10 +369,24 @@ class PdfReader(QDialog):
             vp = self.sa.viewport()
         except RuntimeError:
             return False
-        if o is vp and e.type() == QEvent.Type.Wheel and (e.modifiers() & Qt.KeyboardModifier.ControlModifier):
-            self._zoom(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
-            return True
+        if o is vp and e.type() == QEvent.Type.Wheel and self.cv is not None:
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                return False                                            # Shift + wheel: scroll sideways as usual
+            self._zoom_at(1.15 if e.angleDelta().y() > 0 else 1 / 1.15, e.position())
+            return True                                                 # the wheel zooms in and out, around the pointer
         return super().eventFilter(o, e)
+
+    def _zoom_at(self, f, pos):
+        """Zoom by f keeping the point under the pointer where it is."""
+        cv = self.cv
+        hb, vb = self.sa.horizontalScrollBar(), self.sa.verticalScrollBar()
+        old = cv.zoom
+        px, py = (hb.value() + pos.x()) / old, (vb.value() + pos.y()) / old        # that point in page pixels
+        cv.set_zoom(old * f)
+        nz = cv.zoom
+        hb.setValue(int(px * nz - pos.x()))
+        vb.setValue(int(py * nz - pos.y()))
+        self._zoom_label()
 
     # ---- the marked-up copy
     def has_marks(self):
