@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.550
+Current version: 1.86.551
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Fix: no more "picture could not be read: a web page" in signatures (1.86.551).** A signature logo kept on a web page (for example a Google Drive link) came back as a login page instead of a picture and the email showed an error line. Only real pictures are used now, Google Drive picture links are fetched in their picture form, and when nothing usable comes back the email simply shows no picture.
 - **Our own PDF reader in the mail, with note tools; and update fixes (1.86.550).** A PDF attachment (from a chip, the attachment list or Open) now opens in a reader inside the program: thumbnails, page-by-page reading, zoom (Ctrl + wheel), and note tools: Pen, Marker, Box, Circle, Arrow, Text, Move/resize, Undo. *Save a copy...* writes a PDF with your marks as real annotations (opens fine in any reader), and *Reply with this PDF* starts a reply with the marked-up copy attached. Works for Gmail and other accounts. Update check: a quick update can now fit more than one installer (the notes name each), the check is written to the update log, and if a quick update exists for another installer the message says which full installer to install.
 - **Hover previews for every attachment, on every account (1.86.549).** Hover over an attachment chip in the mail list (Gmail or other accounts) to see a preview: pictures (PNG, JPG...), the first page of a PDF, and now drawings too: a DXF is drawn as a picture, and a DWG too when the free ODA File Converter is installed. Other files show their name. Click a chip to open the file, right-click for Open, Save as... or Open the mail.
 - **Attachment chips on Gmail too, with preview and right-click (1.86.548).** Gmail accounts now show the little file chips under the subject as well. Hover a chip for a moment to see the picture (or the first page of a PDF) next to it; click a chip to open the file without opening the mail; right-click it for *Open*, *Save as...* or *Open the mail*. Also fixed: on other (IMAP) accounts the grey text after a subject could show raw mail code (*This is a multipart message in MIME format...*); it now shows the start of the real message.

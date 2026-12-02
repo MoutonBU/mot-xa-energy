@@ -2440,6 +2440,8 @@ def mail_fix_images(body, doc, inline, remote_ok, maxw=700):
                         _PIXC.clear()
                     _PIXC[hk] = img
             if img.isNull():
+                if src.lower().startswith(("http://", "https://")) or mail_sniff(data).startswith("a web page"):
+                    return ""                                    # a web page where a picture should be (a login page): show nothing, not an error
                 return "<span style='color:#8a9099;font-size:11px'>[picture could not be read: %s, %d KB]</span>" % (_html.escape(mail_sniff(data)), max(1, len(data) // 1024))
             key = "mimg:///%d" % len(seen)
             seen[src] = key
@@ -2828,12 +2830,29 @@ def mail_web_images(html):
     return out
 
 
+def _is_picture(d):
+    h = bytes(d[:16])
+    return h.startswith((b"\x89PNG", b"\xff\xd8", b"GIF8", b"BM")) or (h[:4] == b"RIFF" and h[8:12] == b"WEBP") or h[4:8] == b"ftyp" or bytes(d[:400]).lstrip()[:5].lower() in (b"<svg ", b"<?xml")
+
+
 def _web_picture(url):
+    """A picture from the web for an email (a signature logo kept on a web server). Only real picture bytes are returned: a login or viewer page (Google Drive, Dropbox...) gives nothing,
+    so the email shows no 'picture could not be read' text for it."""
     import urllib.request as _ur
-    req = _ur.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/png,image/jpeg,image/gif,image/*;q=0.5"})
-    with _ur.urlopen(req, timeout=4) as r:
-        d = r.read(1500000)
-    return d if len(d) > 200 else b""
+    tries = [url]
+    m = re.search(r"drive\.google\.com/(?:uc\?[^\s\"']*?id=|file/d/|open\?id=)([\w-]{15,})", url)
+    if m:
+        tries = ["https://drive.google.com/thumbnail?id=%s&sz=w1000" % m.group(1), "https://lh3.googleusercontent.com/d/%s=w1000" % m.group(1)] + tries
+    for u in tries:
+        try:
+            req = _ur.Request(u, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/png,image/jpeg,image/gif,image/*;q=0.5"})
+            with _ur.urlopen(req, timeout=4) as r:
+                d = r.read(1500000)
+            if len(d) > 200 and _is_picture(d):
+                return d
+        except Exception:
+            continue
+    return b""
 
 
 def mail_date_text(ms, now=None):
