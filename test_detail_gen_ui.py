@@ -28,3 +28,20 @@ import glob
 for _f in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs", "generated_Sample_*")):
     os.remove(_f)
 print("ok detail gen ui")
+
+# research and draw (offline AI, work in progress): a pretend Gemma, no internet
+import detail_research as dr
+dr.research = lambda *a, **k: ("EXTRACT", ["http://example.org/x"])
+_fake = lambda s, u, max_tokens=0, temperature=0: '{"notes": {"brick": "280 mm cavity wall: 110 brick, 60 mm insulation full fill, 110 inner leaf, ties 600 c/c."}, "assumptions": []}'
+_spec, _pr = dr.generate("create a 280 cavity wall with 60 mil insulation to South African standards", None, None, _fake)
+gp._drawn((_spec, _pr), "280 cavity wall", True); app.processEvents()
+ed = json.loads(Path(gp.win.edits_path()).read_text(encoding="utf-8"))
+assert any("insulation" in str(v).lower() for v in ed["specs"].values()), ed["specs"]
+assert gp.b_res.isEnabled()
+try:
+    dr.generate("a roof truss", None, None, _fake); raise SystemExit("should refuse")
+except gen.GenError:
+    pass
+for _f in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs", "generated_Cavity_wall*")):
+    os.remove(_f)
+print("ok detail research")

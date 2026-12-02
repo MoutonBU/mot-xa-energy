@@ -2826,6 +2826,10 @@ _QUOTE_STARTS = (
     re.compile(r"(?is)<div[^>]+class=[\"'][^\"']*gmail_(?:quote|attr)"),
     re.compile(r"(?is)<div[^>]+id=[\"'](?:appendonsend|divRplyFwdMsg)"),
     re.compile(r"(?is)<blockquote\b"),
+    re.compile(r"(?is)<div[^>]+border-top\s*:\s*solid\s*#?\w+\s+1(?:\.0)?pt"),                      # Outlook: the line above 'From: ... Sent: ...'
+    re.compile(r"(?is)<hr\b[^>]*>\s*(?:<[^>]+>\s*){0,6}(?:<b>|<strong>)\s*(?:From|Van)\s*:"),
+    re.compile(r"(?is)(?:<b>|<strong>)\s*(?:From|Van)\s*:\s*(?:</b>|</strong>).{0,500}?(?:<b>|<strong>)\s*(?:Sent|Date|Gestuur|Datum)\s*:"),
+    re.compile(r"(?is)-{3,}\s*(?:Original Message|Oorspronklike (?:boodskap|e-pos))\s*-{3,}"),
 )
 
 
@@ -2841,6 +2845,11 @@ def mail_split_quote(html):
             cut = m.start()
     if cut is None:
         return html, ""
+    pre = html[max(0, cut - 300):cut]
+    if re.match(r"(?is)(?:<b>|<strong>)\s*(?:From|Van)\s*:", html[cut:cut + 40]):
+        st = [x.start() for x in re.finditer(r"(?is)<(?:p|div|hr|table)\b", pre)]
+        if st:
+            cut = cut - len(pre) + st[-1]                        # the paragraph the 'From:' line stands in goes with the quote
     before = html[max(0, cut - 400):cut]
     w = list(re.finditer(r"(?is)(?:On|Op)\s[^<>]{0,140}?(?:wrote|skryf|het geskryf|schreef)\s*:", before))
     if w:
@@ -3618,7 +3627,7 @@ class _AutoBrowser(_QTB):
         self.setOpenExternalLinks(True)
         self.setMinimumWidth(0)
         self.setSizePolicy(_QSP.Policy.Ignored, _QSP.Policy.Fixed)
-        self.document().documentLayout().documentSizeChanged.connect(lambda *_: self._fit())
+        self.document().documentLayout().documentSizeChanged.connect(lambda *_: self._fit(True))
 
     def sizeHint(self):
         return _QSize(300, 40)
@@ -3695,12 +3704,12 @@ class _AutoBrowser(_QTB):
     def minimumSizeHint(self):
         return _QSize(0, 20)
 
-    def _fit(self):
+    def _fit(self, force=False):
         if self.__dict__.get("_fitting"):
             return                                       # setting the height resizes the view, which asked for another fit: one pass is enough
         w = max(200, self.viewport().width())
         doc = self.document()
-        if w == self.__dict__.get("_fw") and self.__dict__.get("_fh") is not None and doc.revision() == self.__dict__.get("_frev"):
+        if not force and w == self.__dict__.get("_fw") and self.__dict__.get("_fh") is not None and doc.revision() == self.__dict__.get("_frev"):
             return                                       # same width, same text: the height is already right (laying out a big table again is the slow part)
         self._fitting = True
         try:

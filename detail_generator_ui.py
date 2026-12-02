@@ -20,6 +20,7 @@ HINT = ("Say what you want, with sizes if you have them. For example:\n"
 class _Job(QThread):
     done = Signal(object)
     fail = Signal(str)
+    prog = Signal(str)
 
     def __init__(self, fn):
         super().__init__()
@@ -104,12 +105,15 @@ class GeneratorPage(QWidget):
         self.b_go.setToolTip("Draws the detail and writes its notes as well.")
         self.b_plain = QPushButton("Draw detail only")
         self.b_plain.setToolTip("Draws just the detail, without notes. Click a part afterwards to choose what to note, or press 'Add the notes' / 'Auto note everything'.")
+        self.b_res = QPushButton("Research and draw (offline AI) - work in progress")
+        self.b_res.setToolTip("No Claude key needed. The program searches the internet and your library, the offline AI (Gemma) reads what it found and writes the notes, and the detail is drawn. "
+                              "First version: cavity walls. Check every size and note before issuing.")
         self.b_notes = QPushButton("Add the notes")
         self.b_notes.setToolTip("Puts the notes that were written for this detail onto the drawing you have now.")
         self.b_notes.setEnabled(False)
         self.b_sample = QPushButton("Show a sample")
         self.b_sample.setToolTip("A cavity wall on a strip footing, drawn without the internet or a key.")
-        for b in (self.b_dict, self.b_go, self.b_plain, self.b_notes, self.b_sample):
+        for b in (self.b_dict, self.b_go, self.b_plain, self.b_res, self.b_notes, self.b_sample):
             row.addWidget(b)
         rl.addLayout(row)
         row2 = FlowLayout(None, 8, 6)                       # the designer's own details: saved ones teach the generator their style
@@ -144,6 +148,7 @@ class GeneratorPage(QWidget):
         self.b_dict.clicked.connect(self.dictate)
         self.b_go.clicked.connect(lambda: self.draw(True))
         self.b_plain.clicked.connect(lambda: self.draw(False))
+        self.b_res.clicked.connect(self.research_draw)
         self.b_notes.clicked.connect(self.add_notes)
         self.b_sample.clicked.connect(self.sample)
         self.b_save.clicked.connect(self.save_mine)
@@ -222,6 +227,36 @@ class GeneratorPage(QWidget):
         self._job.done.connect(lambda res, t=txt, n=notes: self._drawn(res, t, n))
         self._job.fail.connect(self._failed)
         self._job.start()
+
+    def research_draw(self):
+        """Work in progress: the internet + your library + the offline AI (Gemma), no Claude key."""
+        txt = self.box.toPlainText().strip()
+        if not txt:
+            self.say("Type or dictate what you want drawn first, for example: 280 cavity wall with 60 mm insulation to South African standards.")
+            return
+        import detail_research as dr
+        try:
+            import local_ai
+            if not local_ai.installed():
+                QMessageBox.information(self, "Research and draw", "This needs the offline AI (Gemma). Set it up under Models > Offline AI, then try again.")
+                return
+        except Exception:
+            pass
+        folder = ""
+        try:
+            m = gen._main()
+            folder = (m.SETTINGS.get("library_dir") if m else "") or __import__("library").default_dir()
+        except Exception:
+            pass
+        for b in (self.b_go, self.b_plain, self.b_res):
+            b.setEnabled(False)
+        self.say("Researching... (this takes a minute or two the first time)")
+        job = _Job(lambda: dr.generate(txt, folder, lambda t: job.prog.emit(t)))
+        job.prog.connect(self.say)
+        job.done.connect(lambda res, t=txt: (self.b_res.setEnabled(True), self._drawn(res, t, True)))
+        job.fail.connect(lambda msg: (self.b_res.setEnabled(True), self._failed(msg)))
+        self._job = job
+        job.start()
 
     def sample(self):
         self._drawn(gen.clean_spec(gen.SAMPLE_SPEC), "", True)

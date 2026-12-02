@@ -864,3 +864,11 @@ _bd = "<html><head>" + "<link rel=stylesheet href=a.css>" * 1500 + "</head><body
 _t0 = time.time(); _r = U.mail_strip_active(_bd); assert time.time() - _t0 < 0.5 and "<link" not in _r and _r.count("<p>") == 20000
 assert U.mail_strip_active("a<script>x()</script>b<iframe src=x></iframe>c<embed src=y/>d") == "abcd"
 print("ok41")
+
+# ok42: Outlook style quoted history is folded away; a message that only says 'From:' in a sentence is not cut
+import ui_extras as _u
+_h = '<p>New</p><div style="border:none;border-top:solid #E1E1E1 1.0pt"><p><b>From:</b> A<br><b>Sent:</b> x<br><b>Subject:</b> s</p></div><p>old text</p>'
+_a, _b = _u.mail_split_quote(_h)
+assert _a == "<p>New</p>" and "old text" in _b, (_a, _b)
+assert _u.mail_split_quote("<p>Mail from: Bob, sent: today</p>")[1] == ""
+print("ok42")
