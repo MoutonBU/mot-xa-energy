@@ -25,8 +25,10 @@ def _btn(text, tip, fn, checkable=False, bold=False, italic=False, underline=Fal
     f.setItalic(italic)
     f.setUnderline(underline)
     f.setStrikeOut(strike)
+    if f.pointSizeF() > 0:
+        f.setPointSizeF(f.pointSizeF() + 3)                  # larger, easier to see and hit
     b.setFont(f)
-    b.setMinimumWidth(30)
+    b.setMinimumSize(38, 36)
     b.clicked.connect(lambda *_: fn())
     return b
 
@@ -37,16 +39,18 @@ class FormatBar(QWidget):
         self.ed = editor
         h = QHBoxLayout(self)
         h.setContentsMargins(4, 2, 4, 2)
-        h.setSpacing(2)
+        h.setSpacing(3)
         self.font_box = QFontComboBox()
         self.font_box.setMaximumWidth(150)
         self.font_box.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.font_box.setToolTip("Font")
+        self.font_box.setMinimumHeight(36)
         self.font_box.textActivated.connect(self._font)
         h.addWidget(self.font_box)
         self.size_box = QComboBox()
         self.size_box.addItems(SIZES)
         self.size_box.setToolTip("Text size")
+        self.size_box.setMinimumHeight(36)
         self.size_box.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.size_box.textActivated.connect(self._size)
         h.addWidget(self.size_box)

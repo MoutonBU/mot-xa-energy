@@ -4250,7 +4250,7 @@ class MailCompose(_QD):
         _tl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         _xb = _QPB("\u00d7")
         _xb.setFixedSize(30, 26)
-        _xb.setStyleSheet("QPushButton{font-size:18px;font-weight:700;border-radius:8px;}")
+        _xb.setStyleSheet("QPushButton{font-size:18px;font-weight:700;border-radius:8px;color:%s;background:transparent;border:none;}QPushButton:hover{background:%s;}" % (_tx, _bd))   # the colour is set: in light mode the x was drawn in the button colour and vanished
         _xb.setFlat(True)
         _xb.setToolTip("Close (Esc)")
         _xb.clicked.connect(self.reject)
