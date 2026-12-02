@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.533
+Current version: 1.86.534
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Email backup and restore (1.86.534).** Mail > Settings > *Back up and restore email (all accounts)...* saves every email of every account (Gmail and the other accounts) as normal .eml files in a folder you choose, together with the labels, folders, colours, read and starred marks and, for the non-Gmail accounts, the labels you gave them. The first backup is slow for a big mailbox (it runs in the background and you can keep working); the next ones only add what is new. *Restore* puts everything back into the account, with the labels and folders recreated, and skips emails that are still there so nothing is doubled. It can be stopped and carried on later. *Back up by itself: every day / every week* runs while the program is open. Tip: choose a folder on another drive or a synced cloud folder.
 - **Fix: false 'did not close properly' question (1.86.533).** When Windows shut down, restarted or logged off while the program was open, the next start wrongly asked to save a bug report. The program now notes that Windows ended the session, so the question only comes when the program really crashed or froze.
 - **The help chatbot uses the offline Gemma (1.86.532).** When Gemma is set up (Menu > Models) and the guide is on Offline, your question goes to Gemma together with the best-matching notes, the release notes and the buttons on screen. Gemma writes the answer live, in English or Afrikaans, and can take you to a tool ('take me to ...') as before. 'Translate to Afrikaans: ...' and 'less AI: ...' typed in the guide are also done by Gemma. If Gemma is not set up, or fails, the guide answers from the built-in notes as before. The offline AI's working memory was doubled (8192) so longer notes fit.
 - **Faster downloads (1.86.531).** The models are fetched through 32 connections as before, but the program now looks up the real download address once instead of for every part (each part used to cost an extra round trip), takes bigger parts, reads bigger blocks, and shows the true current speed (the last few seconds) instead of an average since the start.

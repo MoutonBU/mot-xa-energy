@@ -6317,6 +6317,7 @@ class MailPage(_QW):
         ar.toggled.connect(lambda on: (self.G.__setitem__("mail_auto_read", bool(on)), self.get_M().save_settings()))
         m.addAction("Put recent unfiled conversations with replies back in the Inbox", lambda: self._repair_inbox())
         m.addAction("Move conversations older than 3 months out of the Inbox (keeps labels, deletes nothing)", lambda: self._unfile_old())
+        m.addAction("Back up and restore email (all accounts)...", lambda: __import__("mail_backup_ui").open_dialog(self))
         m.addAction("Automatic sorting (rules)...", self._rules_dialog)
         m.addAction("New project label (sort emails by project words)...", self._project_dialog)
         n_ = len(self.G.get("mail_scheduled") or [])

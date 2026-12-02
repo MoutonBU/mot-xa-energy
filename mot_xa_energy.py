@@ -10132,6 +10132,14 @@ class MainWindow(QMainWindow):
             import ui_extras as ux_mail
             self.mail_page = ux_mail.MailPage(self, SETTINGS, light, lambda: sys.modules[type(self).__module__])
             self.main_tabs.addTab(self.mail_page, "Mail")
+            try:                                                 # the automatic email backup: checked 4 minutes after the start, then every 3 hours
+                import mail_backup_ui as _mbu
+                self._mbu_timer = QTimer(self)
+                self._mbu_timer.timeout.connect(lambda: _mbu.auto_check(self.mail_page) if self.mail_page is not None else None)
+                self._mbu_timer.start(3 * 3600 * 1000)
+                QTimer.singleShot(240000, lambda: _mbu.auto_check(self.mail_page) if self.mail_page is not None else None)
+            except Exception:
+                pass
         except Exception as e_:
             print("tool not started: mail", e_)
             self.mail_page = None
