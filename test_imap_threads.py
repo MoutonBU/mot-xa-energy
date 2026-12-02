@@ -72,3 +72,16 @@ f3 = mi.call(S3, "GET", "threads/" + l3[0]["id"], {"format": "full"})
 print("msgs3:", [mi._hv(x, "date")[-14:] for x in f3["messages"]])
 assert len(f3["messages"]) == 3, len(f3["messages"])
 print("ok imap threads without ids")
+
+# a chip's file can be fetched on a non-Gmail account (hover preview / open): name -> message -> bytes
+full2 = mi.call(S2, "GET", "threads/" + lst2["threads"][0]["id"], {"format": "full"})
+got = {}
+for m_ in full2["messages"]:
+    for a in ux.mail_parts(m_.get("payload"))[2]:
+        if a.get("name") and (a.get("id") or a.get("data")):
+            got[a["name"]] = (m_["id"], a)
+assert "plan.pdf" in got, got
+import mail_oauth as _mo
+b = _mo.gmail_bytes(S2, "messages/%s/attachments/%s" % (got["plan.pdf"][0], got["plan.pdf"][1]["id"]))
+assert b.startswith(b"%PDF"), b[:20]
+print("ok imap chip file bytes")

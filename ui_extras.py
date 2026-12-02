@@ -2732,6 +2732,32 @@ def mail_pdf_image(data, height, maxw=None):
         return QImage()
 
 
+_CAD_LOCK = _threading.Lock() if "_threading" in globals() else __import__("threading").Lock()
+
+
+def mail_cad_png(data, name):
+    """A drawing (.dxf, or .dwg with the free ODA File Converter) as PNG bytes, for the little preview of an attached file."""
+    import shutil
+    import tempfile
+    d = tempfile.mkdtemp(prefix="cadprev_")
+    try:
+        src = os.path.join(d, re.sub(r"[\\/:*?\"<>|]", "_", name) or "drawing.dxf")
+        with open(src, "wb") as f:
+            f.write(data)
+        import detail_to_dwg as DD
+        try:
+            doc = DD.load_doc(src)
+        except SystemExit:
+            raise RuntimeError("A .dwg preview needs the free ODA File Converter (opendesign.com). A .dxf previews without it.")
+        out = os.path.join(d, "preview.png")
+        with _CAD_LOCK:
+            DD.render_png(doc, out)
+        with open(out, "rb") as f:
+            return f.read()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def mail_pdf_pixmap(data, height):
     """The first page of a PDF as a picture of the given height."""
     img = mail_pdf_image(data, height)
@@ -7361,7 +7387,7 @@ class MailPage(_QW):
             return
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         gp = lst.viewport().mapToGlobal(gbox.bottomLeft())
-        if ext not in ("jpg", "jpeg", "png", "gif", "webp", "bmp", "pdf"):
+        if ext not in ("jpg", "jpeg", "png", "gif", "webp", "bmp", "pdf", "dxf", "dwg", "tif", "tiff", "heic"):
             QToolTip.showText(gp, name + "\nClick to open, right-click for more.", lst)
             return
         key = ("chip", tid, name)
@@ -7371,18 +7397,26 @@ class MailPage(_QW):
             return
         want = self._chip_want
 
+        cad = ext in ("dxf", "dwg")
+
         def work():
             mid, a = self._chip_files(tid)[name]
             data = self._att_bytes(mid, a)
-            return data
+            return mail_cad_png(data, name) if cad else data                    # a drawing is drawn to a picture here, off the screen thread
 
         def done(res, err):
-            if err or self._chip_want != want or not res:
+            if self._chip_want != want:
+                return
+            if err:
+                QToolTip.showText(gp, name + "\n" + str(err)[:200], lst)
+                return
+            if not res:
                 return
             pm = mail_pdf_pixmap(res, 520) if ext == "pdf" else mail_pixmap(res)
             if pm.isNull():
+                QToolTip.showText(gp, name + "\nNo preview for this file. Click to open it.", lst)
                 return
-            pm = pm.scaled(360, 360, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pm = pm.scaled(420, 420, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             if len(pc) > 30:
                 pc.clear()
             pc[key] = pm
