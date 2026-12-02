@@ -3,6 +3,7 @@ It answers the same calls the Mail tab makes to Gmail (profile, labels, threads,
 Sending goes through the program's normal SMTP path (register_ext.deliver)."""
 import base64
 import email
+import email.header
 import email.policy
 import email.utils
 import imaplib
@@ -277,6 +278,15 @@ def _parse_fetch(data):
         sz = re.search(r"RFC822\.SIZE (\d+)", t)
         m["size"] = int(sz.group(1)) if sz else 0
         m["attach"] = bool(re.search(r'(?i)"attachment"|"filename"|"name" "', t)) and "BODYSTRUCTURE" in t
+        m["names"] = []
+        if m["attach"]:
+            for n_ in re.findall(r'(?i)"(?:filename|name)"\s+"([^"]+)"', t):
+                try:
+                    n_ = str(email.header.make_header(email.header.decode_header(n_)))
+                except Exception:
+                    pass
+                if n_ not in m["names"]:
+                    m["names"].append(n_)
     return out
 
 
@@ -519,7 +529,7 @@ def _meta_msg(S, folder, m, roles):
     payload = {"mimeType": "multipart/mixed" if m["attach"] else "text/plain",
                "headers": [h for h in hl if h["name"].lower() in ("from", "to", "subject", "date", "message-id", "references", "in-reply-to")]}
     if m["attach"]:
-        payload["parts"] = [{"filename": "attachment"}]
+        payload["parts"] = [{"filename": n_} for n_ in (m.get("names") or [])] or [{"filename": "attachment"}]
     return {"id": tid, "threadId": tid, "labelIds": _labels(folder, m["flags"], roles, _lmap(S).get(_xkey(S, folder, m["uid"]), ())), "snippet": snip, "internalDate": str(date), "payload": payload}
 
 

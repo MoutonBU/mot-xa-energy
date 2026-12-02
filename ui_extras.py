@@ -2000,6 +2000,7 @@ MAIL_CATEGORIES = [("CATEGORY_PERSONAL", "Primary"), ("CATEGORY_PROMOTIONS", "Pr
 ROLE_THREAD, ROLE_SENDER, ROLE_SUBJECT, ROLE_SNIP, ROLE_DATE, ROLE_UNREAD, ROLE_STAR, ROLE_CHECK, ROLE_CLIP = [Qt.ItemDataRole.UserRole + i for i in range(1, 10)]
 ROLE_LABI = Qt.ItemDataRole.UserRole + 12          # the ids of those labels
 ROLE_LABN = Qt.ItemDataRole.UserRole + 11          # the names of those labels, in the same order
+ROLE_ATTS = Qt.ItemDataRole.UserRole + 41          # the names of the files attached to a conversation (little chips under the subject, like Gmail)
 ROLE_LABS = Qt.ItemDataRole.UserRole + 10          # the colours of the user labels on a conversation
 # Gmail only accepts colours from its own palette
 MAIL_PALETTE = [("Red", "#fb4c2f"), ("Orange", "#ffad47"), ("Yellow", "#fad165"), ("Green", "#16a766"), ("Mint", "#43d692"), ("Blue", "#4a86e8"),
@@ -2899,6 +2900,26 @@ def mail_name(addr_field):
     return (n or a.split("@")[0] or addr_field or "").strip().strip('"')
 
 
+_OWN_INLINE = re.compile(r"(?i)^(?:signature\d*|mcp[a-z]*[-_]?\w*|picture\d+|image\d{3})\.(?:jpe?g|png|gif)$|^mcp(?:paste|sig|logo|pic)")
+
+
+def mail_attach_names(payload):
+    """The names of the files attached to a message (every level of the message), without the pictures the program itself puts into a signature or a pasted screenshot."""
+    out = []
+
+    def walk(p):
+        n = str(p.get("filename") or "").strip()
+        if n and n != "attachment" and not _OWN_INLINE.search(n):
+            out.append(n)
+        for q in p.get("parts") or []:
+            walk(q)
+    try:
+        walk(payload or {})
+    except Exception:
+        pass
+    return out
+
+
 def mail_thread_row(th, me=""):
     """One row for the list from a Gmail thread (format=metadata): who, subject, snippet, date, unread, starred, count."""
     msgs = th.get("messages") or []
@@ -2921,12 +2942,18 @@ def mail_thread_row(th, me=""):
     unread = any("UNREAD" in (m.get("labelIds") or []) for m in msgs)
     shown = ", ".join(names[:3]) + ("" if len(names) <= 3 else " ..")
     attach = any(((m.get("payload") or {}).get("parts")) and any((p.get("filename") for p in (m.get("payload") or {}).get("parts", []))) for m in msgs)
+    atts, _seen_a = [], set()
+    for m in msgs:
+        for nm_ in mail_attach_names(m.get("payload") or {}):
+            if nm_.lower() not in _seen_a:
+                _seen_a.add(nm_.lower())
+                atts.append(nm_)
     _from = " ".join((mail_header(m, "From") or "") for m in msgs).lower()
     _to = " ".join(((mail_header(m, "To") or "") + " " + (mail_header(m, "Cc") or "")) for m in msgs).lower()
     _addr = next((_parseaddr(mail_header(m, "From"))[1].lower() for m in msgs if _parseaddr(mail_header(m, "From"))[1].lower() != me), "")
     return {"id": th.get("id", ""), "sender": shown, "count": len(msgs), "_from": _from, "_to": _to, "addr": _addr, "subject": mail_header(first, "Subject") or "(no subject)",
             "snippet": _html.unescape(th.get("snippet") or last.get("snippet") or ""), "date": int(last.get("internalDate", 0) or 0), "unread": unread,
-            "starred": "STARRED" in labels, "attach": attach, "labels": sorted(labels)}
+            "starred": "STARRED" in labels, "attach": attach, "atts": atts, "labels": sorted(labels)}
 
 
 def mail_label_tree(labels):
@@ -3411,13 +3438,14 @@ def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="
 class _MailRow(_QSID):
     """One conversation in the list: checkbox, star, who, subject - snippet, date. Unread is bold and brighter, like Gmail."""
     H = 44
+    CH = 28                                                         # the extra height of a row that has attached files (the chips)
 
     def __init__(self, page):
         super().__init__(page)
         self.page = page
 
     def sizeHint(self, opt, idx):
-        return _QSize(400, _ZSH.zn(self.H))
+        return _QSize(400, _ZSH.zn(self.H + (self.CH if idx.data(ROLE_ATTS) else 0)))
 
     def _cols(self, r):
         return QRect(r.left() + 26, r.top() + 12, 20, 20), QRect(r.left() + 56, r.top() + 10, 24, 24)
@@ -3493,9 +3521,13 @@ class _MailRow(_QSID):
             p.translate(r.topLeft())
             p.scale(z, z)
             r = QRect(0, 0, int(r.width() / z) + 1, int(r.height() / z) + 1)
-        p.fillRect(r, c["rows"][(int(unread), int(sel), int(hov))])
+        atts = idx.data(ROLE_ATTS) or []
+        full = r
+        p.fillRect(full, c["rows"][(int(unread), int(sel), int(hov))])
         p.setPen(c["pen_line"])
-        p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
+        p.drawLine(full.left(), full.bottom(), full.right(), full.bottom())
+        if atts:
+            r = QRect(full.left(), full.top(), full.width(), self.H)          # the row's own line keeps its place; the chips go under it
         cb, st = self._cols(r)
         labs = idx.data(ROLE_LABS) or []
         on_lab = None
@@ -3577,6 +3609,36 @@ class _MailRow(_QSID):
             p.setFont(f["n"])
             p.setPen(c["mute"])
             p.drawText(QRect(sx + sw + 10, r.top(), rest, r.height()), mid, f["mn"].elidedText("- " + (idx.data(ROLE_SNIP) or ""), Qt.TextElideMode.ElideRight, rest))
+        if atts:                                                      # Gmail style: a small chip for each attached file, then +N for the rest
+            cy = full.top() + self.H - 4
+            ch_h, x_ = 22, sx
+            xmax = full.right() - 20
+            p.setFont(f["n"])
+            for k_, nm_ in enumerate(atts):
+                left_n = len(atts) - k_
+                room = xmax - x_ - 30 - (40 if left_n > 1 else 0)
+                label = f["mn"].elidedText(nm_, Qt.TextElideMode.ElideMiddle, 150 if room >= 150 or k_ else max(60, min(150, room)))      # the first file always shows, shortened when the row is narrow
+                w_ = 30 + f["mn"].horizontalAdvance(label)
+                if x_ + w_ > xmax - (40 if left_n > 1 else 0) and k_:
+                    if x_ + 34 <= xmax:
+                        p.setPen(QPen(c["mute"], 1))
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.drawRoundedRect(QRect(x_, cy, 34, ch_h), 11, 11)
+                        p.drawText(QRect(x_, cy, 34, ch_h), Qt.AlignmentFlag.AlignCenter, "+%d" % left_n)
+                    break
+                box = QRect(x_, cy, w_, ch_h)
+                p.setPen(QPen(c["mute"], 1))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(box, 11, 11)
+                ext = nm_.rsplit(".", 1)[-1].lower() if "." in nm_ else ""
+                col = QColor("#ea4335" if ext in ("pdf", "jpg", "jpeg", "png", "gif", "webp", "heic") else "#4285f4" if ext in ("doc", "docx", "txt", "rtf") else
+                             "#0f9d58" if ext in ("xls", "xlsx", "csv") else "#f4b400" if ext in ("zip", "rar", "7z") else "#e8710a" if ext in ("dwg", "dxf", "pln", "rvt", "skp") else "#8a9099")
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col)
+                p.drawRoundedRect(QRect(x_ + 8, cy + 5, 12, 12), 3, 3)
+                p.setPen(c["fg"])
+                p.drawText(QRect(x_ + 25, cy, w_ - 28, ch_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+                x_ += w_ + 6
         p.restore()
 
     def editorEvent(self, ev, model, opt, idx):
@@ -8197,8 +8259,9 @@ class MailPage(_QW):
             it.setData(ROLE_STAR, r["starred"])
             it.setData(ROLE_CHECK, False)
             it.setData(ROLE_CLIP, r["attach"])
+            it.setData(ROLE_ATTS, r.get("atts") or [])
             self._set_labs(it, r.get("labels"))
-            it.setSizeHint(_QSize(400, _ZSH.zn(_MailRow.H)))
+            it.setSizeHint(_QSize(400, _ZSH.zn(_MailRow.H + (_MailRow.CH if r.get("atts") else 0))))
             self.list.addItem(it)
         self.list.setUpdatesEnabled(True)
         n = len(self.rows)

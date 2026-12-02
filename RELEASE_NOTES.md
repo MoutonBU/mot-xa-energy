@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.545
+Current version: 1.86.546
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Attached files show in the mail list (1.86.546).** A conversation with attachments now shows a small chip for each file under its subject (coloured by type: PDF/pictures, Word, Excel, zip, drawings), and *+N* when there are more, like Gmail. It works for Gmail and for other (IMAP) accounts. The pictures the program itself puts into a signature or a pasted screenshot are not shown as files.
 - **New message window (1.86.545).** The close button (x) at the top is visible in light mode again, and the formatting buttons under the message (font, size, bold, italic, lists, link, emoji) are larger and easier to see and click.
 - **Models window: compact and clearer, plus Qwen models (1.86.544).** Menu > Models now shows one short row per model with a plain-words description, whether it is ready or in use, and whether it runs fast on your graphics card; the list scrolls instead of filling the screen. New downloads: Qwen 3 8B, 14B and 30B (Alibaba), good at neat, structured answers such as detail notes. Press *Download*, then *Use*.
 - **New (work in progress): Research and draw a detail with the offline AI (1.86.543).** In the Detail tool, open *Draw a detail from words*, type for example *280 cavity wall with 60 mm insulation to South African standards* and press *Research and draw (offline AI)*. No Claude key or credit is used: the program searches the internet and your library, the offline AI (Gemma) reads what it found and writes the notes, and the detail is drawn with the notes and the sources listed. First version: cavity walls only (other details to follow). Sizes not in your words (footing, wall height) are examples; check every size and note before issuing.

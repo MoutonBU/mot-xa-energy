@@ -38,3 +38,16 @@ assert subs == ["Plans", "Re: Plans"], subs
 # opening from the older message gives the same conversation
 a = [t for t in ths][0]
 print("ok imap conversation")
+
+# attached file names reach the list (the chips under the subject)
+st2, ip2, sp2, _ = fm.start("secret")
+st2.add("INBOX", fm.mk("Dewann <d@y.com>", "Erf 670 plans", "Please find the plans.", att=True))
+S2 = acct(ip2, sp2)
+lst2 = mi.call(S2, "GET", "threads", {"maxResults": 10})
+th2 = mi.call(S2, "GET", "threads/" + lst2["threads"][0]["id"], {"format": "metadata"})
+import ui_extras as ux
+row = ux.mail_thread_row(th2, "me@test.local")
+print("atts:", row["atts"])
+assert row["atts"] == ["plan.pdf"], row["atts"]
+assert ux.mail_attach_names({"filename": "", "parts": [{"filename": "signature0.jpg"}, {"filename": "mcppaste-123.png"}, {"filename": "Plan A1.pdf"}]}) == ["Plan A1.pdf"]
+print("ok attach chips data")
