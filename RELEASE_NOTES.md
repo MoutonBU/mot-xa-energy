@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.561
+Current version: 1.86.562
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Feedback window: sending bar, new name and address (1.86.562).** *Send feedback to MCP Architecture* (was *to Mouton*) now shows the same sending bar as the email window and the Drawing register: red with the steps while it goes, green *Sent to...* when done. Feedback now goes to mouton@mcparchitecture.co.za instead of info@mcparchitecture.co.za.
 - **Drawing register: choose which account sends; export and import the address book (1.86.561).** The Send window has a *Send from* list with the main account and every other account of the Mail tab (Gmail or other email); the register goes out through the one you pick (the choice is remembered), with the copy kept in that account's Sent folder. *More > Export my address book (for other accounts)...* reads your Gmail contacts and saves them with any imported ones as a .csv or .vcf file; *More > Import an address book (CSV or vCard)...* adds people from a file (Google, Outlook or plain Name,Email) so they show as you type in the email boxes even when a non-Gmail account sends. The saved Gmail contacts are also used when the register sends from another account.
 - **Pebble boxes open downwards (1.86.560).** In the Drawing register the *Their email* and *Copy to* boxes start two rows tall and grow downwards as people are added or pasted; the pebbles wrap onto new rows instead of running to the right.
 - **PDF reader: panning, Crop, right-click tools, cleaner look; pebbles in the Drawing register (1.86.559).** The reader now pans: drag the page with the Read tool, or with the middle mouse button (wheel pressed in) in any tool. New *Crop* tool: drag a frame (dotted blue line, the rest dimmed), then *Copy picture* (Ctrl+V into an email), *Reply with this picture* (your marks are on it) or *Save picture*. Right-click on the page for the quick tools (Read, Pen, Marker, Box, Circle, Arrow, Text, Crop, Move), colour, thickness, undo and more. The window has one tool bar and the same rounded look and colours as the mail tool; the rest sits under *More*. In the Drawing register, *Their email* and *Copy to (Cc)* are pebbles like the mail tool: type or paste one or many addresses (separated by space, comma, semicolon or new line) and each becomes a pebble, with the contacts suggestions.

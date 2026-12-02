@@ -1,14 +1,14 @@
-"""Send feedback to Mouton from inside the program: a bug report or a feature request, with a list of what you already sent.
+"""Send feedback to MCP Architecture from inside the program: a bug report or a feature request, with a list of what you already sent.
 
 It goes by the email account set up in the Mail tab (nothing else to type). A bug report can carry the technical file (logs, version, what was
 clicked last; no passwords or keys). Mouton answers by email, including whether a request can be done."""
 import os
 import time
 from email.message import EmailMessage
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QFileDialog, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox, QListWidget
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QFileDialog, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox, QListWidget, QProgressBar
 
-TO = "info@mcparchitecture.co.za"
+TO = "mouton@mcparchitecture.co.za"
 KINDS = (("bug", "Something is wrong (bug)"), ("feature", "I would like a new feature"), ("improve", "Something could work better"))
 
 
@@ -119,10 +119,12 @@ def build_message(kind, title, body, me, version, tab, system, attach_path="", p
 
 
 class FeedbackDialog(QDialog):
+    prog = Signal(int, str)
+
     def __init__(self, win, settings, make_report, save_settings, version="", system=""):
         super().__init__(win)
         self.win, self.S, self.make_report, self.save, self.version, self.system = win, settings, make_report, save_settings, version, system
-        self.setWindowTitle("Send feedback to Mouton")
+        self.setWindowTitle("Send feedback to MCP Architecture")
         self.resize(640, 560)
         lay = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -182,9 +184,15 @@ class FeedbackDialog(QDialog):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setTextVisible(True)
+        self.bar.setVisible(False)
+        v.addWidget(self.bar)
+        self.prog.connect(self._progress)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.send_btn = QPushButton("Send to Mouton")
+        self.send_btn = QPushButton("Send to MCP Architecture")
         self.send_btn.clicked.connect(self.send)
         row.addWidget(self.send_btn)
         v.addLayout(row)
@@ -303,6 +311,14 @@ class FeedbackDialog(QDialog):
         for r in reversed(self.S.get("feedback_log") or []):
             self.hist.addItem("%s   %s   %s" % (r.get("when", ""), {"bug": "Bug", "feature": "Feature", "improve": "Improve"}.get(r.get("kind"), ""), r.get("title", "")))
 
+    def _progress(self, pct, text, ok=None):
+        """The same sending bar as the email window and the drawing register: red while it works, green when it is sent."""
+        self.bar.setVisible(True)
+        col = "#c0182c" if ok is None else ("#2e9e5b" if ok else "#b8860b")
+        self.bar.setStyleSheet("QProgressBar{border:1px solid #555;border-radius:6px;text-align:center;font-weight:700;}QProgressBar::chunk{background:%s;border-radius:5px;}" % col)
+        self.bar.setValue(pct)
+        self.bar.setFormat("%s  %d%%" % (text, pct))
+
     def send(self):
         title, body = self.title.text().strip(), self.body.toPlainText().strip()
         if self.mic.on:
@@ -335,18 +351,21 @@ class FeedbackDialog(QDialog):
             return
         self.send_btn.setEnabled(False)
         self.status.setText("Sending...")
+        self._progress(1, "Getting it ready...")
         mp = self.win.mail_page
 
         def work():
             from register_ext import deliver
-            deliver(S, msg)
+            deliver(S, msg, progress=lambda frac, label="Sending": self.prog.emit(int(max(1, min(99, frac * 100))), label))
             return True
 
         def done(ok, err):
             self.send_btn.setEnabled(True)
             if err:
+                self._progress(self.bar.value() or 1, "Not sent", False)
                 self.status.setText("Not sent: %s" % err)
                 return
+            self._progress(100, "\u2713 Sent to %s" % TO, True)
             self.S.setdefault("feedback_log", []).append(entry)
             try:
                 self.save()
