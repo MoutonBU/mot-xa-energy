@@ -653,6 +653,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             if key == "email":
                 import chips as _chips
                 e = _chips.AddressChips()                         # addresses as pebbles, like the mail tool; paste one or many
+                e.set_min_rows(2)                                 # room below to see who was added
                 e.setPlaceholderText(ph)
                 e.textChanged.connect(self._info_edited)
                 try:
@@ -682,6 +683,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             if key == "cc":
                 import chips as _chips
                 e = _chips.AddressChips()
+                e.set_min_rows(2)
                 e.setPlaceholderText(ph)
                 e.textChanged.connect(self._info_edited)
                 try:

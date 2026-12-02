@@ -185,6 +185,7 @@ class AddressChips(QFrame):
         super().__init__(parent)
         self.chips = []
         self._busy = False
+        self._min_rows_h = 0
         self.setObjectName("chipbox")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -227,6 +228,29 @@ class AddressChips(QFrame):
 
     def heightForWidth(self, w):
         return self.flow.heightForWidth(w)
+
+    def _grow(self):
+        """The box opens downwards as pebbles are added (never sideways): it always reserves the height of its rows."""
+        try:
+            h = max(self._min_rows_h, self.flow.heightForWidth(max(200, self.width())))
+            if self.minimumHeight() != h:
+                self.setMinimumHeight(h)
+            self.updateGeometry()
+            p = self.parentWidget()
+            if p is not None and p.layout() is not None:
+                p.layout().invalidate()
+                p.layout().activate()
+        except Exception:
+            pass
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._grow()
+
+    def set_min_rows(self, n):
+        """At least n rows tall from the start (room to paste a list of people)."""
+        self._min_rows_h = 30 * max(1, n) + 4
+        self._grow()
 
     def sizeHint(self):
         return QSize(300, self.flow.heightForWidth(max(200, self.width())))
@@ -310,6 +334,7 @@ class AddressChips(QFrame):
         c.show()
         self.chips.append(c)
         self.updateGeometry()
+        self._grow()
 
     def _remove(self, c, quiet=False):
         if c in self.chips:
@@ -322,6 +347,7 @@ class AddressChips(QFrame):
             c.hide()
             c.deleteLater()
             self.updateGeometry()
+            self._grow()
             if not quiet:
                 self._changed()
 

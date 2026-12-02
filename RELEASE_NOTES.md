@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.559
+Current version: 1.86.560
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Pebble boxes open downwards (1.86.560).** In the Drawing register the *Their email* and *Copy to* boxes start two rows tall and grow downwards as people are added or pasted; the pebbles wrap onto new rows instead of running to the right.
 - **PDF reader: panning, Crop, right-click tools, cleaner look; pebbles in the Drawing register (1.86.559).** The reader now pans: drag the page with the Read tool, or with the middle mouse button (wheel pressed in) in any tool. New *Crop* tool: drag a frame (dotted blue line, the rest dimmed), then *Copy picture* (Ctrl+V into an email), *Reply with this picture* (your marks are on it) or *Save picture*. Right-click on the page for the quick tools (Read, Pen, Marker, Box, Circle, Arrow, Text, Crop, Move), colour, thickness, undo and more. The window has one tool bar and the same rounded look and colours as the mail tool; the rest sits under *More*. In the Drawing register, *Their email* and *Copy to (Cc)* are pebbles like the mail tool: type or paste one or many addresses (separated by space, comma, semicolon or new line) and each becomes a pebble, with the contacts suggestions.
 - **PDF reader: crisp, wheel zoom, error fixed; smarter mail search (1.86.558).** The PDF reader no longer reports *PdfReader already deleted* when opening a second PDF; pages are drawn at a much higher resolution and smoothed when shown smaller, so lines and text stay crisp. The mouse wheel now zooms in and out around the pointer (Shift + wheel scrolls sideways). Mail search understands what you type: *stand 2037 Blue Hills extension* leaves out the filler word *stand* and finds *ext*, *extension* and *uitbreiding* alike (Gmail and other accounts). Switching accounts writes to the diagnostics when it takes longer than expected.
 - **A reply brings a filed conversation back to the Inbox, but only the last 3 days are ever looked at (1.86.557).** A conversation you filed in a label (or archived) comes back to the Inbox, with its labels, when somebody sends NEW mail in it after you filed it. Only conversations with mail in the last 3 days are checked, never the old mailbox (a version before moved far too much). Your own sent reply never takes a conversation out of its label, and anything you filed stays filed until something newer arrives. Replaces the earlier 1.86.556 change.
