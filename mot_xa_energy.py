@@ -24153,6 +24153,28 @@ def diag_install(app):
         with open(_DIAG["flag"], "w") as f:
             f.write(datetime.datetime.now().isoformat())
         app.aboutToQuit.connect(diag_clean_exit)
+        try:                                                          # Windows shutting down, restarting or logging off ends the program without aboutToQuit: that is not a crash
+            app.commitDataRequest.connect(lambda *_: diag_clean_exit())
+        except Exception:
+            pass
+        try:
+            from PySide6.QtCore import QAbstractNativeEventFilter
+
+            class _EndSession(QAbstractNativeEventFilter):
+                def nativeEventFilter(self, et, msg):
+                    try:
+                        if sys.platform == "win32" and bytes(et) == b"windows_generic_MSG":
+                            import ctypes.wintypes as _wt
+                            m = _wt.MSG.from_address(int(msg))
+                            if m.message in (0x0011, 0x0016) and m.wParam:        # WM_QUERYENDSESSION / WM_ENDSESSION
+                                diag_clean_exit()
+                    except Exception:
+                        pass
+                    return False, 0
+            _DIAG["esf"] = _EndSession()
+            app.installNativeEventFilter(_DIAG["esf"])
+        except Exception:
+            pass
     except Exception:
         pass
     try:
