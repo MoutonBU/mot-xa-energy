@@ -430,6 +430,19 @@ mp._fill_side()
 assert any(mp.side.item(i).icon().isNull() is False for i in range(mp.side.count()) if mp.side.item(i).data(Qt.ItemDataRole.UserRole + 2)), "side swatches"
 assert mp._label_cols(["INBOX", "Label_1", "Label_2"]) == ["#16a766"]
 mp.rows[0]["labels"] = ["INBOX"]; mp._fill_list()
+# attachment chips in the list: geometry, hit-test, click target
+mp.rows[0]["atts"] = ["Plan A1.pdf", "photo.jpg", "x.xlsx"]; mp._fill_list(); mp.list.setMinimumWidth(1300); mp.resize(1500, 500); mp.show()
+_dg = mp.list.itemDelegate(); _it = mp.list.item(0); _ix = mp.list.indexFromItem(_it)
+mp.list.grab()                                          # a paint first: the delegate learns the font
+_rr = mp.list.visualItemRect(_it)
+_rects = _dg._chip_rects(__import__("PySide6.QtCore", fromlist=["QRect"]).QRect(0, 0, _rr.width(), _rr.height()), bool(_ix.data(U.ROLE_CLIP)), ["Plan A1.pdf", "photo.jpg", "x.xlsx"], _dg._f["mn"])
+assert len(_rects) == 3 and _rects[0][1] == "Plan A1.pdf", _rects
+_c = _rects[1][0].center()
+_hit = _dg.chip_at(_ix, _rr, _c + _rr.topLeft())
+assert _hit[0] == "photo.jpg", _hit
+assert _dg.chip_at(_ix, _rr, _rr.topLeft() + __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(5, 5))[0] == ""
+mp.rows[0]["atts"] = []; mp._fill_list()
+print("ok chips")
 assert not mp.list.item(0).data(U.ROLE_LABS)
 mp.modify([mp.rows[0]["id"]], add=["Label_1"])
 assert wait(lambda: mp.list.item(0).data(U.ROLE_LABS) == ["#16a766"]), mp.list.item(0).data(U.ROLE_LABS)

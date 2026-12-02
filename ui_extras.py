@@ -2943,6 +2943,10 @@ def mail_thread_row(th, me=""):
     shown = ", ".join(names[:3]) + ("" if len(names) <= 3 else " ..")
     attach = any(((m.get("payload") or {}).get("parts")) and any((p.get("filename") for p in (m.get("payload") or {}).get("parts", []))) for m in msgs)
     atts, _seen_a = [], set()
+    for nm_ in th.get("_atts") or []:
+        if nm_.lower() not in _seen_a:
+            _seen_a.add(nm_.lower())
+            atts.append(nm_)
     for m in msgs:
         for nm_ in mail_attach_names(m.get("payload") or {}):
             if nm_.lower() not in _seen_a:
@@ -3465,6 +3469,42 @@ class _MailRow(_QSID):
         xw = xl + self.WLAB + self.GAP
         return QRect(xl, r.top() + 4, self.WLAB, r.height() - 8), QRect(xw, r.top() + 4, self.WWHO, r.height() - 8)
 
+    def _chip_rects(self, full, has_clip, atts, fm):
+        """[(rectangle, file name or None for '+N', text)] of the attachment chips of a row (the row's own, unzoomed coordinates)."""
+        _lb, _wb = self._blocks(full)
+        sx = _wb.left() + self.WWHO + 12 + (20 if has_clip else 0)
+        cy = full.top() + self.H - 4
+        ch_h, x_ = 22, sx
+        xmax = full.right() - 20
+        out = []
+        for k_, nm_ in enumerate(atts):
+            left_n = len(atts) - k_
+            room = xmax - x_ - 30 - (40 if left_n > 1 else 0)
+            label = fm.elidedText(nm_, Qt.TextElideMode.ElideMiddle, 150 if room >= 150 or k_ else max(60, min(150, room)))      # the first file always shows, shortened when the row is narrow
+            w_ = 30 + fm.horizontalAdvance(label)
+            if x_ + w_ > xmax - (40 if left_n > 1 else 0) and k_:
+                if x_ + 34 <= xmax:
+                    out.append((QRect(x_, cy, 34, ch_h), None, "+%d" % left_n))
+                break
+            out.append((QRect(x_, cy, w_, ch_h), nm_, label))
+            x_ += w_ + 6
+        return out
+
+    def chip_at(self, idx, rr, pos):
+        """(file name, chip rectangle in the list's coordinates) when the pointer (list coordinates) is on an attachment chip of that row; ('', None) otherwise.
+        '+N' answers with name '+'."""
+        atts = idx.data(ROLE_ATTS) or []
+        if not atts or getattr(self, "_f", None) is None:
+            return "", None
+        z = _ZSH.ZOOM[0]
+        full = QRect(0, 0, int(rr.width() / z) + 1, int(rr.height() / z) + 1)
+        lp = pos.__class__(int((pos.x() - rr.left()) / z), int((pos.y() - rr.top()) / z))
+        for box, nm_, _t in self._chip_rects(full, bool(idx.data(ROLE_CLIP)), atts, self._f["mn"]):
+            if box.contains(lp):
+                gb = QRect(int(rr.left() + box.left() * z), int(rr.top() + box.top() * z), int(box.width() * z), int(box.height() * z))
+                return (nm_ if nm_ is not None else "+"), gb
+        return "", None
+
     def _local(self, opt, pos):
         """The row's rectangle and the pointer in the row's own (unzoomed) coordinates."""
         z = _ZSH.ZOOM[0]
@@ -3613,35 +3653,22 @@ class _MailRow(_QSID):
             p.setPen(c["mute"])
             p.drawText(QRect(sx + sw + 10, r.top(), rest, r.height()), mid, f["mn"].elidedText("- " + (idx.data(ROLE_SNIP) or ""), Qt.TextElideMode.ElideRight, rest))
         if atts:                                                      # Gmail style: a small chip for each attached file, then +N for the rest
-            cy = full.top() + self.H - 4
-            ch_h, x_ = 22, sx
-            xmax = full.right() - 20
             p.setFont(f["n"])
-            for k_, nm_ in enumerate(atts):
-                left_n = len(atts) - k_
-                room = xmax - x_ - 30 - (40 if left_n > 1 else 0)
-                label = f["mn"].elidedText(nm_, Qt.TextElideMode.ElideMiddle, 150 if room >= 150 or k_ else max(60, min(150, room)))      # the first file always shows, shortened when the row is narrow
-                w_ = 30 + f["mn"].horizontalAdvance(label)
-                if x_ + w_ > xmax - (40 if left_n > 1 else 0) and k_:
-                    if x_ + 34 <= xmax:
-                        p.setPen(QPen(c["mute"], 1))
-                        p.setBrush(Qt.BrushStyle.NoBrush)
-                        p.drawRoundedRect(QRect(x_, cy, 34, ch_h), 11, 11)
-                        p.drawText(QRect(x_, cy, 34, ch_h), Qt.AlignmentFlag.AlignCenter, "+%d" % left_n)
-                    break
-                box = QRect(x_, cy, w_, ch_h)
+            for box, nm_, label in self._chip_rects(full, bool(idx.data(ROLE_CLIP)), atts, f["mn"]):
                 p.setPen(QPen(c["mute"], 1))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRoundedRect(box, 11, 11)
+                if nm_ is None:                                       # the '+N' chip
+                    p.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+                    continue
                 ext = nm_.rsplit(".", 1)[-1].lower() if "." in nm_ else ""
                 col = QColor("#ea4335" if ext in ("pdf", "jpg", "jpeg", "png", "gif", "webp", "heic") else "#4285f4" if ext in ("doc", "docx", "txt", "rtf") else
                              "#0f9d58" if ext in ("xls", "xlsx", "csv") else "#f4b400" if ext in ("zip", "rar", "7z") else "#e8710a" if ext in ("dwg", "dxf", "pln", "rvt", "skp") else "#8a9099")
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(col)
-                p.drawRoundedRect(QRect(x_ + 8, cy + 5, 12, 12), 3, 3)
+                p.drawRoundedRect(QRect(box.left() + 8, box.top() + 5, 12, 12), 3, 3)
                 p.setPen(c["fg"])
-                p.drawText(QRect(x_ + 25, cy, w_ - 28, ch_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
-                x_ += w_ + 6
+                p.drawText(QRect(box.left() + 25, box.top(), box.width() - 28, box.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
         p.restore()
 
     def editorEvent(self, ev, model, opt, idx):
@@ -3658,6 +3685,10 @@ class _MailRow(_QSID):
             if self.page.label == "INBOX" and self._tick(rl_).adjusted(-2, -4, 2, 4).contains(pos):
                 tid_ = idx.data(ROLE_THREAD)
                 self.page.done_threads(self.page.checked_ids() if idx.data(ROLE_CHECK) else [tid_], at=QCursor.pos())
+                return True
+            nm_, _gb = self.chip_at(idx, opt.rect, ev.position().toPoint() if hasattr(ev, "position") else ev.pos())
+            if nm_ and nm_ != "+":
+                self.page._chip_open(idx.data(ROLE_THREAD), nm_)
                 return True
             if cb.adjusted(-4, -4, 4, 4).contains(pos):
                 model.setData(idx, not bool(idx.data(ROLE_CHECK)), ROLE_CHECK)
@@ -4837,6 +4868,32 @@ class _MailDragList(_QLW):
         self.setDragEnabled(True)
         self.setDragDropMode(_AIV.DragDropMode.DragOnly)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
+        self.setMouseTracking(True)
+        self._hov = ("", "")
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        try:
+            pos = e.position().toPoint()
+            it = self.itemAt(pos)
+            hit = ("", None)
+            if it is not None and it.data(ROLE_ATTS):
+                dg = self.itemDelegate()
+                hit = dg.chip_at(self.indexFromItem(it), self.visualItemRect(it), pos)
+            key = (it.data(ROLE_THREAD) if it is not None else "", hit[0])
+            if key != self._hov:
+                self._hov = key
+                self.page._chip_hover(it.data(ROLE_THREAD) if it is not None else "", hit[0], hit[1], self)
+        except Exception:
+            pass
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self._hov = ("", "")
+        try:
+            self.page._chip_hover("", "", None, self)
+        except Exception:
+            pass
 
     def startDrag(self, actions):
         from PySide6.QtCore import QMimeData
@@ -7235,9 +7292,127 @@ class MailPage(_QW):
                 self.load_list(reset=False, quiet=True)
         self.run(work, fin)
 
+    # ---- the attachment chips of the list: hover to see it, click to open, right-click for more
+    def _chip_files(self, tid):
+        """{file name: (message id, attachment)} of a conversation (read once, then from memory)."""
+        c = self.__dict__.setdefault("_chipc", {})
+        if tid in c:
+            return c[tid]
+        th = self.mo.gmail_call(self.S, "GET", "threads/" + tid, {"format": "full"})
+        out = {}
+        for m_ in th.get("messages", []) or []:
+            for a in mail_parts(m_.get("payload"))[2]:
+                if a.get("name") and a["name"] not in out and (a.get("id") or a.get("data")):
+                    out[a["name"]] = (m_["id"], a)
+        if len(c) > 60:
+            c.clear()
+        c[tid] = out
+        return out
+
+    def _chip_open(self, tid, name):
+        self.say("Opening %s..." % name)
+
+        def work():
+            mid, a = self._chip_files(tid)[name]
+            return self._att_bytes(mid, a)
+        self.run(work, lambda res, err: self._open_bytes(name, res) if not err else self.say("Could not open %s: %s" % (name, err), True))
+
+    def _chip_save(self, tid, name):
+        def work():
+            return self._chip_files(tid)[name]
+        self.run(work, lambda res, err: self._save_attachment(res[0], res[1]) if not err else self.say(str(err), True))
+
+    def _chip_menu(self, tid, name, gpos):
+        m = _QMenu(self)
+        if name == "+":
+            m.addAction("Open the mail to see all the files", lambda: self._open_thread_id(tid))
+        else:
+            m.addAction("Open  " + name, lambda: self._chip_open(tid, name))
+            m.addAction("Save as...", lambda: self._chip_save(tid, name))
+            m.addSeparator()
+            m.addAction("Open the mail", lambda: self._open_thread_id(tid))
+        m.exec(gpos)
+
+    def _open_thread_id(self, tid):
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(ROLE_THREAD) == tid:
+                self._open_item(it)
+                return
+
+    def _chip_hover(self, tid, name, gbox, lst):
+        """A small preview next to the chip after a short pause: the picture, or the first page of a PDF; other files show their name."""
+        t = self.__dict__.get("_chip_t")
+        if t is None:
+            t = self._chip_t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._chip_show)
+        t.stop()
+        pop = self.__dict__.get("_chip_pop")
+        if pop is not None:
+            pop.hide()
+        self._chip_want = (tid, name, gbox, lst)
+        if tid and name and name != "+" and gbox is not None:
+            t.start(450)
+
+    def _chip_show(self):
+        tid, name, gbox, lst = self._chip_want
+        if not (tid and name) or name == "+":
+            return
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        gp = lst.viewport().mapToGlobal(gbox.bottomLeft())
+        if ext not in ("jpg", "jpeg", "png", "gif", "webp", "bmp", "pdf"):
+            QToolTip.showText(gp, name + "\nClick to open, right-click for more.", lst)
+            return
+        key = ("chip", tid, name)
+        pc = self.__dict__.setdefault("_chip_pm", {})
+        if key in pc:
+            self._chip_popup(pc[key], gp, name)
+            return
+        want = self._chip_want
+
+        def work():
+            mid, a = self._chip_files(tid)[name]
+            data = self._att_bytes(mid, a)
+            return data
+
+        def done(res, err):
+            if err or self._chip_want != want or not res:
+                return
+            pm = mail_pdf_pixmap(res, 520) if ext == "pdf" else mail_pixmap(res)
+            if pm.isNull():
+                return
+            pm = pm.scaled(360, 360, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            if len(pc) > 30:
+                pc.clear()
+            pc[key] = pm
+            self._chip_popup(pm, gp, name)
+        QToolTip.showText(gp, "Loading " + name + "...", lst)
+        self.run(work, done)
+
+    def _chip_popup(self, pm, gp, name):
+        pop = self.__dict__.get("_chip_pop")
+        if pop is None:
+            pop = self._chip_pop = _QL()
+            pop.setWindowFlags(Qt.WindowType.ToolTip)
+            pop.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            pop.setStyleSheet("background:#ffffff;border:1px solid #8a9099;padding:4px;")
+        QToolTip.hideText()
+        pop.setPixmap(pm)
+        pop.adjustSize()
+        pop.move(gp + QPoint(0, 4))
+        pop.show()
+
     def _row_menu(self, pos):
         it = self.list.itemAt(pos)
         if it is None:
+            return
+        try:
+            _nm, _gb = self.list.itemDelegate().chip_at(self.list.indexFromItem(it), self.list.visualItemRect(it), pos)
+        except Exception:
+            _nm = ""
+        if _nm:
+            self._chip_menu(it.data(ROLE_THREAD), _nm, self.list.viewport().mapToGlobal(pos))
             return
         tid = it.data(ROLE_THREAD)
         ids = self.checked_ids() if it.data(ROLE_CHECK) else [tid]
@@ -8244,7 +8419,46 @@ class MailPage(_QW):
             w.start()
         for w in ws:
             w.join()
+        try:
+            self._gm_attach_names(out, params, q)
+        except Exception:
+            pass
         return out, j.get("nextPageToken", "")
+
+    def _gm_attach_names(self, ths, params, q):
+        """Gmail's list gives no file names: ask which conversations of this page have files (one search), then read only their file names."""
+        if self.S.get("imap_host"):
+            return                                                       # other accounts: the names come with the list
+        cache = self.__dict__.setdefault("_atcache", {})
+        todo = [t for t in ths if t and t.get("id") and (t["id"], t.get("historyId", "")) not in cache]
+        for t in ths:
+            hit = cache.get((t.get("id") if t else None, (t or {}).get("historyId", "")))
+            if hit is not None:
+                t["_atts"] = hit
+        if not todo:
+            return
+        p = {k: v for k, v in params.items() if k != "pageToken"}
+        p["maxResults"] = 100
+        p["q"] = ((q or "") + " has:attachment").strip()
+        have = {x["id"] for x in (self.mo.gmail_call(self.S, "GET", "threads", p).get("threads") or [])}
+        withf = [t for t in todo if t["id"] in have]
+        for t in todo:
+            if t["id"] not in have:
+                cache[(t["id"], t.get("historyId", ""))] = []
+        if withf:
+            import urllib.parse as _up
+            fields = _up.quote("messages(payload(filename,parts(filename,parts(filename,parts(filename,parts(filename))))))", safe="(),")
+            got = self.mo.gmail_batch(self.S, ["threads/%s?format=full&fields=%s" % (t["id"], fields) for t in withf]) if hasattr(self.mo, "gmail_batch") else None
+            for t, g in zip(withf, got or [None] * len(withf)):
+                if not g:
+                    continue
+                names = []
+                for m_ in g.get("messages") or []:
+                    names += [n for n in mail_attach_names(m_.get("payload") or {}) if n not in names]
+                t["_atts"] = names
+                cache[(t["id"], t.get("historyId", ""))] = names
+        if len(cache) > 3000:
+            cache.clear()
 
     def _fill_list(self):
         sel = self.cur

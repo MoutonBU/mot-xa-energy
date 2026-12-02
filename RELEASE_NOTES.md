@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.547
+Current version: 1.86.548
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Attachment chips on Gmail too, with preview and right-click (1.86.548).** Gmail accounts now show the little file chips under the subject as well. Hover a chip for a moment to see the picture (or the first page of a PDF) next to it; click a chip to open the file without opening the mail; right-click it for *Open*, *Save as...* or *Open the mail*. Also fixed: on other (IMAP) accounts the grey text after a subject could show raw mail code (*This is a multipart message in MIME format...*); it now shows the start of the real message.
 - **Fix: earlier replies disappeared from a long email chain (other accounts) (1.86.547).** The program sent mail without its own Message-ID, so the copy kept in Sent had none, and when the other person answered, their reply pointed at an id the Sent copy did not have: the conversation split and your earlier replies seemed to vanish. Mail now carries its own Message-ID and Date from the moment it is sent. Conversations are also joined by subject and the people in them, so chains already split (older mail without ids) show together again.
 - **Attached files show in the mail list (1.86.546).** A conversation with attachments now shows a small chip for each file under its subject (coloured by type: PDF/pictures, Word, Excel, zip, drawings), and *+N* when there are more, like Gmail. It works for Gmail and for other (IMAP) accounts. The pictures the program itself puts into a signature or a pasted screenshot are not shown as files.
 - **New message window (1.86.545).** The close button (x) at the top is visible in light mode again, and the formatting buttons under the message (font, size, bold, italic, lists, link, emoji) are larger and easier to see and click.

@@ -309,20 +309,25 @@ def _snippet(raw, top_cte="", top_type=""):
         return ""
     t = raw
     cte, ctype = top_cte, top_type
-    if t.lstrip().startswith(b"--"):                           # multipart: look at the first part
-        head, _, body = t.partition(b"\r\n\r\n")
-        if not body:
-            head, _, body = t.partition(b"\n\n")
-        hp = head.decode("latin-1", "replace")
-        m = re.search(r"(?i)content-transfer-encoding:\s*([\w-]+)", hp)
-        cte = m.group(1) if m else ""
-        m = re.search(r"(?i)content-type:\s*([\w/+-]+)", hp)
-        ctype = m.group(1) if m else ""
-        if ctype.lower().startswith("multipart"):               # nested: its first part
-            head2, _, body2 = body.partition(b"\r\n\r\n")
-            body = body2 or body
-            cte, ctype = "", "text/plain"
-        t = body
+    if top_type.lower().startswith("multipart") or t.lstrip().startswith(b"--"):       # multipart: the first text part (the preamble 'This is a multipart message' and the part headers are skipped)
+        for _lvl in range(4):
+            bm = re.search(rb"(?m)^--[^\r\n]+\r?\n", t)
+            if not bm:
+                break
+            t = t[bm.end():]
+            head, _, body = t.partition(b"\r\n\r\n")
+            if not body:
+                head, _, body = t.partition(b"\n\n")
+            hp = head.decode("latin-1", "replace")
+            mm = re.search(r"(?i)content-transfer-encoding:\s*([\w-]+)", hp)
+            cte = mm.group(1) if mm else ""
+            mm = re.search(r"(?i)content-type:\s*([\w/+-]+)", hp)
+            ctype = mm.group(1) if mm else "text/plain"
+            t = body
+            if not ctype.lower().startswith("multipart"):
+                t = re.split(rb"(?m)^--", t)[0]                            # only this part, not the next one
+                break
+            cte = ""
     s = _dec_text(t, cte, ctype)
     if "<" in s and re.search(r"(?i)<(html|body|div|p|br|table)\b", s):
         s = re.sub(r"(?is)<(style|script|head).*?</\1>", " ", s)
