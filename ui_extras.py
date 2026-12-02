@@ -3620,7 +3620,34 @@ class _MailRow(_QSID):
             self._f = dict(n=fn, b=fb, star=fs, mn=_QFM(fn), mb=_QFM(fb))
         return self._c, self._f
 
+    def _hl_tokens(self):
+        """What the search box holds, as the words a row is looked for by: a stand number (3 or more digits) is looked for on its own."""
+        try:
+            q = self.page.search.text().strip().lower()
+        except Exception:
+            return ()
+        if getattr(self, "_hq", None) != q:
+            self._hq = q
+            ws = [w_ for w_ in re.split(r"\s+", q) if w_ and ":" not in w_ and w_ not in _SQ_DROP and w_ not in _SQ_EXT]
+            nums = [w_ for w_ in ws if re.fullmatch(r"\d{3,}\w*", w_)]
+            self._ht = tuple(nums or ws)
+        return self._ht
+
     def paint(self, p, opt, idx):
+        self._paint0(p, opt, idx)
+        tk = self._hl_tokens()
+        if tk:
+            hay = " ".join(str(idx.data(x) or "") for x in (ROLE_SUBJECT, ROLE_SNIP, ROLE_SENDER)) + " " + " ".join(str(a) for a in (idx.data(ROLE_ATTS) or []))
+            hay = hay.lower()
+            if all(w_ in hay for w_ in tk):                  # the row that holds the word or stand number gets a red frame
+                p.save()
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.setPen(QPen(QColor("#E01E37"), 3))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(opt.rect.adjusted(3, 2, -3, -2), 10, 10)
+                p.restore()
+
+    def _paint0(self, p, opt, idx):
         c, f = self._st(opt)
         r = opt.rect
         unread = bool(idx.data(ROLE_UNREAD))
