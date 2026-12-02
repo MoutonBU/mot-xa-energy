@@ -446,6 +446,11 @@ class AccountDialog(QDialog):
         self.bcc = QCheckBox("Send myself a copy of every email I send")
         self.bcc.setChecked(bool(self.S.get("smtp_bcc_me", True)))
         v.addWidget(self.bcc)
+        other = QLabel("<b>Other accounts:</b> any account you added in the Mail tab (Gmail or other email) can send the register too. "
+                       "Choose it under <b>Send from</b> on the <b>Check and send</b> page. The Gmail address book can be exported and imported there (<b>Address book</b>).")
+        other.setWordWrap(True)
+        other.setStyleSheet("color:gray;")
+        v.addWidget(other)
         v.addStretch(1)
         bar = QHBoxLayout()
         self.test_b = QPushButton("Send a test to myself")

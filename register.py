@@ -935,6 +935,32 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         self.ready_lbl.setWordWrap(True)
         self.ready_lbl.setStyleSheet("font-weight:700; padding:4px 0;")
         v.addWidget(self.ready_lbl)
+        class _FromBox(QComboBox):
+            def showPopup(s_):
+                page_.fill_from()                                     # the accounts of the Mail tab, read fresh each time it opens
+                super().showPopup()
+        page_ = self
+        fr = QHBoxLayout()
+        fr.addWidget(QLabel("<b>Send from</b>"))
+        self.from_pick = _FromBox()
+        self.from_pick.setMinimumWidth(320)
+        self.from_pick.setToolTip("Which email account sends this register: the Gmail account, or any other account you added in the Mail tab")
+        self.from_pick.activated.connect(lambda *_: self._from_chosen())
+        fr.addWidget(self.from_pick)
+        self.addr_btn = QPushButton("Address book  \u25BE")
+        am = QMenu(self.addr_btn)
+        am.addAction("Load my Gmail contacts", self.load_contacts_now)
+        am.addAction("Export my address book (CSV or vCard)...", self.export_contacts)
+        am.addAction("Import an address book (CSV or vCard)...", self.import_contacts)
+        self.addr_btn.setMenu(am)
+        self.addr_btn.setToolTip("Take your Gmail contacts to another account: export them to a file, or import a file here")
+        fr.addWidget(self.addr_btn)
+        fr.addStretch(1)
+        v.addLayout(fr)
+        try:
+            self.fill_from()
+        except Exception:
+            pass
         bar = QHBoxLayout()
         self.send_btn = QPushButton("Send to the client...")
         self.send_btn.setMinimumHeight(38)
@@ -2003,6 +2029,28 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         super().showEvent(ev)
         self.link_bar.refresh()
         self._contacts_state()
+
+    def fill_from(self):
+        """The 'Send from' list on the Check and send page: the main account and every other account of the Mail tab."""
+        try:
+            want = str(self._M().SETTINGS.get("register_from", "") or "")
+            self.from_pick.blockSignals(True)
+            self.from_pick.clear()
+            for lab, acct in self.send_accounts():
+                self.from_pick.addItem(lab, acct)
+            for i in range(self.from_pick.count()):
+                if want and want.lower() == self.from_pick.itemText(i).lower():
+                    self.from_pick.setCurrentIndex(i)
+            self.from_pick.blockSignals(False)
+        except Exception:
+            pass
+
+    def _from_chosen(self):
+        try:
+            self._M().SETTINGS["register_from"] = self.from_pick.currentText()
+            self._M().save_settings()
+        except Exception:
+            pass
 
     def export_contacts(self):
         """More > Export my address book: the Gmail contacts (read fresh when signed in with Google) plus any imported ones, as .csv or .vcf, to use in another account or program."""
