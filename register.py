@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (QDialog, QStackedWidget, QCheckBox, QGridLayout, 
                                QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 STATUSES = ["For information", "For comment", "For approval", "For council submission", "For tender", "For construction", "As built", "Superseded"]
-KEYS = ("on", "no", "title", "about", "size", "scale", "rev", "rdate", "pdfdate", "by", "comment", "status", "file")
-COLS = ["Send", "Drawing no.", "Drawing", "What it shows", "Size", "Scale", "Rev", "Rev date", "PDF'd", "Requested by", "What changed", "Status", "File"]
+KEYS = ("on", "no", "title", "about", "size", "scale", "rev", "rdate", "received", "pdfdate", "by", "comment", "status", "file")
+COLS = ["Send", "Drawing no.", "Drawing", "What it shows", "Size", "Scale", "Rev", "Rev date", "Received", "PDF'd", "Requested by", "What changed", "Status", "File"]
 BYS = ["", "Client request", "Council request", "Engineer", "Architect (own change)", "Site / contractor"]
 DATE_RE = r"(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{2,4})"
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
@@ -902,6 +902,10 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         rb = QPushButton("Remove selected")
         rb.clicked.connect(self.remove_row)
         gl.addWidget(rb)
+        rcb = QPushButton("Received on...")
+        rcb.setToolTip("Sets the date the selected drawings came in. It shows in the Received column and in the register that is sent out.")
+        rcb.clicked.connect(self.set_received)
+        gl.addWidget(rcb)
         ra = QPushButton("Remove all")
         ra.setToolTip("Takes every drawing out of this block's list (asks first).")
         ra.clicked.connect(self.remove_all)
@@ -954,8 +958,11 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         h = self.tab.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         h.setStretchLastSection(True)
-        for i, w in enumerate((46, 90, 230, 250, 60, 60, 45, 90, 90, 140, 360, 150, 180)):
+        self._colw = (46, 90, 230, 250, 60, 60, 45, 90, 95, 90, 140, 360, 150, 180)
+        for i, w in enumerate(self._colw):
             self.tab.setColumnWidth(i, w)
+        self.tab.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.tab.viewport().installEventFilter(self)                      # the columns are fitted to the frame whenever it changes size
         self.tab.itemChanged.connect(self._cell)
         v.addWidget(self.tab, 2)
         self.all_chk = QCheckBox("Show all details (size, scale, dates, who asked, status, file)")
@@ -1241,7 +1248,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             ("; reports: " + ", ".join(reps)) if reps else "",
             "  That is too big for one email: the send window can make the PDFs smaller or send them in several emails." if mb > 17 else ""))
 
-    SIMPLE = ("on", "no", "title", "rev", "comment")
+    SIMPLE = ("on", "no", "title", "rev", "received", "comment")
 
     def _hint(self, text):
         lb = QLabel(text)
@@ -1291,6 +1298,53 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         full = self.all_chk.isChecked()
         for i, k in enumerate(KEYS):
             self.tab.setColumnHidden(i, not (full or k in self.SIMPLE))
+        self._fit_columns()
+
+    def _fit_columns(self):
+        """The columns share the width of the frame, so the heading and the rows always line up and nothing runs out of the drawing register; with all the details on,
+        a column is never narrower than 70% of its normal width and the list scrolls sideways inside its frame."""
+        try:
+            W = self.tab.viewport().width()
+            vis = [i for i in range(len(KEYS)) if not self.tab.isColumnHidden(i)]
+            if W < 200 or not vis:
+                return
+            base = {i: self._colw[i] for i in vis}
+            sc = W / float(sum(base.values()))
+            sc = max(0.7, sc)
+            self.tab.horizontalHeader().setStretchLastSection(False)
+            for i in vis:
+                self.tab.setColumnWidth(i, max(40, int(base[i] * sc)))
+            self.tab.horizontalScrollBar().setValue(0)
+            self.tab.horizontalHeader().viewport().update()
+        except RuntimeError:
+            pass
+
+    def eventFilter(self, o, e):
+        try:
+            if o is self.tab.viewport() and e.type() == e.Type.Resize:
+                QTimer.singleShot(0, self._fit_columns)
+        except Exception:
+            pass
+        return super().eventFilter(o, e)
+
+    def set_received(self):
+        """The date the drawings came in, for the selected rows (or all ticked ones), kept in the register and printed in it."""
+        rows = self.rows()
+        sel = sorted({i.row() for i in self.tab.selectedItems()}) or [i for i, r in enumerate(rows) if r.get("on")]
+        sel = [i for i in sel if 0 <= i < len(rows)]
+        if not sel:
+            QMessageBox.information(self, "Received", "Click the drawings first (or tick them), then press Received on...")
+            return
+        t, ok = QInputDialog.getText(self, "Received on", "Date the %d drawing%s came in (for example 6 Nov 2026 or 2026-11-06):" % (len(sel), "" if len(sel) == 1 else "s"),
+                                     text=datetime.date.today().isoformat())
+        if not ok:
+            return
+        t = t.strip()
+        d = (norm_date(t) or t) if t else ""
+        for i in sel:
+            rows[i]["received"] = d
+        self.refresh()
+        self._counts()
 
     # ----- state -----
     def state(self):
@@ -2111,7 +2165,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         k = KEYS[it.column()]
         if k == "on":
             row["on"] = it.checkState() == Qt.CheckState.Checked
-        elif k in ("rdate", "pdfdate"):
+        elif k in ("rdate", "pdfdate", "received"):
             row[k] = norm_date(it.text()) or it.text().strip()
         else:
             row[k] = it.text().strip()
@@ -3008,12 +3062,12 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
                     cmt = e(cmt)
                 cells = (td(e(r.get("no", "")), bg=bg), td("<b>%s</b>" % e(r.get("title", "")), bg=bg), td(e(r.get("about", "")), bg=bg), td(e(r.get("size", "")), "center", bg),
                          td(e(r.get("scale", "")), "center", bg), td("<b>%s</b>" % e(r.get("rev", "")), "center", bg), td(e(r.get("rdate", "")), "center", bg),
-                         td(e(r.get("pdfdate", "")), "center", bg), td(cmt, bg=bg), td(e(r.get("status", "")), bg=bg))
+                         td(e(r.get("received", "")), "center", bg), td(e(r.get("pdfdate", "")), "center", bg), td(cmt, bg=bg), td(e(r.get("status", "")), bg=bg))
                 body += "<tr>%s</tr>" % "".join(cells)
             out.append('<h3 style="color:%s;margin-bottom:3px;">%s</h3>' % (RED, e(name)))
             out.append('<table width="100%%" border="0.6" cellspacing="0" style="font-size:8pt;"><tr>%s</tr>%s</table>' %
-                       ("".join((th("No.", 6), th("Drawing", 15), th("What it shows", 22), th("Size", 4), th("Scale", 5), th("Rev", 3), th("Rev date", 8),
-                                 th("PDF'd", 8), th("What changed", 19), th("Status", 10))), body))
+                       ("".join((th("No.", 6), th("Drawing", 14), th("What it shows", 18), th("Size", 4), th("Scale", 5), th("Rev", 3), th("Rev date", 8),
+                                 th("Received", 8), th("PDF'd", 8), th("What changed", 16), th("Status", 10))), body))
         out += self.index_parts()
         reps = self.reports_ticked()
         if reps:
@@ -3199,8 +3253,8 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
             return
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["Group", "Drawing no.", "Title", "What it shows", "Size", "Scale", "Rev", "Rev date", "PDF date", "Requested by", "What changed", "Change since last issue", "Status", "File"])
+            w.writerow(["Group", "Drawing no.", "Title", "What it shows", "Size", "Scale", "Rev", "Rev date", "Received", "PDF date", "Requested by", "What changed", "Change since last issue", "Status", "File"])
             for name, rows in self.groups_in_issue():
                 for r in rows:
-                    w.writerow([name] + [r.get(k, "") for k in ("no", "title", "about", "size", "scale", "rev", "rdate", "pdfdate", "by", "comment")] +
+                    w.writerow([name] + [r.get(k, "") for k in ("no", "title", "about", "size", "scale", "rev", "rdate", "received", "pdfdate", "by", "comment")] +
                                [self.change_of(r)[1], r.get("status", ""), r.get("file", "")])

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.573
+Current version: 1.86.574
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Drawing register: the drawings list stays inside its frame; new Received column (1.86.574).** The columns now share the width of the frame and are refitted whenever the window changes size, so the headings, the rows and the drop-downs line up and nothing runs out of the register (with all details on, the list scrolls sideways inside its own frame). New *Received* column (also in the short view) for the date the drawing came in: press *Received on...* to set it for the selected (or ticked) drawings, or type it in the cell. It is printed in the register that is sent out and in the CSV export.
 - **Updates: quick updates fit again from the 1.86.572 installer (1.86.573).** Every release since 1.86.566 was built as a full installer because the build still measured against an older one. From the full installer 1.86.572 on, small releases are quick (code only) updates again.
 - **Mail search: the email that holds the stand number gets a red frame (1.86.572).** When you search (for example 2062), the rows that contain that stand number (or all your words) in the subject, the text, the sender or a file name are drawn with a red frame, so you see at once which email it is among the results.
 - **Drawing register: save a development in a folder of your choice (1.86.571).** Next to *Stand* there is a *Folder...* button: choose where the registers of that development (for example Blue Hills) are kept. Every register of it is then also written there, one file per stand (*Stand 2061.mcpreg*), each time you work on it. Registers found in a development folder that are not on this computer yet (another computer, a shared or cloud folder) are brought in when you open *Find a register*. A new register for a development without a folder asks if you want one. The screen stays as it was.
