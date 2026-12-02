@@ -38,6 +38,9 @@ jobs:
           # Only program code changed since the last release -> a small code update (about a minute) instead of a new installer (about 12 minutes)
           KIND="$(python release_kind.py)"
           [ "$FORCE_FULL" = "true" ] && KIND=full
+          # Every release is a full installer that also carries a quick (code only) variant, so the update button always offers both choices.
+          # Only a commit message containing [code] makes a code-only release.
+          if ! git log -1 --format=%B | grep -q '\[code\]'; then KIND=full; fi
           # the installer version people have now: a code update is built for it (and a full release carries a quick variant for it too)
           BASE="$(gh release list --repo "$REL_REPO" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName' | tr -d 'v\r\n')"
           if [ "$KIND" = "code" ] && [ -z "$BASE" ]; then
