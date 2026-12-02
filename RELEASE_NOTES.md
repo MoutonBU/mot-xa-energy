@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.566
+Current version: 1.86.567
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **The saved-emails cache is kept tiny (1.86.567).** At most 120 conversations and 10 MB per account, nothing older than 21 days, and a conversation over 200 KB packed is not saved at all; the oldest go first.
 - **Opened emails are remembered on disk, so they open much faster (1.86.566).** Every conversation you open is saved on this computer (separately for each account; the newest 600 are kept). When you open it again, even after closing the program, it comes from the saved copy and Gmail is only asked when the conversation has changed or a new reply came in. This also means far fewer Gmail calls (fewer "quota exceeded" waits). The copy you send to yourself from the Drawing register goes to the account chosen in *Send from* (Gmail or other email), not the main account.
 - **Sending no longer looks frozen when Gmail is busy (1.86.565).** When Gmail answers "quota exceeded", sending now waits and tries again for up to about two minutes, and the sending bar says *Gmail is busy, trying again in N s* with a countdown instead of sitting at 99%. Works in the email window, the Drawing register and Send feedback.
 - **Drawing register: Send to client now really sends from the account you chose (1.86.564).** The *Send from* choice was only used by the order reply; *Send to the client...* still went out through the main Gmail account. It now sends through the chosen account (for example the mcparchitecture.co.za mailbox), with the From address and the Sent copy of that account.

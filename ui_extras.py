@@ -8888,19 +8888,27 @@ class MailPage(_QW):
         return None
 
     def _raw_put(self, tid, th):
-        import os as _o, gzip as _gz, json as _j
+        """Kept very small: a conversation over 200 KB (packed) is not saved, at most 120 conversations and 10 MB per account, nothing older than 21 days."""
+        import os as _o, gzip as _gz, json as _j, time as _t
         try:
             d = self._raw_dir()
-            with _gz.open(_o.path.join(d, re.sub(r"[^A-Za-z0-9_-]", "", tid) + ".json.gz"), "wt", encoding="utf-8") as f:
-                _j.dump(th, f)
+            fn = _o.path.join(d, re.sub(r"[^A-Za-z0-9_-]", "", tid) + ".json.gz")
+            with _gz.open(fn, "wt", encoding="utf-8", compresslevel=9) as f:
+                _j.dump(th, f, separators=(",", ":"))
+            if _o.path.getsize(fn) > 200000:
+                _o.remove(fn)
+                return
             n = self.__dict__["_raw_n"] = self.__dict__.get("_raw_n", 0) + 1
-            if n % 40 == 0:                                              # only the newest 600 are kept; nothing in the mailbox is touched
-                fs = sorted((_o.path.join(d, x) for x in _o.listdir(d)), key=lambda x: _o.path.getmtime(x), reverse=True)
-                for x in fs[600:]:
-                    try:
-                        _o.remove(x)
-                    except Exception:
-                        pass
+            if n % 10 == 0:
+                fs = sorted(((_o.path.getmtime(x), _o.path.getsize(x), x) for x in (_o.path.join(d, y) for y in _o.listdir(d))), reverse=True)
+                tot = 0
+                for i_, (mt, sz, x) in enumerate(fs):
+                    tot += sz
+                    if i_ >= 120 or tot > 10000000 or _t.time() - mt > 21 * 86400:
+                        try:
+                            _o.remove(x)
+                        except Exception:
+                            pass
         except Exception:
             pass
 
