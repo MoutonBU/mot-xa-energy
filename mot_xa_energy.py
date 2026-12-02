@@ -13508,7 +13508,14 @@ class MainWindow(QMainWindow):
             if res["ver"] > cur and cur:
                 self._gh_new = res
                 self._update_ready = True
-                self.update_btn.setText("\u27F3  Update available (version %s%s) - click to update" % (vtext(res["ver"]), ", quick" if res.get("kind") == "code" else (", quick or full" if res.get("alt") else "")))
+                self.update_btn.setText("\u27F3  Update available (you have %s, new version %s%s) - click to update" % (vtext(cur), vtext(res["ver"]), ", quick" if res.get("kind") == "code" else (", quick or full" if res.get("alt") else "")))
+                try:
+                    _exe = sys.executable if FROZEN else os.path.abspath(__file__)
+                    _tip = "Running: %s\nInstaller version: %s   Code version in use: %s\nProgram folder: %s" % (vtext(cur), vtext(installed_version()), os.environ.get("MOT_CODE_VER", "-"), os.path.dirname(_exe))
+                    self.update_btn.setToolTip(_tip)
+                    self._upd_log("update check: " + _tip.replace("\n", " | ") + " | latest " + vtext(res["ver"]) + " " + str(res.get("kind")) + (" +quick" if res.get("alt") else ""))
+                except Exception:
+                    pass
                 self.update_btn.show()
                 self.update_act.setText("Update available - click to install")
                 if not manual:
