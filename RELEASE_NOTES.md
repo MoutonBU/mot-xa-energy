@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.572
+Current version: 1.86.573
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Updates: quick updates fit again from the 1.86.572 installer (1.86.573).** Every release since 1.86.566 was built as a full installer because the build still measured against an older one. From the full installer 1.86.572 on, small releases are quick (code only) updates again.
 - **Mail search: the email that holds the stand number gets a red frame (1.86.572).** When you search (for example 2062), the rows that contain that stand number (or all your words) in the subject, the text, the sender or a file name are drawn with a red frame, so you see at once which email it is among the results.
 - **Drawing register: save a development in a folder of your choice (1.86.571).** Next to *Stand* there is a *Folder...* button: choose where the registers of that development (for example Blue Hills) are kept. Every register of it is then also written there, one file per stand (*Stand 2061.mcpreg*), each time you work on it. Registers found in a development folder that are not on this computer yet (another computer, a shared or cloud folder) are brought in when you open *Find a register*. A new register for a development without a folder asks if you want one. The screen stays as it was.
 - **Drawing register: find a register by development and stand (1.86.570).** Each register now has a *Development* (for example Sammy Marks Ext 5) and a *Stand* number, shown beside the register button. Click the register button to open *Find a register*: type a stand number, development or client and the list filters at once; with nothing typed you see your 5 most recent registers, then every development with its stands in number order (folded open or closed). *+ New register...* asks for the development (a list of the ones you already have) and the stand, names the register for you, and can start with the client and contacts of the register that is open. Older registers named like "SM X 50 STAND 2061" are sorted in automatically; change the two boxes any time.
