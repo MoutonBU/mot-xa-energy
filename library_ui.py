@@ -57,6 +57,16 @@ class LibraryDialog(QDialog):
         b2.addWidget(self.b_cat)
         b2.addStretch(1)
         v.addLayout(b2)
+        fm = QHBoxLayout()
+        fm.addWidget(QLabel("Zoning scheme / by-laws for any municipality:"))
+        self.mun = QLineEdit()
+        self.mun.setPlaceholderText("e.g. Knysna, Stellenbosch, Mangaung, Msunduzi, Tshwane ...")
+        self.mun.returnPressed.connect(self._find)
+        fm.addWidget(self.mun, 1)
+        self.b_find = QPushButton("Find and add")
+        self.b_find.clicked.connect(self._find)
+        fm.addWidget(self.b_find)
+        v.addLayout(fm)
         line = QLabel("<b>Internet</b>")
         v.addWidget(line)
         self.web = QCheckBox("Let the offline AI search the internet when your library does not have the answer")
@@ -136,8 +146,27 @@ class LibraryDialog(QDialog):
             self.sig.done.emit(msg)
         threading.Thread(target=work, daemon=True).start()
 
-    def _done_cat(self):
-        self.b_cat.setEnabled(True)
+    def _find(self):
+        import library_catalog as CAT
+        name = self.mun.text().strip()
+        if not name:
+            self.status.setText("Type the municipality or town name first.")
+            return
+        for b in (self.b_find, self.b_cat, self.b_idx):
+            b.setEnabled(False)
+        self.bar.setVisible(True)
+        self.bar.setRange(0, 0)
+        folder = self.dir.text()
+
+        def work():
+            try:
+                saved, msg = CAT.find_municipality(name, folder, lambda t, a, b: self.sig.prog.emit(t, a, b))
+                if saved:
+                    LIB.index(folder, lambda t, a, b: self.sig.prog.emit(t, a, b))
+            except Exception as e:
+                msg = "It stopped: %s" % e
+            self.sig.done.emit(msg)
+        threading.Thread(target=work, daemon=True).start()
 
     def _prog(self, t, a, b):
         self.status.setText(t)
@@ -170,5 +199,6 @@ class LibraryDialog(QDialog):
         self.bar.setVisible(False)
         self.b_idx.setEnabled(True)
         self.b_cat.setEnabled(True)
+        self.b_find.setEnabled(True)
         self.status.setText(msg)
         self._fill()
