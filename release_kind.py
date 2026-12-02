@@ -1,7 +1,7 @@
 """Decides how a release is built: prints 'code' when only program code changed since the previous release (a small zip of the .py files
 is enough), otherwise 'full' (a new installer). Used by the build workflow.
 
-Full when: any file other than .py / notes / sql changed, a .py file imports a library no file imported at the previous release
+Full when: the release is big (BIG_FILES / BIG_LINES), any file other than .py / notes / sql changed, a .py file imports a library no file imported at the previous release
 (the installer would not contain it), or the commit message contains [full]."""
 import ast
 import os
@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 
+BIG_FILES, BIG_LINES = 12, 2500        # more than this since the last installer: a full installer; less: a quick (code only) update
 CODE_OK = re.compile(r"^(.*\.py|RELEASE_NOTES\.md|RELEASE_NUMBER|FULL_BASE|README\.md|.*\.sql|\.github/.*)$")   # workflows never go into the installer
 
 
@@ -73,6 +74,17 @@ def decide():
     added = sorted(x for x in new - old if x.split(".")[0] not in local and x != "__future__")
     if added:
         return "full", "new imports since the last installer: " + ", ".join(added[:8])
+    # a big release (many files or many lines since the last installer) is worth a full installer; a small one is only a quick update
+    msg = git("log", "-1", "--format=%B")
+    if "[quick]" not in msg and "[code]" not in msg:
+        files, lines = 0, 0
+        for ln in git("diff", "--numstat", base, "HEAD", "--", "*.py").split("\n"):
+            p = ln.split("\t")
+            if len(p) == 3 and not os.path.basename(p[2]).startswith("test_"):
+                files += 1
+                lines += (int(p[0]) if p[0].isdigit() else 0) + (int(p[1]) if p[1].isdigit() else 0)
+        if files >= BIG_FILES or lines >= BIG_LINES:
+            return "full", "large release (%d program files, %d lines changed since the last installer)" % (files, lines)
     return "code", "only program code changed"
 
 
