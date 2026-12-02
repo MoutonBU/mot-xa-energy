@@ -7298,8 +7298,9 @@ class MailPage(_QW):
             self.pick_label(none, set(), move=True, at=at)
 
     def _recent_sweep(self):
-        """Every few minutes: conversations of the last 3 days you wrote in that are no longer in the Inbox (Gmail files a sent reply under Sent only) and in which somebody wrote back
-        or you carry on a conversation, go back in the Inbox, with their labels, until you press Done. One you filed with Done stays filed unless something newer arrived in it."""
+        """Every few minutes, and only the LAST 3 DAYS (never the old mailbox): a conversation that is not in the Inbox (filed in one of your labels, or only under Sent) and in which somebody
+        wrote NEW mail after you filed it goes back in the Inbox, keeping its labels, so a reply is never missed. One you filed (Done, Move to, Archive) stays filed until something newer arrives in it.
+        A conversation under your own label only comes back for a new email from somebody else; your own sent reply never takes it out of its label."""
         if self.S.get("imap_host") or not self.S.get("gmail_modify"):
             return
         now = _time.time()
@@ -7309,22 +7310,32 @@ class MailPage(_QW):
         S = self.S
         done = dict(self.G.get("mail_done") or {})
         TABS = ("CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS")
+        limit_ms = (now - 3 * 86400) * 1000
 
         def work():
             n = 0
-            j = self.mo.gmail_call(S, "GET", "threads", {"q": "in:sent -in:inbox -in:trash -in:spam -has:userlabels newer_than:3d", "maxResults": 30}) or {}
+            j = self.mo.gmail_call(S, "GET", "threads", {"q": "-in:inbox -in:trash -in:spam -in:drafts newer_than:3d", "maxResults": 40}) or {}
             for t in j.get("threads", []) or []:
                 try:
                     th = self.mo.gmail_call(S, "GET", "threads/%s" % t["id"], {"format": "minimal"})
-                    ms = [m for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or [])]
-                    if not any("SENT" in (m.get("labelIds") or []) for m in ms) or not any("SENT" not in (m.get("labelIds") or []) and "DRAFT" not in (m.get("labelIds") or []) for m in ms):
+                    ms = [m for m in th.get("messages", []) or [] if "TRASH" not in (m.get("labelIds") or []) and "DRAFT" not in (m.get("labelIds") or [])]
+                    if not ms:
+                        continue
+                    last = max(ms, key=lambda m: int(m.get("internalDate") or 0))
+                    newest = int(last.get("internalDate") or 0)
+                    if newest < limit_ms:
+                        continue                                            # nothing in the last 3 days: never touched
+                    labelled = any(_is_user_label(x) for m in ms for x in (m.get("labelIds") or []))
+                    incoming = "SENT" not in (last.get("labelIds") or [])
+                    if labelled and not incoming:
+                        continue                                            # your own reply does not take it out of its label
+                    if not incoming and not any("SENT" not in (m.get("labelIds") or []) for m in ms):
                         continue                                            # not a conversation: only you wrote
-                    if any(_is_user_label(x) for m in ms for x in (m.get("labelIds") or [])):
-                        continue                                            # filed under a label of yours: it NEVER goes back to the Inbox by itself
-                    newest = max(int(m.get("internalDate") or 0) for m in ms)
                     dts = done.get(t["id"])
                     if dts and newest <= dts + 8000:
-                        continue                                            # you filed it with Done and nothing newer came
+                        continue                                            # you filed it and nothing newer came
+                    if not dts and not incoming:
+                        continue
                     self.mo.gmail_call(S, "POST", "threads/%s/modify" % t["id"], body={"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": list(TABS)})
                     n += 1
                 except Exception as e:
