@@ -51,6 +51,10 @@ class LibraryDialog(QDialog):
         self.b_idx = QPushButton("Read new and changed documents")
         self.b_idx.clicked.connect(self._index)
         b2.addWidget(self.b_idx)
+        self.b_cat = QPushButton("Download the free reference documents")
+        self.b_cat.setToolTip("Fetches free official South African documents (building regulations, XA, NHBRC rules and requirements, Mossel Bay zoning by-law, guides) into the library folder.")
+        self.b_cat.clicked.connect(self._catalog)
+        b2.addWidget(self.b_cat)
         b2.addStretch(1)
         v.addLayout(b2)
         line = QLabel("<b>Internet</b>")
@@ -108,6 +112,33 @@ class LibraryDialog(QDialog):
         self.S["ai_web"] = bool(on)
         self.save()
 
+    def _catalog(self):
+        import library_catalog as CAT
+        folder = self.dir.text()
+        if not CAT.missing(folder):
+            self.status.setText("All the free reference documents are already in the library.")
+            return
+        self.b_cat.setEnabled(False)
+        self.b_idx.setEnabled(False)
+        self.bar.setVisible(True)
+        self.bar.setRange(0, 0)
+
+        def work():
+            try:
+                got, failed = CAT.fetch(folder, lambda t, a, b: self.sig.prog.emit(t, a, b))
+                LIB.index(folder, lambda t, a, b: self.sig.prog.emit(t, a, b))
+                msg = "%d documents downloaded and read." % len(got)
+                if failed:
+                    msg += " Not available right now (try again later): %s." % "; ".join(failed[:3])
+                msg += " Still add your own SANS 10400 parts (incl. XA and O), SANS 204 and the NHBRC Home Building Manual with 'Add files...' (they are paid, copyrighted documents)."
+            except Exception as e:
+                msg = "It stopped: %s" % e
+            self.sig.done.emit(msg)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _done_cat(self):
+        self.b_cat.setEnabled(True)
+
     def _prog(self, t, a, b):
         self.status.setText(t)
         self.bar.setRange(0, max(1, b))
@@ -138,5 +169,6 @@ class LibraryDialog(QDialog):
     def _done(self, msg):
         self.bar.setVisible(False)
         self.b_idx.setEnabled(True)
+        self.b_cat.setEnabled(True)
         self.status.setText(msg)
         self._fill()
