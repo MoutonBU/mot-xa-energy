@@ -2504,7 +2504,7 @@ class InboxDialog(QDialog):
         self.setMinimumWidth(560)
         v = QVBoxLayout(self)
         t = QLabel("The program only looks at unread mail from the <b>email addresses of your companies</b> (right-click a company > Edit) and from the addresses you list below, "
-                   "whatever the subject says; mail from anyone else is ignored (unless you tick the subject option below). Each email found is split into one order per house and added to the area's square marked <b>New</b>; a later email about a "
+                   "whatever the subject says; mail from anyone else is ignored (unless a company or area has its own subject words). Each email found is split into one order per house and added to the area's square marked <b>New</b>; a later email about a "
                    "house that already has its order is added to that order as a <b>change</b>. An estate that is not there yet gets its own square. "
                    "The program only reads; it never deletes or changes your mail.")
         t.setWordWrap(True)
@@ -2517,9 +2517,6 @@ class InboxDialog(QDialog):
         self.allow.clicked.connect(self._allow)
         v.addWidget(self.allow)
         f = QFormLayout()
-        self.words = QLineEdit(self.S.get("inbox_words", "order, orders, bestelling, bestellings"))
-        self.words.setPlaceholderText("order, new order, bestelling")
-        f.addRow("Extra subject words (optional)", self.words)
         self.froms = QPlainTextEdit("\n".join(self.S.get("inbox_from", [])))
         self.froms.setFixedHeight(80)
         self.froms.setPlaceholderText("client@example.co.za\n@developer.co.za")
@@ -2533,10 +2530,10 @@ class InboxDialog(QDialog):
         self.on = QCheckBox("Watch my inbox while the program is open")
         self.on.setChecked(bool(self.S.get("inbox_on")))
         v.addWidget(self.on)
-        self.subj = QCheckBox("Also look at mail from anyone whose SUBJECT has these words, area names or short codes (off: only the addresses of your companies and the list above)")
-        self.subj.setChecked(bool(self.S.get("inbox_subject_search", False)))
-        self.subj.setStyleSheet("")
-        v.addWidget(self.subj)
+        hint = QLabel("Subject words belong to a company or an area: right-click a company or area > Edit and fill in its email words. Mail whose subject has those words is looked at too.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:gray;")
+        v.addWidget(hint)
         self.auto = QCheckBox("Start the program with Windows and keep it in the tray, so orders are never missed after a restart")
         self.auto.setChecked(bool(self.S.get("start_with_windows", False)))
         self.auto.setVisible(sys.platform == "win32")
@@ -2596,12 +2593,12 @@ class InboxDialog(QDialog):
             return
         if self.on.isChecked() and not S.get("inbox_on") and not self.old.isChecked():
             S["inbox_baseline"] = True            # the first look only notes what is already there
-        S["inbox_subject_search"] = self.subj.isChecked()
+        S["inbox_subject_search"] = False                     # subject words are now set per company / area
         if sys.platform == "win32":
             S["start_with_windows"] = self.auto.isChecked()
             self.M.set_autostart(self.auto.isChecked())
         S["inbox_from"] = [x.strip() for x in re.split(r"[\n,;]+", self.froms.toPlainText()) if x.strip() and ("@" in x)]
-        S["inbox_words"], S["inbox_secs"], S["inbox_on"] = self.words.text().strip() or "order, orders, bestelling, bestellings", self.secs.value(), self.on.isChecked()
+        S["inbox_secs"], S["inbox_on"] = self.secs.value(), self.on.isChecked()
         if self.old.isChecked():
             S["inbox_seen"] = []
             S.pop("inbox_baseline", None)
@@ -3423,7 +3420,7 @@ class LogMixin:
             S["inbox_seen"], S["inbox_seen_v"] = [], 3            # emails set aside by earlier versions (Maybe orders...) are looked at again
         # Check now looks at every unread match again (an email already in the list is recognised by its id and its content, so nothing is added twice)
         senders = list(S.get("inbox_from", [])) + [x for c in self.companies for x in self._company_emails(c)]
-        by_subject = bool(S.get("inbox_subject_search", False))
+        by_subject = self._subject_search()
         if not senders and not by_subject:
             self._inbox_busy = False
             self._inbox_label("no email addresses yet: right-click a company > Edit and list the addresses to look at")
@@ -3451,12 +3448,15 @@ class LogMixin:
         explicit = [c.strip().upper() for c in re.split(r"[,;\s]+", a.get("codes", "")) if c.strip()]
         return explicit + [c for c in self._derived_codes(a["name"]) if c not in explicit]
 
+    def _subject_search(self):
+        """Mail from other senders is looked at only when a company or an area has its own subject words (its email words)."""
+        return any(str(x.get("keys", "")).strip() for x in list(self.companies) + list(self.areas))
+
     def _search_words(self):
         """The subject words the Gmail search uses: your own words, the order words, and for every area its name, its email words and its short codes (BH, BHE...).
         Only the subject is searched, never the whole email."""
         S = self._M().SETTINGS
-        words = [w.strip() for w in re.split(r"[,;\n]", S.get("inbox_words", "") or "") if w.strip()]
-        words += ["order", "orders", "bestelling", "bestellings", "extension", "ext", "uitbreiding"]
+        words = ["order", "orders", "bestelling", "bestellings", "extension", "ext", "uitbreiding"]
         for c in self.companies:
             words += [c["name"]] + [k.strip() for k in re.split(r"[,;\n]", c.get("keys", "")) if k.strip()]
         for a in self.areas:
@@ -3637,7 +3637,7 @@ class LogMixin:
         if not base and self.isVisible():
             okl = list(S.get("inbox_from", [])) + [x for c in self.companies for x in self._company_emails(c)]
             cands = [it for it in items if (it["id"] not in seen or st["force"]) and it["id"] not in have_ids
-                     and (S.get("inbox_subject_search", False) or self._addr_in(mail_inbox.sender_addr(it["from"]), okl))]
+                     and (self._subject_search() or self._addr_in(mail_inbox.sender_addr(it["from"]), okl))]
             if len(cands) >= 6 and not self._confirm_import(cands):
                 self._inbox_label("import cancelled: %d emails left unread in Gmail, press Check now to bring them in" % len(cands))
                 return
@@ -3653,7 +3653,7 @@ class LogMixin:
                 continue
             if mail_inbox.ROBOT.search(mail_inbox.sender_addr(it["from"])):
                 continue
-            if not S.get("inbox_subject_search", False) and not self._addr_in(mail_inbox.sender_addr(it["from"]),
+            if not self._subject_search() and not self._addr_in(mail_inbox.sender_addr(it["from"]),
                                                                               list(S.get("inbox_from", [])) + [x for c in self.companies for x in self._company_emails(c)]):
                 continue                                           # not from an address you listed
             self._process_email(it, st)
