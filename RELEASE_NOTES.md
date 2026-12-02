@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.576
+Current version: 1.86.577
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Orders: watch the Gmail inbox, the other email inbox, or both (1.86.577).** *Watch my inbox for orders...* now lists your accounts with a tick box each (the main Gmail account and every account of the Mail tab, including the non-Gmail ones such as mcparchitecture.co.za). Tick the inbox or inboxes to watch; the program reads unread mail from your companies' addresses (or with the subject words) in each of them, and never marks it as read or changes it.
 - **Quick updates measured against installer 1.86.575 (1.86.576).** Small releases are quick updates again from the 1.86.575 installer.
 - **Updates are found even when GitHub's list is behind (1.86.575).** GitHub's list of releases can be hours behind: a new release is there but the list does not show it, so the program said "You have the latest version". It now also asks for the next versions by their own address, so a new version is found at once. This release is a full installer: install it once, and updates are found from then on.
 - **Drawing register: the drawings list stays inside its frame; new Received column (1.86.574).** The columns now share the width of the frame and are refitted whenever the window changes size, so the headings, the rows and the drop-downs line up and nothing runs out of the register (with all details on, the list scrolls sideways inside its own frame). New *Received* column (also in the short view) for the date the drawing came in: press *Received on...* to set it for the selected (or ticked) drawings, or type it in the cell. It is printed in the register that is sent out and in the CSV export.

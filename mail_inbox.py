@@ -538,3 +538,65 @@ def fetch_new(S, keywords, seen, folder, days=4, limit=15, stubs=False, senders=
         rec["id"] = m["id"]
         out.append(rec)
     return out
+
+
+def fetch_new_imap(S, keywords, seen, days=4, limit=15, stubs=False, senders=(), by_subject=True):
+    """The same as fetch_new for a non-Gmail account (read over IMAP, nothing is marked as read): unread Inbox mail of the last days whose sender is one of
+    the listed addresses (or @domains), or whose subject has one of the words. Ids look like imap:<account>:<uid>."""
+    import mail_imap
+    import datetime as _dt
+    words = [w.strip().lower() for w in re.split(r"[,;\n]", keywords or "") if w.strip()] or ["order", "orders"]
+    frm = [x.strip().lower() for x in senders if "@" in str(x)]
+    if not frm and not by_subject:
+        return []
+    me = str(S.get("mail_address") or S.get("imap_user") or "").lower()
+
+    def sender_ok(addr):
+        a = (addr or "").lower()
+        return any((a == f) or (f.startswith("@") and a.endswith(f)) or (not f.startswith("@") and f in a and "@" in f and a.endswith(f)) for f in frm)
+
+    def fn(c):
+        from email.utils import parseaddr
+        from email.header import decode_header, make_header
+        c.select("INBOX", readonly=True)
+        since = (_dt.date.today() - _dt.timedelta(days=days)).strftime("%d-%b-%Y")
+        typ, d = c.uid("SEARCH", None, "UNSEEN", "SINCE", since)
+        uids = (d[0] or b"").split()[::-1][:80]
+        out = []
+        for u in uids:
+            mid = "imap:%s:%s" % (me, u.decode())
+            if mid in seen:
+                continue
+            typ, dd = c.uid("FETCH", u, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
+            hdr = b""
+            for part in dd or []:
+                if isinstance(part, tuple):
+                    hdr += part[1]
+            m = email.message_from_bytes(hdr)
+            addr = parseaddr(str(m.get("From", "")))[1].lower()
+            try:
+                subj = str(make_header(decode_header(str(m.get("Subject", "")))))
+            except Exception:
+                subj = str(m.get("Subject", ""))
+            if addr and addr == me:
+                continue
+            ok_s = bool(frm) and sender_ok(addr)
+            ok_w = by_subject and any(w in subj.lower() for w in words)
+            if not (ok_s or ok_w):
+                continue
+            if stubs:
+                out.append({"id": mid, "subject": "", "from": "", "date": "", "body": "", "html": "", "raw": b"", "path": ""})
+            else:
+                typ, dd = c.uid("FETCH", u, "(BODY.PEEK[])")
+                raw = b""
+                for part in dd or []:
+                    if isinstance(part, tuple):
+                        raw = part[1]
+                if raw:
+                    rec = read_eml(raw)
+                    rec["id"] = mid
+                    out.append(rec)
+            if len(out) >= limit:
+                break
+        return out
+    return mail_imap._run(S, fn)

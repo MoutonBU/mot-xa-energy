@@ -2632,7 +2632,7 @@ class InboxDialog(QDialog):
         self.S = self.M.SETTINGS
         import mail_oauth
         self.mo = mail_oauth
-        self.setWindowTitle("Watch my Gmail inbox for orders")
+        self.setWindowTitle("Watch my inbox for orders")
         self.setMinimumWidth(560)
         v = QVBoxLayout(self)
         t = QLabel("The program only looks at unread mail from the <b>email addresses of your companies</b> (right-click a company > Edit) and from the addresses you list below, "
@@ -2641,6 +2641,15 @@ class InboxDialog(QDialog):
                    "The program only reads; it never deletes or changes your mail.")
         t.setWordWrap(True)
         v.addWidget(t)
+        v.addWidget(QLabel("<b>Which inbox is watched</b> (tick one or both):"))
+        self.acc_chk = []
+        for lab_, a_ in self.host.send_accounts():
+            cb = QCheckBox(lab_.replace(" (main account)", "") + ("   (Gmail)" if (a_ is None or a_.get("kind") != "imap") else ""))
+            key = str((a_ or {}).get("address") or "").lower() if a_ else "main"
+            cb.setProperty("key", key)
+            cb.setChecked(key in (self.S.get("inbox_accounts") or ["main"]))
+            self.acc_chk.append(cb)
+            v.addWidget(cb)
         self.status = QLabel("")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
@@ -2720,9 +2729,14 @@ class InboxDialog(QDialog):
 
     def _save(self):
         S = self.S
-        if self.on.isChecked() and not (self.mo.signed_in(S, "gmail") and S.get("gmail_read")):
-            QMessageBox.information(self, "Gmail inbox", "Press Allow Gmail reading first.")
+        chosen = [str(c.property("key")) for c in self.acc_chk if c.isChecked()]
+        if self.on.isChecked() and not chosen:
+            QMessageBox.information(self, "Inbox", "Tick the inbox to watch first.")
             return
+        if self.on.isChecked() and "main" in chosen and not (self.mo.signed_in(S, "gmail") and S.get("gmail_read")):
+            QMessageBox.information(self, "Gmail inbox", "Press Allow Gmail reading first (or untick the Gmail inbox).")
+            return
+        S["inbox_accounts"] = chosen or ["main"]
         if self.on.isChecked() and not S.get("inbox_on") and not self.old.isChecked():
             S["inbox_baseline"] = True            # the first look only notes what is already there
         S["inbox_subject_search"] = False                     # subject words are now set per company / area
@@ -3521,7 +3535,7 @@ class LogMixin:
     def _inbox_label(self, extra=""):
         S = self._M().SETTINGS
         on = bool(S.get("inbox_on"))
-        txt = ("Watching Gmail (every %d s)" % InboxDialog._secs(S)) if on else "Not watching Gmail"
+        txt = ("Watching your inbox (every %d s)" % InboxDialog._secs(S)) if on else "Not watching your inbox"
         bad = bool(re.search(r"could not|no email addresses|press Watch|not allowed|sign in|expired|cancelled", extra, re.I))
         busy = bool(re.search(r"checking|still", extra, re.I))
         col = "#ff4d5e" if bad else ("#d8932f" if (busy or not on) else "#3fb868")
@@ -3529,16 +3543,34 @@ class LogMixin:
         self.inbox_lbl.setStyleSheet("font-weight:700;color:%s;" % col)
         self.inbox_lbl.setToolTip("Green: Gmail is being watched. Amber: not watching or checking now. Red: something needs your attention.")
 
+    def _watch_targets(self):
+        """[(kind, settings view)] of the inboxes that are watched: the main Gmail account and/or the other accounts of the Mail tab (Gmail or other email)."""
+        S = self._M().SETTINGS
+        import mail_oauth as mo
+        want = [str(x).lower() for x in (S.get("inbox_accounts") or ["main"])]
+        out = []
+        if "main" in want and mo.signed_in(S, "gmail") and S.get("gmail_read") is not False:
+            out.append(("gmail", S))
+        for a in S.get("mail_accounts") or []:
+            ad = str(a.get("address") or "").lower()
+            if ad and ad in want:
+                v = self.account_view(a)
+                if a.get("kind") == "imap":
+                    out.append(("imap", v))
+                elif mo.signed_in(v, "gmail") and v.get("gmail_read") is not False:
+                    out.append(("gmail", v))
+        return out
+
     def inbox_check(self, manual=False):
         M = self._M()
         S = M.SETTINGS
         try:
-            import mail_oauth as mo
-            allowed = bool(mo.signed_in(S, "gmail") and S.get("gmail_read") is not False)
+            targets = self._watch_targets()
         except Exception:
-            allowed = False
+            targets = []
+        allowed = bool(targets)
         if manual and not allowed:
-            self._inbox_label("press Watch my Gmail inbox for orders... and allow Gmail reading once")
+            self._inbox_label("press Watch my inbox for orders... and allow Gmail reading once")
             return
         if not (allowed and (S.get("inbox_on") or manual)) or self._inbox_busy:
             if manual and self._inbox_busy:
@@ -3560,11 +3592,17 @@ class LogMixin:
         words, seen, folder = self._search_words(), (set() if manual else set(S.get("inbox_seen", []))), os.path.join(M._user_data_dir(), "inbox")
 
         def work():
-            try:
-                import mail_inbox
-                self.inbox_done.emit(mail_inbox.fetch_new(S, words, seen, folder, stubs=bool(S.get("inbox_baseline")), senders=senders, by_subject=by_subject), "")
-            except Exception as ex:
-                self.inbox_done.emit([], str(ex))
+            res, err = [], ""
+            import mail_inbox
+            for kind, view in targets:
+                try:
+                    if kind == "imap":
+                        res += mail_inbox.fetch_new_imap(view, words, seen, stubs=bool(S.get("inbox_baseline")), senders=senders, by_subject=by_subject)
+                    else:
+                        res += mail_inbox.fetch_new(view, words, seen, folder, stubs=bool(S.get("inbox_baseline")), senders=senders, by_subject=by_subject)
+                except Exception as ex:
+                    err = err or str(ex)
+            self.inbox_done.emit(res, "" if res else err)
         threading.Thread(target=work, daemon=True).start()
 
     @staticmethod
@@ -3922,7 +3960,7 @@ class LogMixin:
         return ""
 
     def _gmail_bar(self, bar):
-        b = QPushButton("Watch my Gmail inbox for orders...")
+        b = QPushButton("Watch my inbox for orders...")
         b.setStyleSheet("font-weight:700;")
         b.clicked.connect(self.inbox_dialog)
         self.inbox_btn = b
