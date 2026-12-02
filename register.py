@@ -949,7 +949,7 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         more = QPushButton("More")
         more.setMinimumHeight(38)
         menu = QMenu(more)
-        for text, fn in (("Email account...", self.email_account), ("My email signature...", self.my_signature), ("Load my Gmail contacts", self.load_contacts_now), ("I sent it another way: record it as issued", self.mark_issued), ("Continue from an earlier issue I already sent...", self.continue_from_earlier), (None, None),
+        for text, fn in (("Email account...", self.email_account), ("My email signature...", self.my_signature), ("Load my Gmail contacts", self.load_contacts_now), ("Export my address book (for other accounts)...", self.export_contacts), ("Import an address book (CSV or vCard)...", self.import_contacts), ("I sent it another way: record it as issued", self.mark_issued), ("Continue from an earlier issue I already sent...", self.continue_from_earlier), (None, None),
                          ("Rename this block or house", self.rename_group), ("Delete this block or house", self.del_group),
                          ("Move the selected drawing up", lambda: self.move(-1)), ("Move the selected drawing down", lambda: self.move(1)),
                          ("Read the PDFs again (after you re-saved them)", self.reread), (None, None),
@@ -2002,6 +2002,51 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
     def showEvent(self, ev):
         super().showEvent(ev)
         self.link_bar.refresh()
+        self._contacts_state()
+
+    def export_contacts(self):
+        """More > Export my address book: the Gmail contacts (read fresh when signed in with Google) plus any imported ones, as .csv or .vcf, to use in another account or program."""
+        import contacts
+        from PySide6.QtWidgets import QApplication, QFileDialog
+        M = self._M()
+        items = None
+        try:
+            S = M.SETTINGS
+            import mail_oauth
+            if mail_oauth.signed_in(S, "gmail"):
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    got = contacts.fetch(S)
+                    contacts.save(M, got)
+                finally:
+                    QApplication.restoreOverrideCursor()
+        except Exception as ex:
+            QMessageBox.information(self, "Address book", "Could not read Gmail just now (%s). The copy saved on this computer is exported instead." % ex)
+        items = contacts.all_contacts(M)
+        if not items:
+            QMessageBox.information(self, "Address book", "There are no contacts yet. Sign in with Google (Email account...) and allow contacts, or import a file.")
+            return
+        dest, _ = QFileDialog.getSaveFileName(self, "Export the address book", os.path.join(os.path.expanduser("~"), "Documents", "MCP address book.csv"), "CSV (*.csv);;vCard (*.vcf)")
+        if not dest:
+            return
+        try:
+            n = contacts.export_file(M, dest, items)
+            QMessageBox.information(self, "Address book", "%d contacts saved in %s.\nImport it into another account or program, or use More > Import an address book here." % (n, dest))
+        except Exception as ex:
+            QMessageBox.warning(self, "Address book", "Could not save it: %s" % ex)
+
+    def import_contacts(self):
+        """More > Import an address book: a .csv (Google, Outlook or plain Name,Email) or .vcf file; the people show as you type in every email box, whichever account sends."""
+        import contacts
+        from PySide6.QtWidgets import QFileDialog
+        f, _ = QFileDialog.getOpenFileName(self, "Import an address book", os.path.expanduser("~"), "Address books (*.csv *.vcf);;All files (*)")
+        if not f:
+            return
+        try:
+            added, total = contacts.import_file(self._M(), f)
+            QMessageBox.information(self, "Address book", "%d new people added (%d addresses in the file). They show as you type in the email boxes." % (added, total))
+        except Exception as ex:
+            QMessageBox.warning(self, "Address book", "Could not read that file: %s" % ex)
         self._contacts_state()
 
     def load_contacts_now(self):

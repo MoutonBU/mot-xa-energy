@@ -2075,6 +2075,17 @@ class SendDialog(QDialog):
             self.cc.contacts(lambda: page._M())
         except Exception:
             pass
+        self.from_box = QComboBox()
+        try:
+            for lab, acct in page.send_accounts():
+                self.from_box.addItem(lab, acct)
+            want = str(page._M().SETTINGS.get("register_from", "") or "").lower()
+            for i in range(self.from_box.count()):
+                if want and want in self.from_box.itemText(i).lower():
+                    self.from_box.setCurrentIndex(i)
+        except Exception:
+            pass
+        f.addRow("Send from", self.from_box)
         f.addRow("To", self.to)
         self.cc.setPlaceholderText("type an address, then a comma or Enter (as many as you like)")
         self.cc.setToolTip("Add as many addresses as you like, separated by a comma or a semicolon: name@a.com, other@b.com")
@@ -5313,6 +5324,14 @@ class LogMixin:
         dlg = OrderReplyDialog(self, ", ".join(to_l), "", sub, body, [(l, p, True) for l, p in files], regen=make_body, has_index=bool(self._rows_for_paths([p_ for _l, p_ in files])), manual=(S.get("reply_manual_index", {}) or {}).get(area or "_", []))
         if not dlg.exec():
             return
+        S = self.account_view(dlg.from_box.currentData())           # the account chosen in 'Send from'
+        try:
+            self._M().SETTINGS["register_from"] = dlg.from_box.currentText()
+        except Exception:
+            pass
+        if not mail_ready(S):
+            QMessageBox.warning(self, "Drawing register", "That account cannot send yet. Check its sign-in or mail server settings (Mail tab, or Email account...).")
+            return
         frm = S.get("mail_address") or S.get("smtp_from") or S.get("smtp_user")
         to, cc = addresses(dlg.to.text()), addresses(dlg.cc.text())
         m = EmailMessage()
@@ -6897,6 +6916,24 @@ class MailMixin:
             self._sync_issuer()
         return r
 
+    def send_accounts(self):
+        """[(label, account or None)]: the main account of the program and every other account of the Mail tab (Gmail or other), to choose what the register is sent from."""
+        S = self._M().SETTINGS
+        out = []
+        main = str(S.get("mail_address") or S.get("smtp_from") or S.get("smtp_user") or "")
+        out.append(("%s (main account)" % main if main else "Main account", None))
+        for a in S.get("mail_accounts") or []:
+            ad = str(a.get("address") or "")
+            if ad and ad.lower() != main.lower():
+                out.append(("%s%s" % (ad, "" if a.get("kind") != "imap" else "  (other email)"), a))
+        return out
+
+    def account_view(self, acct):
+        if not acct:
+            return self._M().SETTINGS
+        import ui_extras
+        return ui_extras.MailAcct(self._M().SETTINGS, acct)
+
     def email_account(self):
         M = self._M()
         if not hasattr(M, "SETTINGS"):
@@ -6912,7 +6949,7 @@ class MailMixin:
             QMessageBox.information(self, "Drawing register", "Tick the drawings that go in this issue first.")
             return
         S = self._M().SETTINGS
-        if not mail_ready(S):
+        if not mail_ready(S) and not S.get("mail_accounts"):
             QMessageBox.information(self, "Drawing register", "First choose the email you send from (Gmail or Outlook) and sign in.")
             self.email_account()
             if not mail_ready(S):
@@ -6985,7 +7022,7 @@ class MailMixin:
                                      filename=re.sub(r"^\d+_\d+_", "", os.path.basename(p)))
             msgs.append(m)
         bcc_me = bool(S.get("smtp_bcc_me", True))
-        S["mail_designed"] = bool(dlg.design_chk.isChecked())
+        self._M().SETTINGS["mail_designed"] = bool(dlg.design_chk.isChecked())
         self._M().save_settings()
         self.info["email"], self.info["cc"] = dlg.to.text().strip(), dlg.cc.text().strip()
         self._sending = {"to": ", ".join(to + cc), "subject": dlg.sub.text().strip(), "msg": msgs[0], "body": dlg.body.toPlainText(),
