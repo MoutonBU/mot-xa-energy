@@ -650,12 +650,20 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         g1 = QGridLayout()
         for i, (key, label, ph) in enumerate((("project", "Project", "taken from Project details if empty"), ("client", "Client", ""),
                                               ("to", "Send to (name)", ""), ("email", "Their email", "name@company.co.za"))):
-            e = QLineEdit()
-            e.setPlaceholderText(ph)
-            e.textEdited.connect(self._info_edited)
-            self.f[key] = e
             if key == "email":
-                self._contacts_on(e)
+                import chips as _chips
+                e = _chips.AddressChips()                         # addresses as pebbles, like the mail tool; paste one or many
+                e.setPlaceholderText(ph)
+                e.textChanged.connect(self._info_edited)
+                try:
+                    e.contacts(self._M)
+                except Exception:
+                    pass
+            else:
+                e = QLineEdit()
+                e.setPlaceholderText(ph)
+                e.textEdited.connect(self._info_edited)
+            self.f[key] = e
             g1.addWidget(QLabel(label), i // 2, (i % 2) * 2)
             g1.addWidget(e, i // 2, (i % 2) * 2 + 1)
         v.addLayout(g1)
@@ -671,9 +679,19 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         g2.setContentsMargins(0, 0, 0, 0)
         for i, (key, label, ph) in enumerate((("issued_by", "Issued by", "from your signature"), ("issue_no", "Revision", "0"),
                                               ("date", "Date", "empty = today"), ("cc", "Copy to (Cc)", "several addresses: separate with a comma or semicolon"))):
-            e = QLineEdit()
-            e.setPlaceholderText(ph)
-            e.textEdited.connect(self._info_edited)
+            if key == "cc":
+                import chips as _chips
+                e = _chips.AddressChips()
+                e.setPlaceholderText(ph)
+                e.textChanged.connect(self._info_edited)
+                try:
+                    e.contacts(self._M)
+                except Exception:
+                    pass
+            else:
+                e = QLineEdit()
+                e.setPlaceholderText(ph)
+                e.textEdited.connect(self._info_edited)
             self.f[key] = e
             g2.addWidget(QLabel(label), i // 2, (i % 2) * 2)
             if key == "issued_by":
@@ -683,8 +701,6 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
                 self.issued_btn.clicked.connect(self.my_signature)
                 g2.addWidget(self.issued_btn, i // 2, (i % 2) * 2 + 1)
             else:
-                if key == "cc":
-                    self._contacts_on(e)
                 g2.addWidget(e, i // 2, (i % 2) * 2 + 1)
         lb = QPushButton("Client logo...")
         lb.clicked.connect(self.pick_logo)
@@ -1291,6 +1307,8 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         return self.info["project"].strip() or (getattr(self.host, "rd", {}) or {}).get("project", "").strip() or "Project"
 
     def _info_edited(self, *_a):
+        if getattr(self, "_busy", False):
+            return                                                # the page is being filled in
         for k, e in self.f.items():
             self.info[k] = e.text()
         self.update_mail()

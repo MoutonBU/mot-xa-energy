@@ -114,47 +114,45 @@ class PdfReader(QDialog):
         self.setWindowTitle("PDF reader: " + name)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.resize(1250, 860)
+        self._style()
         v = QVBoxLayout(self)
-        v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(6)
-        # ---- tools
+        v.setContentsMargins(10, 10, 10, 8)
+        v.setSpacing(8)
+        # ---- one clean bar: tools, colours, then the actions
         tb = QHBoxLayout()
+        tb.setSpacing(6)
         self.tool_btns = {}
-        for key, lab, tip in (("hand", "✋ Read", "Move around the page (drag) and read"), ("pen", "✎ Pen", "Draw freehand"), ("marker", "Marker", "Highlight with a see-through marker"),
-                              ("rect", "Box", "Draw a box"), ("ellipse", "Circle", "Draw a circle"), ("arrow", "Arrow", "Draw an arrow"), ("text", "Text", "Click on the page and type a note"),
-                              ("select", "✥ Move", "Pick up a mark to move, resize or delete it")):
+        for key, lab, tip in (("hand", "Read", "Move the page by dragging it (the middle mouse button does this in every tool)"), ("pen", "Pen", "Draw freehand"),
+                              ("marker", "Marker", "Highlight with a see-through marker"), ("rect", "Box", "Draw a box"), ("ellipse", "Circle", "Draw a circle"),
+                              ("arrow", "Arrow", "Draw an arrow"), ("text", "Text", "Click on the page and type a note"),
+                              ("crop", "Crop", "Drag a frame around the part you want; then copy it or send it in a reply, with your marks on it"),
+                              ("select", "Move", "Pick up a mark to move, resize or delete it")):
             b = QPushButton(lab)
             b.setCheckable(True)
             b.setToolTip(tip)
-            b.setMinimumHeight(30)
             b.clicked.connect(lambda _c=False, k=key: self._tool(k))
             self.tool_btns[key] = b
             tb.addWidget(b)
-        tb.addSpacing(8)
+        tb.addSpacing(6)
         for col in ("#E01E37", "#1E6FE0", "#18A058", "#F2C200", "#111111", "#FFFFFF"):
             c = QPushButton("")
-            c.setFixedSize(26, 26)
-            c.setStyleSheet("background:%s;border:2px solid #888;border-radius:13px;" % col)
+            c.setFixedSize(22, 22)
+            c.setStyleSheet("QPushButton{background:%s;border:2px solid #7a808a;border-radius:11px;padding:0;min-height:0;}QPushButton:hover{border:2px solid #ffffff;}" % col)
             c.clicked.connect(lambda _c=False, k=col: self._color(k))
             tb.addWidget(c)
-        self.tk = QComboBox()
-        for lab, w in (("Thin", 2), ("Normal", 4), ("Thick", 8), ("Extra thick", 14)):
-            self.tk.addItem(lab, w)
-        self.tk.setCurrentIndex(1)
-        self.tk.activated.connect(lambda *_: self._thick(self.tk.currentData()))
-        tb.addWidget(self.tk)
         tb.addStretch(1)
-        for lab, fn, tip in (("Undo", lambda: self.cv and self.cv.undo(), "Undo the last mark on this page"), ("Delete mark", lambda: self.cv and self.cv.delete_selected(), "Delete the picked-up mark"),
-                             ("Clear page", self._clear, "Remove all marks from this page")):
-            b = QPushButton(lab)
-            b.setToolTip(tip)
-            b.clicked.connect(fn)
-            tb.addWidget(b)
+        self.b_undo = QPushButton("Undo")
+        self.b_undo.clicked.connect(lambda: self.cv and self.cv.undo())
+        tb.addWidget(self.b_undo)
+        more = QPushButton("More  \u25be")
+        more.setMenu(self._more_menu())
+        tb.addWidget(more)
         v.addLayout(tb)
-        # ---- pages and zoom
+        # ---- pages, zoom, and what to do with it
         nb = QHBoxLayout()
-        self.b_prev = QPushButton("◀")
-        self.b_next = QPushButton("▶")
+        nb.setSpacing(6)
+        self.b_prev = QPushButton("\u25c0")
+        self.b_next = QPushButton("\u25b6")
         self.spin = QSpinBox()
         self.spin.setRange(1, max(1, len(self.doc)))
         self.of = QLabel("of %d" % len(self.doc))
@@ -163,17 +161,17 @@ class PdfReader(QDialog):
         self.b_prev.clicked.connect(lambda: self.goto(self.page - 1))
         self.b_next.clicked.connect(lambda: self.goto(self.page + 1))
         self.spin.editingFinished.connect(lambda: self.goto(self.spin.value() - 1))
-        nb.addWidget(QLabel("Page"))
         nb.addWidget(self.b_prev)
         nb.addWidget(self.spin)
         nb.addWidget(self.of)
         nb.addWidget(self.b_next)
-        nb.addSpacing(14)
-        for lab, fn in (("−", lambda: self._zoom(1 / 1.25)), ("+", lambda: self._zoom(1.25)), ("Fit width", self._fit_width), ("Fit page", self._fit_page)):
+        nb.addSpacing(10)
+        for lab, fn in (("\u2212", lambda: self._zoom(1 / 1.25)), ("+", lambda: self._zoom(1.25)), ("Fit", self._fit_toggle)):
             b = QPushButton(lab)
             b.clicked.connect(fn)
             nb.addWidget(b)
         self.zl = QLabel("")
+        self.zl.setMinimumWidth(44)
         nb.addWidget(self.zl)
         nb.addStretch(1)
         self.b_save = QPushButton("Save a copy...")
@@ -182,15 +180,25 @@ class PdfReader(QDialog):
         nb.addWidget(self.b_save)
         if on_reply:
             self.b_reply = QPushButton("Reply with this PDF")
-            self.b_reply.setToolTip("Starts a reply (or a new email) with the marked-up PDF attached")
-            self.b_reply.setStyleSheet("font-weight:700;")
+            self.b_reply.setToolTip("Starts a reply with the marked-up PDF attached")
+            self.b_reply.setObjectName("primary")
             self.b_reply.clicked.connect(self.reply)
             nb.addWidget(self.b_reply)
-        if on_external:
-            b = QPushButton("Open in another program")
-            b.clicked.connect(lambda: on_external(self.data, self.name))
-            nb.addWidget(b)
         v.addLayout(nb)
+        # ---- the crop bar: only while there is a crop frame
+        self.cropbar = QWidget()
+        cb = QHBoxLayout(self.cropbar)
+        cb.setContentsMargins(0, 0, 0, 0)
+        cb.addWidget(QLabel("Crop frame ready:"))
+        for lab, fn in (("Copy picture", self.crop_copy), ("Reply with this picture", self.crop_reply), ("Save picture...", self.crop_save), ("Remove frame", self.crop_clear)):
+            b = QPushButton(lab)
+            b.clicked.connect(fn)
+            if lab.startswith("Reply"):
+                b.setObjectName("primary")
+            cb.addWidget(b)
+        cb.addStretch(1)
+        self.cropbar.setVisible(False)
+        v.addWidget(self.cropbar)
         # ---- the page (thumbnails on the left for a short PDF)
         body = QHBoxLayout()
         self.thumbs = None
@@ -207,25 +215,95 @@ class PdfReader(QDialog):
             body.addWidget(self.thumbs)
         self.sa = QScrollArea()
         self.sa.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.sa.setStyleSheet("QScrollArea{background:#5a5f66;}")
+        self.sa.setStyleSheet("QScrollArea{background:%s;border:none;border-radius:10px;}" % self._pal[4])
         self.sa.viewport().installEventFilter(self)
         body.addWidget(self.sa, 1)
         v.addLayout(body, 1)
         self.status = QLabel("")
         self.status.setStyleSheet("color:gray;")
         v.addWidget(self.status)
-        QShortcut(QKeySequence("PgDown"), self, activated=lambda: self.goto(self.page + 1))
-        QShortcut(QKeySequence("PgUp"), self, activated=lambda: self.goto(self.page - 1))
-        QShortcut(QKeySequence("Ctrl++"), self, activated=lambda: self._zoom(1.25))
-        QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self._zoom(1.25))
-        QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self._zoom(1 / 1.25))
-        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_copy)
+        for key, fn in (("PgDown", lambda: self.goto(self.page + 1)), ("PgUp", lambda: self.goto(self.page - 1)), ("Ctrl+S", self.save_copy), ("Ctrl+Z", lambda: self.cv and self.cv.undo()),
+                        ("Esc", self.crop_clear)):
+            QShortcut(QKeySequence(key), self, activated=fn)
+        self._fit_mode = "width"
         self._tool("hand")
         self._thumb_i = 0
         self.goto(0)
         from PySide6.QtCore import QTimer
         QTimer.singleShot(60, self._fit_width)
         QTimer.singleShot(200, self._next_thumb)
+
+    # ---- look: the same colours and rounded buttons as the mail tool
+    def _style(self):
+        try:
+            import ui_extras as U
+            light = bool(self.parent().is_light())
+            bg, tx, mu, bd = U.palette_for(light)
+        except Exception:
+            light, bg, tx, mu, bd = False, "#1b1f26", "#e8eaed", "#8a9099", "#3a4150"
+        rail = "#eef1f5" if light else "#262b33"
+        hover = "#dfe4ea" if light else "#313845"
+        sel = "#ffd9de" if light else "#4a1a22"
+        canvas = "#c9ced6" if light else "#14171c"
+        self._pal = (bg, tx, mu, bd, canvas)
+        self.setStyleSheet(
+            "QDialog{background:%(bg)s;} QLabel{color:%(tx)s;background:transparent;} "
+            "QPushButton{background:%(rail)s;color:%(tx)s;border:1px solid %(bd)s;border-radius:10px;padding:5px 12px;min-height:20px;} "
+            "QPushButton:hover{background:%(hover)s;} QPushButton:checked{background:%(sel)s;border:1px solid #e0243a;font-weight:700;} "
+            "QPushButton#primary{background:#c0182c;color:#ffffff;font-weight:700;border:1px solid #e0243a;} QPushButton#primary:hover{background:#d91e34;} "
+            "QPushButton::menu-indicator{width:0px;} QSpinBox{background:%(rail)s;color:%(tx)s;border:1px solid %(bd)s;border-radius:8px;padding:4px 6px;} "
+            "QListWidget{background:%(rail)s;border:1px solid %(bd)s;border-radius:10px;color:%(tx)s;} QListWidget::item:selected{background:#c0182c;color:#ffffff;border-radius:6px;} "
+            "QMenu{background:%(rail)s;color:%(tx)s;border:1px solid %(bd)s;padding:4px;} QMenu::item{padding:6px 22px;border-radius:6px;} QMenu::item:selected{background:%(sel)s;}"
+            % dict(bg=bg, tx=tx, rail=rail, bd=bd, hover=hover, sel=sel))
+
+    def _more_menu(self):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        tk = m.addMenu("Line thickness")
+        for lab, w in (("Thin", 2), ("Normal", 4), ("Thick", 8), ("Extra thick", 14)):
+            tk.addAction(lab, lambda w=w: self._thick(w))
+        m.addAction("Delete the picked-up mark", lambda: self.cv and self.cv.delete_selected())
+        m.addAction("Clear this page", self._clear)
+        m.addSeparator()
+        m.addAction("Fit width", self._fit_width)
+        m.addAction("Fit page", self._fit_page)
+        if self.on_external:
+            m.addSeparator()
+            m.addAction("Open in another program", lambda: self.on_external(self.data, self.name))
+        return m
+
+    def _context_menu(self, gpos):
+        """Right-click on the page: the quick tools."""
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        acts = {}
+        for key, lab in (("hand", "Read (move the page)"), ("pen", "Pen"), ("marker", "Marker"), ("rect", "Box"), ("ellipse", "Circle"), ("arrow", "Arrow"), ("text", "Text"), ("crop", "Crop"), ("select", "Move / resize")):
+            a = m.addAction(("\u2022  " if key == self.tool else "     ") + lab)
+            acts[a] = key
+        m.addSeparator()
+        cm = m.addMenu("Colour")
+        for nm, col in (("Red", "#E01E37"), ("Blue", "#1E6FE0"), ("Green", "#18A058"), ("Yellow", "#F2C200"), ("Black", "#111111"), ("White", "#FFFFFF")):
+            cm.addAction(nm, lambda col=col: self._color(col))
+        tk = m.addMenu("Line thickness")
+        for lab, w in (("Thin", 2), ("Normal", 4), ("Thick", 8), ("Extra thick", 14)):
+            tk.addAction(lab, lambda w=w: self._thick(w))
+        m.addSeparator()
+        m.addAction("Undo", lambda: self.cv and self.cv.undo())
+        m.addAction("Delete the picked-up mark", lambda: self.cv and self.cv.delete_selected())
+        if self._crop_rect() is not None:
+            m.addSeparator()
+            m.addAction("Copy the cropped picture", self.crop_copy)
+            m.addAction("Reply with the cropped picture", self.crop_reply)
+            m.addAction("Remove the crop frame", self.crop_clear)
+        m.addSeparator()
+        m.addAction("Fit width", self._fit_width)
+        m.addAction("Fit page", self._fit_page)
+        m.addAction("Save a copy...", self.save_copy)
+        if self.on_reply:
+            m.addAction("Reply with this PDF", self.reply)
+        a = m.exec(gpos)
+        if a in acts:
+            self._tool(acts[a])
 
     # ---- thumbnails
     def _thumb_size(self):
@@ -259,6 +337,7 @@ class PdfReader(QDialog):
         if i == self.page and self.cv is not None:
             return
         self._stash()
+        self.cropbar.setVisible(False)
         try:
             img, _sc = render_page(self.doc, i)
         except Exception as ex:
@@ -266,33 +345,45 @@ class PdfReader(QDialog):
             return
         from register_ext import MarkupCanvas
 
+        rd = self
+
         class _Canvas(MarkupCanvas):
-            """A page: in the Read tool a drag moves the page instead of drawing."""
+            """A page: the Read tool (and the middle mouse button in any tool) drags the page; right-click gives the quick tools."""
+
+            def _pan_by(s, e):
+                d = e.globalPosition().toPoint() - s._pan
+                s._pan = e.globalPosition().toPoint()
+                hb, vb = rd.sa.horizontalScrollBar(), rd.sa.verticalScrollBar()
+                hb.setValue(hb.value() - d.x())
+                vb.setValue(vb.value() - d.y())
 
             def mousePressEvent(s, e):
-                if s.tool == "hand":
+                if e.button() == Qt.MouseButton.RightButton:
+                    rd._context_menu(e.globalPosition().toPoint())
+                    return
+                if s.tool == "hand" or e.button() == Qt.MouseButton.MiddleButton:
                     s._pan = e.globalPosition().toPoint()
                     s.setCursor(Qt.CursorShape.ClosedHandCursor)
                     return
                 super().mousePressEvent(e)
 
             def mouseMoveEvent(s, e):
+                if getattr(s, "_pan", None) is not None:
+                    s._pan_by(e)
+                    return
                 if s.tool == "hand":
-                    if getattr(s, "_pan", None) is not None:
-                        d = e.globalPosition().toPoint() - s._pan
-                        s._pan = e.globalPosition().toPoint()
-                        sa = s.parent().parent().parent()
-                        sa.horizontalScrollBar().setValue(sa.horizontalScrollBar().value() - d.x())
-                        sa.verticalScrollBar().setValue(sa.verticalScrollBar().value() - d.y())
                     return
                 super().mouseMoveEvent(e)
 
             def mouseReleaseEvent(s, e):
-                if s.tool == "hand":
+                if getattr(s, "_pan", None) is not None:
                     s._pan = None
-                    s.setCursor(Qt.CursorShape.OpenHandCursor)
+                    s.setCursor(Qt.CursorShape.OpenHandCursor if s.tool == "hand" else Qt.CursorShape.CrossCursor)
+                    return
+                if s.tool == "hand":
                     return
                 super().mouseReleaseEvent(e)
+                rd._crop_ui()
         cv = _Canvas(img)
         self.page = i
         self.cv = cv
@@ -359,9 +450,72 @@ class PdfReader(QDialog):
             self._zoom_label()
 
     def _zoom_label(self):
-        pg = self.doc[self.page]
-        pts = max(1.0, self.cv.img.width() / max(1.0, pg.rect.width))
-        self.zl.setText("%d%%" % round(self.cv.zoom / pts * 72 / 0.72 * 0.01 * 100 / 100 * 100 / 100 * 100)) if False else self.zl.setText("%d%%" % round(self.cv.zoom * 100))
+        try:
+            self.zl.setText("%d%%" % round(self.cv.zoom * 100))
+        except Exception:
+            pass
+
+    def _fit_toggle(self):
+        if getattr(self, "_fit_mode", "width") == "width":
+            self._fit_mode = "page"
+            self._fit_page()
+        else:
+            self._fit_mode = "width"
+            self._fit_width()
+
+    # ---- crop: a frame on the page (dotted blue line, the rest dimmed), then copy it, reply with it or save it, marks included
+    def _crop_rect(self):
+        try:
+            r = self.cv.crop
+            return r if r is not None and r.width() > 4 and r.height() > 4 else None
+        except Exception:
+            return None
+
+    def _crop_ui(self):
+        self.cropbar.setVisible(self._crop_rect() is not None)
+
+    def crop_clear(self):
+        if self.cv is not None and self.cv.crop is not None:
+            self.cv.crop = None
+            self.cv.update()
+        self._crop_ui()
+
+    def _crop_png(self):
+        if self._crop_rect() is None:
+            return None
+        data, fmt = self.cv.result(max_w=3000)
+        return data, fmt
+
+    def crop_copy(self):
+        got = self._crop_png()
+        if not got:
+            return
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setImage(QImage.fromData(got[0]))
+        self.status.setText("Picture copied: paste it into an email with Ctrl+V")
+
+    def crop_save(self):
+        got = self._crop_png()
+        if not got:
+            return
+        base = re.sub(r"(?i)\.pdf$", "", self.name)
+        dest, _ = QFileDialog.getSaveFileName(self, "Save the picture", os.path.join(os.path.expanduser("~"), "Downloads", "%s - page %d.%s" % (base, self.page + 1, "png" if got[1] == "png" else "jpg")),
+                                              "Picture (*.png *.jpg)")
+        if dest:
+            with open(dest, "wb") as fh:
+                fh.write(got[0])
+            self.status.setText("Saved " + dest)
+
+    def crop_reply(self):
+        got = self._crop_png()
+        if not got or not self.on_reply:
+            return
+        import tempfile
+        base = re.sub(r"(?i)\.pdf$", "", self.name)
+        path = os.path.join(tempfile.mkdtemp(prefix="pdfcrop_"), re.sub(r"[\\/:*?\"<>|]", "_", "%s - page %d.%s" % (base, self.page + 1, "png" if got[1] == "png" else "jpg")))
+        with open(path, "wb") as fh:
+            fh.write(got[0])
+        self.on_reply(path)
 
     def eventFilter(self, o, e):
         from PySide6.QtCore import QEvent

@@ -354,6 +354,8 @@ class AddressChips(QFrame):
     def _typed(self, t):
         if self._busy:
             return
+        if "@" in t and len(re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", t)) >= 2 and not re.search(r"[;,\n]", t):
+            t = "; ".join(re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", t)) + ";"         # several addresses pasted with spaces or tabs between them
         if re.search(r"[;,\n]", t):                                     # a separator typed or several addresses pasted
             parts = re.split(r"[;,\n]", t)
             rest = parts[-1]
