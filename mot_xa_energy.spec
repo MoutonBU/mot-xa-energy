@@ -1,6 +1,9 @@
 # PyInstaller spec - builds the folder dist/MCP_XA_Energy
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 datas, binaries, hidden = [("version.txt", "."), ("sig_template.png", "."), ("sig_icon_phone.png", "."), ("sig_icon_mail.png", "."), ("sig_icon_web.png", "."), ("app_config.json", "."), ("mail_client.json", "."), ("RELEASE_NOTES.md", ".")], [], ["contacts", "mail_oauth", "mail_autoconfig", "mail_imap", "register_ext", "mail_design", "contacts", "sig_banner", "ui_extras", "tool_base", "area_schedule", "site_lines", "site_import", "archicad_link", "council_pack", "guidelines", "doc_review", "fen_advisor", "fen_headroom"]
+# Every program module goes in: some are opened by name at run time (__import__("library_ui")) and PyInstaller cannot see those, which left them out of the installer.
+import glob as _glob, os as _os
+hidden += [_os.path.splitext(_os.path.basename(f))[0] for f in _glob.glob("*.py") if not _os.path.basename(f).startswith("test_") and _os.path.basename(f) not in ("launcher.py", "release_kind.py", "run_tests.py", "fake_mailserver.py", "make_sig_template.py")]
 # matplotlib has its own PyInstaller hook; ezdxf only needs its data files. Collecting every submodule of them only slows the build.
 try:
     datas += collect_data_files("ezdxf")
