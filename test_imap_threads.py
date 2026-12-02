@@ -51,3 +51,24 @@ print("atts:", row["atts"])
 assert row["atts"] == ["plan.pdf"], row["atts"]
 assert ux.mail_attach_names({"filename": "", "parts": [{"filename": "signature0.jpg"}, {"filename": "mcppaste-123.png"}, {"filename": "Plan A1.pdf"}]}) == ["Plan A1.pdf"]
 print("ok attach chips data")
+
+# a reply that answers the id the server gave to my sent mail (my Sent copy has none): still one conversation of 3 messages
+st3, ip3, sp3, _ = fm.start("secret")
+S3 = acct(ip3, sp3)
+def mk2(frm, to, subj, mid, body, refs=None, date="Mon, 02 Mar 2026 10:00:00 +0000"):
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"], m["Date"] = frm, to, subj, date
+    if mid: m["Message-ID"] = mid
+    if refs: m["In-Reply-To"] = refs; m["References"] = refs
+    m.set_content(body); return m.as_bytes()
+st3.add("INBOX", mk2("Meyer <m@x.com>", "me@test.local", "Sunny Brae", "<q1@x>", "first"))
+mine = mk2("me@test.local", "Meyer <m@x.com>", "Re: Sunny Brae", None, "my answer", refs="<q1@x>", date="Mon, 02 Mar 2026 11:00:00 +0000")
+st3.add("Sent", mine, {"\\Seen"}); st3.add("INBOX", mine, {"\\Seen"})
+st3.add("INBOX", mk2("Meyer <m@x.com>", "me@test.local", "Re: Sunny Brae", "<q2@x>", "his answer", refs="<server-gave-this@relay>", date="Mon, 02 Mar 2026 12:00:00 +0000"))
+l3 = mi.call(S3, "GET", "threads", {"maxResults": 50})["threads"]
+print("rows3:", len(l3))
+assert len(l3) == 1, l3
+f3 = mi.call(S3, "GET", "threads/" + l3[0]["id"], {"format": "full"})
+print("msgs3:", [mi._hv(x, "date")[-14:] for x in f3["messages"]])
+assert len(f3["messages"]) == 3, len(f3["messages"])
+print("ok imap threads without ids")

@@ -3372,6 +3372,9 @@ def mail_compose(S, to="", cc="", bcc="", subject="", html_body="", plain_body="
         if str(v).strip():
             msg[k] = v
     msg["Subject"] = subject
+    import email.utils as _eu
+    msg["Date"] = _eu.formatdate(localtime=True)
+    msg["Message-ID"] = _eu.make_msgid(domain=(me.split("@")[-1] if "@" in me else None))   # the copy kept in Sent must carry the SAME id as the sent mail, or the replies to it cannot be matched to it
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = (references + " " + in_reply_to).strip()

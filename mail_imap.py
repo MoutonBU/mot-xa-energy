@@ -553,7 +553,24 @@ def _msg_ids(msg):
     return (own[0] if own else ""), refs
 
 
-def _group_threads(ths):
+_RE_PFX = re.compile(r"(?i)^\s*(?:(?:re|fw|fwd|aw|antw|sv|vs)\s*(?:\[\d+\])?\s*:\s*)+")
+
+
+def _norm_subj(s):
+    return re.sub(r"\s+", " ", _RE_PFX.sub("", str(s or ""))).strip().lower()
+
+
+def _addrs_of(*vals, me=""):
+    out = set()
+    for v in vals:
+        for _n, a in email.utils.getaddresses([str(v or "")]):
+            a = a.strip().lower()
+            if a and a != me:
+                out.add(a)
+    return out
+
+
+def _group_threads(ths, me=""):
     """Join the one-message threads that belong to one conversation: [[thread, ...], ...] (each group in the order given)."""
     n = len(ths)
     par = list(range(n))
@@ -581,6 +598,24 @@ def _group_threads(ths):
                 union(i, seen[r])                          # two answers to the same email
             else:
                 seen[r] = i
+    # the other side's reply may answer an id this server gave the mail after sending (the Sent copy has another): same subject, the same people, close in time
+    info = []
+    for t in ths:
+        m0 = t["messages"][0]
+        subj = _hv(m0, "subject")
+        info.append((_norm_subj(subj), bool(_RE_PFX.match(subj or "")), _addrs_of(_hv(m0, "from"), _hv(m0, "to"), me=me), int(m0.get("internalDate") or 0)))
+    bysub = {}
+    for i, (sj, _re, ad, dt) in enumerate(info):
+        if sj:
+            bysub.setdefault(sj, []).append(i)
+    for sj, ix in bysub.items():
+        for a in range(len(ix)):
+            for b in range(a + 1, len(ix)):
+                i, j = ix[a], ix[b]
+                if find(i) == find(j) or not (info[i][1] or info[j][1]):
+                    continue
+                if info[i][2] & info[j][2] and abs(info[i][3] - info[j][3]) < 45 * 86400 * 1000:
+                    union(i, j)
     groups = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(ths[i])
@@ -627,7 +662,35 @@ def _members(S, c, folder, uid, roles):
                 continue
         if len(out) > 60:
             break
-    return sorted(out)
+    # mail without a matching id (the other side answered the id the server gave it): same subject and the same people
+    try:
+        me = str(S.get("mail_address", "")).lower()
+        _select(c, folder, True)
+        typ, d = c.uid("FETCH", str(uid), "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT)])")
+        h0 = next(iter(_parse_fetch(d)), None)
+        raw0 = (h0["lits"][0] if h0 and h0["lits"] else b"").decode("utf-8", "replace")
+        sm = re.search(r"(?im)^subject:\s*(.*(?:\r?\n[ \t].*)*)", raw0)
+        subj0 = _norm_subj(email.header.make_header(email.header.decode_header(re.sub(r"\s+", " ", sm.group(1)))) if sm else "")
+        peers = _addrs_of(*re.findall(r"(?im)^(?:from|to):\s*(.*)$", raw0), me=me)
+        if subj0 and peers:
+            for f in folds:
+                _select(c, f, True)
+                cand = [u for u in _search(c, ["SUBJECT", subj0[:60]]) if (f, u) not in out][-60:]
+                if not cand:
+                    continue
+                typ, d = c.uid("FETCH", ",".join(str(u) for u in cand), "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT)])")
+                for m_ in _parse_fetch(d):
+                    r_ = (m_["lits"][0] if m_["lits"] else b"").decode("utf-8", "replace")
+                    s_ = re.search(r"(?im)^subject:\s*(.*(?:\r?\n[ \t].*)*)", r_)
+                    try:
+                        sj_ = _norm_subj(email.header.make_header(email.header.decode_header(re.sub(r"\s+", " ", s_.group(1)))) if s_ else "")
+                    except Exception:
+                        sj_ = ""
+                    if sj_ == subj0 and _addrs_of(*re.findall(r"(?im)^(?:from|to):\s*(.*)$", r_), me=me) & peers and m_["uid"]:
+                        out.add((f, m_["uid"]))
+    except Exception:
+        pass
+    return sorted(out)[:80]
 
 
 def _fetch_ids(c, us):
@@ -1065,7 +1128,7 @@ def _list(S, c, params):
     dates = {}
     ordered = [got[k] for k in page if k in got]
     where = {}                                                              # message thread id -> the conversation it belongs to
-    for grp in _group_threads(ordered):                                     # a reply and the email it answers are ONE conversation
+    for grp in _group_threads(ordered, str(S.get("mail_address", "")).lower()):                                     # a reply and the email it answers are ONE conversation
         th_ = _merge_group(S, grp)
         if len(grp) > 1:
             _META[(_key(S), th_["id"])] = th_
@@ -1119,7 +1182,7 @@ def _thread_get(S, c, tid, params):
                     raise
         uniq = {}
         for m_ in msgs:                                                      # the reply is kept in Sent AND in the Inbox: one message of the conversation
-            mid_ = _msg_ids(m_)[0] or m_["id"]
+            mid_ = _msg_ids(m_)[0] or ("-", _hv(m_, "from"), _hv(m_, "date"), _hv(m_, "subject"))            # an older mail without an id: the same sender, time and subject is the same mail
             if mid_ not in uniq or m_["id"] == tid:
                 uniq[mid_] = m_
         msgs = sorted(uniq.values(), key=lambda m: (int(m.get("internalDate") or 0), m["id"]))
