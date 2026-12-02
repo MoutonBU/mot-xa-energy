@@ -240,6 +240,31 @@ def signature_text(S, fallback=""):
     return "\n".join(lines) if g("sig_name") or g("sig_company") else fallback
 
 
+class _SigCombo(QComboBox):
+    """An editable drop-down that behaves like the line edit it replaces (text / setText / textChanged)."""
+    textChanged = Signal(str)
+
+    def __init__(self, value="", items=(), ph=""):
+        super().__init__()
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        seen = set()
+        for it in list(items):
+            it = str(it or "").strip()
+            if it and it.lower() not in seen:
+                seen.add(it.lower())
+                self.addItem(it)
+        self.setEditText(str(value or ""))
+        self.lineEdit().setPlaceholderText(ph)
+        self.editTextChanged.connect(self.textChanged.emit)
+
+    def text(self):
+        return self.currentText()
+
+    def setText(self, t):
+        self.setEditText(str(t or ""))
+
+
 class SignatureDialog(QDialog):
     """Your own details for the signature at the bottom of the register email. The background, logo and website are fixed;
     you type your name, position, phone and email and choose your photo."""
@@ -259,15 +284,42 @@ class SignatureDialog(QDialog):
         v = QVBoxLayout(self)
         v.addWidget(QLabel("Fill in your own details and choose your photo. The background, logo and website are the same for everyone. "
                            "This goes at the bottom of every register email you send from this computer."))
+        G = self.M.SETTINGS
+        pr0 = QHBoxLayout()                                           # presets: switch name, position, phone and email in one go
+        pr0.addWidget(QLabel("Preset"))
+        self.preset = QComboBox()
+        self.preset.setMinimumWidth(260)
+        pr0.addWidget(self.preset)
+        b_sv = QPushButton("Save as preset...")
+        b_sv.clicked.connect(self.save_preset)
+        pr0.addWidget(b_sv)
+        self.b_del = QPushButton("Delete preset")
+        self.b_del.clicked.connect(self.delete_preset)
+        pr0.addWidget(self.b_del)
+        pr0.addStretch(1)
+        v.addLayout(pr0)
+        mails = [self.S.get("sig_email", ""), self.S.get("mail_address", ""), G.get("mail_address", "")]
+        for a in G.get("mail_accounts") or []:
+            mails.append(a.get("address", ""))
+        mails += list(G.get("sig_emails") or [])
+        phones = [self.S.get("sig_phone", "")] + list(G.get("sig_phones") or [])
         f = QFormLayout()
         self.ed = {}
         for k, label, ph in self.FIELDS:
-            w = QLineEdit(str(self.S.get(k, "") or (self.S.get("mail_address", "") if k == "sig_email" else "")))
-            w.setPlaceholderText(ph)
+            val = str(self.S.get(k, "") or (self.S.get("mail_address", "") if k == "sig_email" else ""))
+            if k == "sig_email":
+                w = _SigCombo(val, mails, ph)
+            elif k == "sig_phone":
+                w = _SigCombo(val, phones, ph)
+            else:
+                w = QLineEdit(val)
+                w.setPlaceholderText(ph)
             w.textChanged.connect(self._prev_soon)
             f.addRow(label, w)
             self.ed[k] = w
         v.addLayout(f)
+        self._fill_presets()
+        self.preset.activated.connect(self._preset_chosen)
         pr = QHBoxLayout()
         pr.addWidget(QLabel("Your photo"))
         self.photo_btn = QPushButton("Choose my photo...")
@@ -300,6 +352,50 @@ class SignatureDialog(QDialog):
 
     def _vals(self):
         return {k: w.text().strip() for k, w in self.ed.items()}
+
+    def _presets(self):
+        return self.M.SETTINGS.setdefault("sig_presets", [])
+
+    def _fill_presets(self):
+        self.preset.blockSignals(True)
+        self.preset.clear()
+        self.preset.addItem("Switch to a preset...", None)
+        for p_ in self._presets():
+            self.preset.addItem("%s  (%s)" % (p_.get("name", ""), p_.get("sig_email", "")), p_)
+        self.preset.blockSignals(False)
+        self.b_del.setEnabled(self.preset.count() > 1)
+
+    def _preset_chosen(self, i):
+        p_ = self.preset.itemData(i)
+        if not p_:
+            return
+        for k in ("sig_name", "sig_role", "sig_phone", "sig_email"):
+            if k in self.ed and p_.get(k) is not None:
+                self.ed[k].setText(p_.get(k, ""))
+        self._prev()
+
+    def save_preset(self):
+        from PySide6.QtWidgets import QInputDialog
+        d = self._vals()
+        nm, ok = QInputDialog.getText(self, "Preset", "Name for this preset (for example Gmail, or Office):", text=d.get("sig_email", ""))
+        nm = (nm or "").strip()
+        if not ok or not nm:
+            return
+        L = [p_ for p_ in self._presets() if str(p_.get("name", "")).lower() != nm.lower()]
+        L.append(dict(d, name=nm))
+        self.M.SETTINGS["sig_presets"] = L
+        self.M.save_settings()
+        self._fill_presets()
+        self.preset.setCurrentIndex(self.preset.count() - 1)
+
+    def delete_preset(self):
+        p_ = self.preset.currentData()
+        if not p_:
+            QMessageBox.information(self, "Preset", "Choose the preset to delete in the list first.")
+            return
+        self.M.SETTINGS["sig_presets"] = [x for x in self._presets() if x is not p_ and x.get("name") != p_.get("name")]
+        self.M.save_settings()
+        self._fill_presets()
 
     def _prev_soon(self, *_a):
         self._t.start(250)
@@ -336,6 +432,16 @@ class SignatureDialog(QDialog):
 
     def save(self):
         self.S.update(self._vals())
+        try:                                                              # the emails and numbers used are remembered for the drop-downs
+            G = self.M.SETTINGS
+            for key, fld in (("sig_emails", "sig_email"), ("sig_phones", "sig_phone")):
+                val = self.S.get(fld, "")
+                L = [x for x in (G.get(key) or []) if str(x).lower() != str(val).lower()]
+                if val:
+                    L.insert(0, val)
+                G[key] = L[:12]
+        except Exception:
+            pass
         self.S["sig_photo"] = self.photo
         self.S.setdefault("sig_company", "MCP Architecture & Interiors")
         if self._on_save:
