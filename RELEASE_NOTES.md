@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.563
+Current version: 1.86.564
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Drawing register: Send to client now really sends from the account you chose (1.86.564).** The *Send from* choice was only used by the order reply; *Send to the client...* still went out through the main Gmail account. It now sends through the chosen account (for example the mcparchitecture.co.za mailbox), with the From address and the Sent copy of that account.
 - **Drawing register: Send from and Address book are on the Check and send page (1.86.563).** The account list and the address book (load Gmail contacts, export, import) are now visible on the *Check and send* page itself, above the Send button, and the Email account window points to them.
 - **Feedback window: sending bar, new name and address (1.86.562).** *Send feedback to MCP Architecture* (was *to Mouton*) now shows the same sending bar as the email window and the Drawing register: red with the steps while it goes, green *Sent to...* when done. Feedback now goes to mouton@mcparchitecture.co.za instead of info@mcparchitecture.co.za.
 - **Drawing register: choose which account sends; export and import the address book (1.86.561).** The Send window has a *Send from* list with the main account and every other account of the Mail tab (Gmail or other email); the register goes out through the one you pick (the choice is remembered), with the copy kept in that account's Sent folder. *More > Export my address book (for other accounts)...* reads your Gmail contacts and saves them with any imported ones as a .csv or .vcf file; *More > Import an address book (CSV or vCard)...* adds people from a file (Google, Outlook or plain Name,Email) so they show as you type in the email boxes even when a non-Gmail account sends. The saved Gmail contacts are also used when the register sends from another account.

@@ -6989,6 +6989,14 @@ class MailMixin:
         dlg = SendDialog(self, subj, body, pdf, drawings, idx_pdf)
         if not dlg.exec():
             return
+        S = self.account_view(dlg.from_box.currentData())           # the account chosen in 'Send from' (the register used to always send from the main account)
+        try:
+            self._M().SETTINGS["register_from"] = dlg.from_box.currentText()
+        except Exception:
+            pass
+        if not mail_ready(S):
+            QMessageBox.warning(self, "Drawing register", "That account cannot send yet. Check its sign-in or mail server settings (Mail tab, or Email account...).")
+            return
         frm = S.get("mail_address") or S.get("smtp_from") or S.get("smtp_user")
         to, cc = addresses(dlg.to.text()), addresses(dlg.cc.text())
         parts = [p for p in dlg.parts() if p] or [[]]
