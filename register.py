@@ -607,6 +607,10 @@ class RegPicker(QPushButton):
     def open_list(self):
         from PySide6.QtWidgets import QLineEdit as _LE, QTreeWidget, QTreeWidgetItem
         self.page.save_register()
+        try:
+            self.page.bring_in_from_folders()
+        except Exception:
+            pass
         metas = reg_meta()
         dlg = QDialog(self.window())
         dlg.setWindowTitle("Find a register")
@@ -743,6 +747,9 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         self.stand_ed.setMaximumWidth(90)
         self.stand_ed.editingFinished.connect(self._dev_stand_edited)
         rb.addWidget(self.stand_ed)
+        self.fold_btn = QPushButton("Folder...")
+        self.fold_btn.clicked.connect(self.choose_dev_folder)
+        rb.addWidget(self.fold_btn)
         for txt, tip, fn in (("+ New register...", "Starts a new, empty register, for example for a new job.", self.reg_new),
                              ("Rename...", "Changes the name of this register.", self.reg_rename),
                              ("Delete", "Removes this register and its issue history (asks first).", self.reg_delete),
@@ -1347,6 +1354,9 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         if not (self.dev or self.stand):
             self.dev, self.stand = split_name(self.rname)
         self.rbox.setText(("%s  \u203a  Stand %s" % (self.dev, self.stand)) if self.dev and self.stand else (self.rname or "Choose a register"))
+        fo = self.dev_folder()
+        self.fold_btn.setText("Folder: " + os.path.basename(fo.rstrip("\\/")) if fo else "Folder...")
+        self.fold_btn.setToolTip(("Saved in: " + fo) if fo else "Choose a folder where every register of this development is also saved, one file per stand.")
         for w, t in ((self.dev_ed, self.dev), (self.stand_ed, self.stand)):
             w.blockSignals(True)
             w.setText(t)
@@ -1361,9 +1371,73 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         if self.rid and self._loaded and not self._saving:
             self._saving = True
             try:
-                reg_save(self.rid, self.rname, self._state())
+                st_ = self._state()
+                reg_save(self.rid, self.rname, st_)
+                self._mirror(st_)
             finally:
                 self._saving = False
+
+    # ---- a development can be kept in a folder of your choice: every register of it is also written there as <Stand>.mcpreg
+    def dev_folders(self):
+        try:
+            return self._M().SETTINGS.setdefault("register_dev_folders", {})
+        except Exception:
+            return {}
+
+    def dev_folder(self, dev=None):
+        dev = self.dev if dev is None else dev
+        return str(self.dev_folders().get(dev.lower(), "") or "") if dev else ""
+
+    def _mirror(self, st):
+        fo = self.dev_folder()
+        if not fo:
+            return
+        try:
+            os.makedirs(fo, exist_ok=True)
+            fn = re.sub(r'[\\/:*?"<>|]+', "-", ("Stand %s" % self.stand) if self.stand else (self.rname or self.rid)).strip() + ".mcpreg"
+            with open(os.path.join(fo, fn + ".tmp"), "w", encoding="utf-8") as f:
+                json.dump({"rid": self.rid, "name": self.rname, "dev": self.dev, "stand": self.stand, "saved": time.time(), "state": st}, f, ensure_ascii=False)
+            os.replace(os.path.join(fo, fn + ".tmp"), os.path.join(fo, fn))
+        except OSError:
+            pass
+
+    def choose_dev_folder(self):
+        if not self.dev:
+            QMessageBox.information(self, "Development folder", "Type the development name first (for example Blue Hills).")
+            return
+        start = self.dev_folder() or os.path.expanduser("~")
+        d = QFileDialog.getExistingDirectory(self, "Folder for the registers of %s" % self.dev, start)
+        if not d:
+            return
+        self.dev_folders()[self.dev.lower()] = d
+        try:
+            self._M().save_settings()
+        except Exception:
+            pass
+        self.save_register()
+        self._reg_combo()
+        QMessageBox.information(self, "Development folder", "Every register of %s is now also saved in:\n%s\n\nOne file per stand, updated each time you work on it." % (self.dev, d))
+
+    def bring_in_from_folders(self):
+        """Registers that sit in a development folder but not on this computer yet (another computer, a shared folder) are brought in."""
+        n = 0
+        have = {m["rid"] for m in reg_meta()}
+        for dev, fo in list(self.dev_folders().items()):
+            try:
+                for fn in os.listdir(fo):
+                    if not fn.lower().endswith(".mcpreg"):
+                        continue
+                    with open(os.path.join(fo, fn), encoding="utf-8") as f:
+                        d = json.load(f)
+                    rid = str(d.get("rid") or "")
+                    if rid and rid not in have and d.get("state"):
+                        st = dict(d["state"], dev=d.get("dev", dev), stand=d.get("stand", ""))
+                        reg_save(rid, str(d.get("name") or fn[:-7]), st)
+                        have.add(rid)
+                        n += 1
+            except Exception:
+                continue
+        return n
 
     def _autosave(self):
         if not getattr(self, "_save_timer", None):
@@ -1422,6 +1496,9 @@ class RegisterPage(LogMixin, MailMixin, QWidget):
         stt["info"].update(keep)
         stt["dev"], stt["stand"] = dev, stand
         self._switch("r%d" % int(time.time() * 1000), name, stt)
+        if dev and not self.dev_folder(dev):
+            if QMessageBox.question(self, "New register", "Keep the registers of %s in a folder of your choice?\n(One file per stand, saved there each time. You can do this later with the Folder button.)" % dev) == QMessageBox.StandardButton.Yes:
+                self.choose_dev_folder()
 
     def reg_rename(self):
         name, ok = QInputDialog.getText(self, "Rename register", "New name:", text=self.rname)
