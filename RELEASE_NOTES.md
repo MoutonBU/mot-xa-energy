@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.541
+Current version: 1.86.542
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Fix: a reply no longer shows as a second email (1.86.542).** In a non-Gmail account (IMAP), your reply used to appear as its own row in the Inbox next to the email you answered. Emails are now joined into one conversation the way Gmail does it (through their Message-ID / References headers): the original and all replies, including what you sent, show as ONE row, and opening it shows every message in date order, so you can keep replying inside that conversation. Moving, trashing or marking the row applies to the whole conversation.
 - **Update button shows what you have (1.86.541).** The red button now reads *Update available (you have X, new version Y ...)*, its tooltip shows the installer version, the code version in use and the program folder, and each check is written to the update log, so a bug report shows exactly why an update does not stick.
 - **Fix: "A part of the program is missing (library_ui)" (1.86.540).** The Library and internet window (and the email backup window) are opened by name while the program runs, and the installer builder did not see them, so a full installer left them out. The installer now includes every program module. Install this full version (a quick update also works, it carries the files).
 - **Fix: program froze when opening some emails (1.86.539).** Opening a big or heavily designed email (a newsletter with many style/link tags) could make the whole program wait for many seconds: the step that removes scripts and links from an email re-read the rest of the email for every link tag. It is now a single pass (milliseconds). Very large emails (over about 900 KB of page code) are shown as plain text with a note instead of making the page layout stall the program.

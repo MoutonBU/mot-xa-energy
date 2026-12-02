@@ -476,7 +476,7 @@ def _search(c, crit, charset=True):
 
 
 # ------------------------------------------------------------------ message building
-FETCH_META = "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.700>)"
+FETCH_META = "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.700>)"
 
 
 
@@ -517,10 +517,133 @@ def _meta_msg(S, folder, m, roles):
         except Exception:
             date = 0
     payload = {"mimeType": "multipart/mixed" if m["attach"] else "text/plain",
-               "headers": [h for h in hl if h["name"].lower() in ("from", "to", "subject", "date", "message-id")]}
+               "headers": [h for h in hl if h["name"].lower() in ("from", "to", "subject", "date", "message-id", "references", "in-reply-to")]}
     if m["attach"]:
         payload["parts"] = [{"filename": "attachment"}]
     return {"id": tid, "threadId": tid, "labelIds": _labels(folder, m["flags"], roles, _lmap(S).get(_xkey(S, folder, m["uid"]), ())), "snippet": snip, "internalDate": str(date), "payload": payload}
+
+
+# ------------------------------------------------------------------ conversations
+# A mail server has no conversations: every message is on its own. A reply (and the read copy of it kept in the Inbox) belongs with the email it answers,
+# so the messages are joined through Message-ID / References / In-Reply-To, the way Gmail does, and shown as ONE conversation.
+_ID_RX = re.compile(r"<[^<>\s]+>")
+
+
+def _hv(msg, name):
+    for h in (msg.get("payload") or {}).get("headers", []) or []:
+        if str(h.get("name", "")).lower() == name:
+            return str(h.get("value", ""))
+    return ""
+
+
+def _msg_ids(msg):
+    """(its own Message-ID, the set of Message-IDs it answers or follows)."""
+    own = _ID_RX.findall(_hv(msg, "message-id"))
+    refs = set(_ID_RX.findall(_hv(msg, "references") + " " + _hv(msg, "in-reply-to")))
+    return (own[0] if own else ""), refs
+
+
+def _group_threads(ths):
+    """Join the one-message threads that belong to one conversation: [[thread, ...], ...] (each group in the order given)."""
+    n = len(ths)
+    par = list(range(n))
+
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            par[rb] = ra
+    owner, seen = {}, {}
+    ids = [_msg_ids(t["messages"][0]) for t in ths]
+    for i, (mid, _r) in enumerate(ids):
+        if mid:
+            owner[mid] = i
+    for i, (mid, refs) in enumerate(ids):
+        for r in refs:
+            if r in owner:
+                union(i, owner[r])
+            if r in seen:
+                union(i, seen[r])                          # two answers to the same email
+            else:
+                seen[r] = i
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(ths[i])
+    return list(groups.values())
+
+
+def _merge_group(S, grp):
+    """One thread for a group: the newest message names it, all the messages are in it (oldest first)."""
+    if len(grp) == 1:
+        return grp[0]
+    ms = sorted((t["messages"][0] for t in grp), key=lambda m: (int(m.get("internalDate") or 0), m["id"]))
+    rep = ms[-1]
+    return {"id": rep["id"], "historyId": ",".join(_marker_of(m) for m in ms), "snippet": rep["snippet"], "messages": ms}
+
+
+def _members(S, c, folder, uid, roles):
+    """[(folder, uid)] of every message of the conversation of that message: found by searching the Inbox (the folder it is in) and the Sent folder for
+    its Message-ID and the ones it answers, twice over so a long chain is complete."""
+    out = {(folder, uid)}
+    sent = roles.get("SENT")
+    folds = [folder] + ([sent] if sent and sent != folder else [])
+    ids, done = set(), set()
+    _select(c, folder, True)
+    for m in (_fetch_ids(c, [uid]) or {}).values():
+        ids |= m
+    for _round in range(2):
+        todo = [i for i in ids if i not in done][:10]
+        if not todo:
+            break
+        done.update(todo)
+        for f in folds:
+            try:
+                _select(c, f, True)
+                found = set()
+                for i in todo:
+                    found.update(_search(c, ["OR", "HEADER", "Message-ID", i, "OR", "HEADER", "References", i, "HEADER", "In-Reply-To", i]))
+                new = [u for u in found if (f, u) not in out]
+                for u in new[:40]:
+                    out.add((f, u))
+                if new:
+                    for m in (_fetch_ids(c, new[:40]) or {}).values():
+                        ids |= m
+            except Exception:
+                continue
+        if len(out) > 60:
+            break
+    return sorted(out)
+
+
+def _fetch_ids(c, us):
+    """{uid: {its Message-ID and the ones it answers}} for messages of the selected folder."""
+    res = {}
+    try:
+        typ, d = c.uid("FETCH", ",".join(str(u) for u in us), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO)])")
+        for m in _parse_fetch(d):
+            if m["uid"]:
+                res[m["uid"]] = set(_ID_RX.findall((m["lits"][0] if m["lits"] else b"").decode("utf-8", "replace")))
+    except Exception:
+        pass
+    return res
+
+
+def _expand(S, tid):
+    """The thread ids of every message of the conversation a thread id stands for (what the list remembers; the id itself when it stands alone)."""
+    hit = _META.get((_key(S), tid))
+    if isinstance(hit, tuple):
+        hit = hit[1]
+    try:
+        ids = [m["id"] for m in hit["messages"]] if hit else []
+    except Exception:
+        ids = []
+    return ids if len(ids) > 1 else [tid]
+
 
 
 def _thread_of(msg):
@@ -661,10 +784,10 @@ def call(S, method, path, params=None, body=None, timeout=60):
         if method == "GET":
             return _run(S, lambda c: _thread_get(S, c, tid, params))
         if act == "trash":
-            return _run(S, lambda c: _modify(S, c, [tid], [], [], True))
+            return _run(S, lambda c: _modify(S, c, _expand(S, tid), [], [], True))
         if act == "modify":
             b = body or {}
-            return _run(S, lambda c: _modify(S, c, [tid], b.get("addLabelIds") or [], b.get("removeLabelIds") or [], False))
+            return _run(S, lambda c: _modify(S, c, _expand(S, tid), b.get("addLabelIds") or [], b.get("removeLabelIds") or [], False))
     if p.startswith("messages/") and method == "GET" and "/attachments/" not in p:
         mid = p[len("messages/"):]
         th = _run(S, lambda c: _thread_get(S, c, mid, {"format": "metadata"}))
@@ -930,14 +1053,28 @@ def _list(S, c, params):
         for u, th in _fetch_meta(S, c, f, us, roles).items():
             got[(f, u)] = th
     dates = {}
-    for f, u in page:
-        th = got.get((f, u))
-        if th:
-            out.append({"id": th["id"], "snippet": th["snippet"], "historyId": th["historyId"]})
-            try:
-                dates[th["id"]] = int(th["messages"][0].get("internalDate") or 0)
-            except Exception:
-                dates[th["id"]] = 0
+    ordered = [got[k] for k in page if k in got]
+    where = {}                                                              # message thread id -> the conversation it belongs to
+    for grp in _group_threads(ordered):                                     # a reply and the email it answers are ONE conversation
+        th_ = _merge_group(S, grp)
+        if len(grp) > 1:
+            _META[(_key(S), th_["id"])] = th_
+        for t_ in grp:
+            where[t_["id"]] = th_
+    shown = set()
+    for k in page:
+        th0 = got.get(k)
+        if not th0:
+            continue
+        th = where.get(th0["id"], th0)
+        if th["id"] in shown:                                               # shown once, where its first message stood
+            continue
+        shown.add(th["id"])
+        out.append({"id": th["id"], "snippet": th["snippet"], "historyId": th["historyId"]})
+        try:
+            dates[th["id"]] = int(th["messages"][-1].get("internalDate") or 0)
+        except Exception:
+            dates[th["id"]] = 0
     if tagged:
         out.sort(key=lambda x: dates.get(x["id"], 0), reverse=True)
     nxt = str(start + PAGE) if start + PAGE < len(allu) else ""
@@ -962,9 +1099,22 @@ def _thread_get(S, c, tid, params):
     roles, _ = folders(S, c)
     folder, uid = dec(tid)
     if (params.get("format") or "metadata") == "full":
-        _select(c, folder, True)
-        msg = _full_msg(S, folder, uid, c, roles)
-        return {"id": tid, "historyId": _marker_of(msg), "snippet": msg["snippet"], "messages": [msg]}
+        msgs = []
+        for f_, u_ in _members(S, c, folder, uid, roles):
+            try:
+                _select(c, f_, True)
+                msgs.append(_full_msg(S, f_, u_, c, roles))
+            except Exception:
+                if (f_, u_) == (folder, uid):
+                    raise
+        uniq = {}
+        for m_ in msgs:                                                      # the reply is kept in Sent AND in the Inbox: one message of the conversation
+            mid_ = _msg_ids(m_)[0] or m_["id"]
+            if mid_ not in uniq or m_["id"] == tid:
+                uniq[mid_] = m_
+        msgs = sorted(uniq.values(), key=lambda m: (int(m.get("internalDate") or 0), m["id"]))
+        last = msgs[-1]
+        return {"id": tid, "historyId": ",".join(_marker_of(m) for m in msgs), "snippet": last["snippet"], "messages": msgs}
     hit = _META.get((_key(S), tid))
     if hit:
         return hit[1] if isinstance(hit, tuple) else hit

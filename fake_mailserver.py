@@ -246,42 +246,42 @@ class ImapH(socketserver.StreamRequestHandler):
             self.send("%s BAD uid %s\r\n" % (tag, sub))
 
     def _match(self, x, toks):
-        i = 0
         raw = x["raw"].decode("utf-8", "replace").lower()
         head = raw.split("\n\n")[0].split("\r\n\r\n")[0]
-        while i < len(toks):
+
+        def one(i):                                       # one search key at toks[i] -> (does it match, index after it)
             t = toks[i].upper()
-            neg = False
             if t == "NOT":
-                neg = True
-                i += 1
-                t = toks[i].upper()
-            ok = True
+                ok, j = one(i + 1)
+                return (not ok), j
+            if t == "OR":
+                a, j = one(i + 1)
+                b, k = one(j)
+                return (a or b), k
             if t == "ALL":
-                ok = True
-            elif t == "UNSEEN":
-                ok = "\\Seen" not in x["flags"]
-            elif t == "SEEN":
-                ok = "\\Seen" in x["flags"]
-            elif t == "FLAGGED":
-                ok = "\\Flagged" in x["flags"]
-            elif t == "UID":
-                i += 1
-                lo = int(toks[i].split(":")[0])
-                ok = x["uid"] >= lo
-            elif t == "HEADER":
+                return True, i + 1
+            if t == "UNSEEN":
+                return "\\Seen" not in x["flags"], i + 1
+            if t == "SEEN":
+                return "\\Seen" in x["flags"], i + 1
+            if t == "FLAGGED":
+                return "\\Flagged" in x["flags"], i + 1
+            if t == "UID":
+                return x["uid"] >= int(toks[i + 1].split(":")[0]), i + 2
+            if t == "HEADER":
                 name = toks[i + 1].strip('"').lower()
                 v = toks[i + 2].strip('"').lower()
-                i += 2
-                ok = any(l.lower().startswith(name + ":") and v in l.lower() for l in head.splitlines())
-            elif t in ("TEXT", "FROM", "TO", "SUBJECT"):
-                i += 1
-                v = toks[i].strip('"').lower()
+                return any(l.lower().startswith(name + ":") and v in l.lower() for l in head.splitlines()), i + 3
+            if t in ("TEXT", "FROM", "TO", "SUBJECT"):
+                v = toks[i + 1].strip('"').lower()
                 hay = raw if t == "TEXT" else "\n".join(l for l in head.splitlines() if l.lower().startswith(t.lower() + ":"))
-                ok = v in hay
-            if ok == neg:
+                return v in hay, i + 2
+            return True, i + 1
+        i = 0
+        while i < len(toks):
+            ok, i = one(i)
+            if not ok:
                 return False
-            i += 1
         return True
 
 
