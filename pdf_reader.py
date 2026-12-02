@@ -58,41 +58,37 @@ def export_marked(data, marks):
                 k, pts = sh["kind"], sh["pts"]
                 w_pt = max(0.4, unit * float(sh["w"]) * sx)
                 try:
+                    # the marks are drawn INTO the page (not as annotations), so every viewer, Gmail's preview and the client's phone included, shows them
+                    sp = pg.new_shape()
                     if k in ("pen", "marker") and len(pts) > 1:
-                        a = pg.add_ink_annot([[P(*q) for q in pts]])
-                        a.set_colors(stroke=rgb)
+                        sp.draw_polyline([P(*q) for q in pts])
                         if k == "marker":
-                            a.set_border(width=w_pt * 5)
-                            a.set_opacity(0.43)
+                            sp.finish(color=rgb, fill=None, width=w_pt * 5, stroke_opacity=0.43, closePath=False, lineCap=1, lineJoin=1)
                         else:
-                            a.set_border(width=w_pt)
-                        a.update()
+                            sp.finish(color=rgb, fill=None, width=w_pt, closePath=False, lineCap=1, lineJoin=1)
+                        sp.commit()
                     elif k in ("rect", "ellipse") and len(pts) > 1:
                         r = f.Rect(P(*pts[0]), P(*pts[-1])).normalize()
-                        a = pg.add_rect_annot(r) if k == "rect" else pg.add_circle_annot(r)
-                        a.set_colors(stroke=rgb)
-                        a.set_border(width=w_pt)
-                        a.update()
+                        sp.draw_rect(r) if k == "rect" else sp.draw_oval(r)
+                        sp.finish(color=rgb, fill=None, width=w_pt)
+                        sp.commit()
                     elif k == "arrow" and len(pts) > 1:
-                        a = pg.add_line_annot(P(*pts[0]), P(*pts[-1]))
-                        a.set_colors(stroke=rgb, fill=rgb)
-                        a.set_border(width=w_pt)
-                        try:
-                            a.set_line_ends(f.PDF_ANNOT_LE_NONE, f.PDF_ANNOT_LE_CLOSED_ARROW)
-                        except Exception:
-                            pass
-                        a.update()
+                        p0, p1 = P(*pts[0]), P(*pts[-1])
+                        sp.draw_line(p0, p1)
+                        sp.finish(color=rgb, width=w_pt, lineCap=1)
+                        sp.commit()
+                        import math
+                        ang = math.atan2(p1.y - p0.y, p1.x - p0.x)
+                        hl = max(6.0, w_pt * 4.5)
+                        tri = [p1, f.Point(p1.x - hl * math.cos(ang - 0.45), p1.y - hl * math.sin(ang - 0.45)), f.Point(p1.x - hl * math.cos(ang + 0.45), p1.y - hl * math.sin(ang + 0.45))]
+                        sp2 = pg.new_shape()
+                        sp2.draw_polyline(tri + [tri[0]])
+                        sp2.finish(color=rgb, fill=rgb, width=0.2, closePath=True)
+                        sp2.commit()
                     elif k == "text" and sh.get("text"):
                         fs = float(sh.get("fs") or (unit * 7 * sh["w"] / 2 + 8)) * sx
                         x, y = pts[0]
-                        width = max(40.0, len(sh["text"]) * fs * 0.62 + 8)
-                        r = f.Rect(P(x, y - fs / sx * 1.15), P(x, y - fs / sx * 1.15)) if False else None
-                        p0 = P(x, y)
-                        rect = f.Rect(p0.x, p0.y - fs * 1.2, p0.x + width, p0.y + fs * 0.4)
-                        if pg.rotation:
-                            rect = f.Rect(*P(x, y - fs / sx * 1.2), *P(x + width / sx, y + fs / sx * 0.4)).normalize()
-                        a = pg.add_freetext_annot(rect, sh["text"], fontsize=fs, fontname="helv", text_color=rgb, fill_color=None, border_color=None, rotate=pg.rotation)
-                        a.update()
+                        pg.insert_text(P(x, y), sh["text"], fontsize=fs, fontname="helv", color=rgb, rotate=(pg.rotation % 360))
                 except Exception:
                     continue
         return doc.tobytes(garbage=3, deflate=True)
@@ -515,7 +511,10 @@ class PdfReader(QDialog):
         path = os.path.join(tempfile.mkdtemp(prefix="pdfcrop_"), re.sub(r"[\\/:*?\"<>|]", "_", "%s - page %d.%s" % (base, self.page + 1, "png" if got[1] == "png" else "jpg")))
         with open(path, "wb") as fh:
             fh.write(got[0])
-        self.on_reply(path)
+        try:
+            self.on_reply(path, [QImage.fromData(got[0])], False)      # the cut-out sits inside the email with a red border (not only as a file)
+        except TypeError:
+            self.on_reply(path)
 
     def eventFilter(self, o, e):
         from PySide6.QtCore import QEvent
@@ -576,7 +575,23 @@ class PdfReader(QDialog):
         except Exception as ex:
             QMessageBox.warning(self, "Reply", "Could not prepare the PDF: %s" % ex)
             return
-        self.on_reply(path)
+        imgs = []
+        try:                                                           # the marked pages are also pictures inside the email, with a red border
+            f = _fitz()
+            out = f.open(stream=self.pdf_bytes(), filetype="pdf")
+            try:
+                pages = sorted(pi for pi, m in self.marks.items() if m[2]) or [max(0, self.page)]
+                for pi in pages[:6]:
+                    img, _sc = render_page(out, pi, 1600)
+                    imgs.append(img)
+            finally:
+                out.close()
+        except Exception:
+            imgs = []
+        try:
+            self.on_reply(path, imgs, True)
+        except TypeError:
+            self.on_reply(path)
 
     def closeEvent(self, ev):
         if self.has_marks():

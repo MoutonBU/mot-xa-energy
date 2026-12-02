@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.568
+Current version: 1.86.569
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **PDF mark-ups now always come through; marked pages sit inside the reply with a red border (1.86.569).** Pen, marker, box, circle, arrow and text are now drawn into the PDF page itself (before they were PDF notes that some viewers, the pen line especially, did not show), so *Reply with this PDF* and *Save a copy* carry every mark. *Reply with this PDF* also puts the marked pages (up to 6) inside the email under your text with a red border, as well as attaching the PDF; *Reply with this picture* (Crop) puts the cut-out inside the email with the red border.
 - **Email signature: drop-downs and presets (1.86.568).** In every signature window (the Drawing register, the Mail tab accounts and signature sets) *Email* and *Phone* are now drop-downs: your main address, every account of the Mail tab and every email and number you used before; you can still type a new one. At the top, a *Preset* list switches name, position, phone and email in one click; *Save as preset...* stores the current details (for example Gmail and Office) and *Delete preset* removes one.
 - **The saved-emails cache is kept tiny (1.86.567).** At most 120 conversations and 10 MB per account, nothing older than 21 days, and a conversation over 200 KB packed is not saved at all; the oldest go first.
 - **Opened emails are remembered on disk, so they open much faster (1.86.566).** Every conversation you open is saved on this computer (separately for each account; the newest 600 are kept). When you open it again, even after closing the program, it comes from the saved copy and Gmail is only asked when the conversation has changed or a new reply came in. This also means far fewer Gmail calls (fewer "quota exceeded" waits). The copy you send to yourself from the Drawing register goes to the account chosen in *Send from* (Gmail or other email), not the main account.

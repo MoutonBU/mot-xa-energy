@@ -3999,11 +3999,19 @@ class MailBody(_QTE):
                     out.append(f)
         return out
 
-    def add_picture(self, img):
+    def add_picture(self, img, border=False):
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice
         from PySide6.QtGui import QTextImageFormat
         if img is None or img.isNull():
             return False
+        if border:                                                # a red frame, like the pictures of the Drawing register emails
+            from PySide6.QtGui import QPainter, QPen, QColor
+            img = img.convertToFormat(img.Format.Format_RGB32).copy()
+            pn = QPainter(img)
+            pn.setPen(QPen(QColor("#E01E37"), max(4, img.width() // 220)))
+            t_ = max(4, img.width() // 220) // 2
+            pn.drawRect(t_, t_, img.width() - 2 * t_ - 1, img.height() - 2 * t_ - 1)
+            pn.end()
         self._n += 1
         name = "pasted%d.png" % self._n
         ba = QByteArray()
@@ -9859,12 +9867,12 @@ class MailPage(_QW):
         """The program's own PDF reader with note tools; 'Reply with this PDF' starts a reply to the open email with the marked-up copy attached."""
         from pdf_reader import PdfReader
 
-        def reply(path):
+        def reply(path, pics=None, attach_file=True):
             try:
                 if getattr(self, "msgs", None) and self.stack.currentIndex() != 0:
-                    self._reply("reply", attach=[path])
+                    self._reply("reply", attach=[path] if attach_file else None, pics=pics)
                 else:
-                    self.compose_with([path])
+                    self.compose_with([path] if attach_file else [], pics=pics)
             except Exception as ex:
                 self.say("Could not start the reply: %s" % ex, True)
         r = PdfReader(data, name, self, on_reply=reply, on_external=lambda d_, n_: self._open_bytes(n_, d_, external=True))
@@ -9981,14 +9989,19 @@ class MailPage(_QW):
         self.run(work, done)
         return True
 
-    def compose_with(self, paths):
-        """A new email with these files attached (from Project documents)."""
+    def compose_with(self, paths, pics=None):
+        """A new email with these files attached (from Project documents), and these pictures inside it with a red border."""
         d = MailCompose(self)
         d.files += list(paths)
         try:
             d._att_show()
         except Exception:
             pass
+        for im_ in pics or []:
+            try:
+                d.body.add_picture(im_, border=True)
+            except Exception:
+                pass
         d.exec()
 
     def _save_attachment(self, mid, a):
@@ -10084,7 +10097,7 @@ class MailPage(_QW):
             mn.addAction("Copy all %d addresses" % len(allv), lambda: (QApplication.clipboard().setText(", ".join(allv)), self.say("Copied %d addresses" % len(allv))))
         mn.exec(QCursor.pos())
 
-    def _reply(self, kind, attach=None):
+    def _reply(self, kind, attach=None, pics=None):
         if not getattr(self, "msgs", None):
             return
         m, html, plain, atts, inline = self.msgs[-1]
@@ -10122,6 +10135,11 @@ class MailPage(_QW):
             d.files += list(attach)
             try:
                 d._att_show()
+            except Exception:
+                pass
+        for im_ in pics or []:
+            try:
+                d.body.add_picture(im_, border=True)
             except Exception:
                 pass
         d.exec()
