@@ -129,9 +129,21 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
         run: |
           # A small zip of the program's .py files. The installed program loads them in place of the ones in its installer (see launcher.py).
-          ZIP="MCP_XA_Energy_Code_${APP_VER}.zip"
-          echo "{\"ver\": \"${APP_VER}\", \"base\": \"${BASE}\"}" > meta.json
-          python -c "import subprocess,zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED); [z.write(f) for f in subprocess.check_output(['git','ls-files','*.py'],text=True).split() if f not in ('launcher.py','release_kind.py')]; z.write('RELEASE_NOTES.md'); z.write('meta.json')" "$ZIP"
+          # One zip for every recent installer it fits (a person who took the quick update of the last full release is on the installer before it).
+          BASES="$BASE"
+          for T in $(gh release list --repo "$REL_REPO" --exclude-pre-releases --limit 6 --json tagName -q '.[].tagName' | tr -d 'v\r'); do
+            [ "$T" = "$BASE" ] && continue
+            C="$(git log --format=%H -S"$T" -- RELEASE_NUMBER | tail -1)"
+            if [ -n "$C" ] && python release_kind.py compat "$C"; then BASES="$BASES $T"; fi
+          done
+          echo "Quick update fits the installers: $BASES"
+          FILES=""
+          for B in $BASES; do
+            ZIP="MCP_XA_Energy_Code_${APP_VER}_b${B}.zip"
+            echo "{\"ver\": \"${APP_VER}\", \"base\": \"${B}\"}" > meta.json
+            python -c "import subprocess,zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED); [z.write(f) for f in subprocess.check_output(['git','ls-files','*.py'],text=True).split() if f not in ('launcher.py','release_kind.py')]; z.write('RELEASE_NOTES.md'); z.write('meta.json')" "$ZIP"
+            FILES="$FILES $ZIP"
+          done
           EXTRA=""
           [ "$REL_REPO" = "$GITHUB_REPOSITORY" ] && EXTRA="--target $GITHUB_SHA"
-          gh release create "v${APP_VER}" "$ZIP" --repo "$REL_REPO" $EXTRA --prerelease --title "Version ${APP_VER} (code update)" --notes "MCP Architecture and Interiors XA Energy ${APP_VER}, code update for installer ${BASE}. base=${BASE}"
+          gh release create "v${APP_VER}" $FILES --repo "$REL_REPO" $EXTRA --prerelease --title "Version ${APP_VER} (code update)" --notes "MCP Architecture and Interiors XA Energy ${APP_VER}, code update for installer ${BASE}. base=${BASE}"

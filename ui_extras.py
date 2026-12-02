@@ -9711,8 +9711,29 @@ class MailPage(_QW):
                 pass                                                      # the email was closed before the previews arrived
         self.run(work, done)
 
-    def _open_bytes(self, name, data):
+    def _pdf_reader(self, name, data):
+        """The program's own PDF reader with note tools; 'Reply with this PDF' starts a reply to the open email with the marked-up copy attached."""
+        from pdf_reader import PdfReader
+
+        def reply(path):
+            try:
+                if getattr(self, "msgs", None) and self.stack.currentIndex() != 0:
+                    self._reply("reply", attach=[path])
+                else:
+                    self.compose_with([path])
+            except Exception as ex:
+                self.say("Could not start the reply: %s" % ex, True)
+        r = PdfReader(data, name, self, on_reply=reply, on_external=lambda d_, n_: self._open_bytes(n_, d_, external=True))
+        r.show()
+        self._pdf_windows = [w for w in getattr(self, "_pdf_windows", []) if w.isVisible()] + [r]
+
+    def _open_bytes(self, name, data, external=False):
         import tempfile
+        if not external and name.lower().endswith(".pdf") and data[:5] == b"%PDF-":
+            try:
+                return self._pdf_reader(name, data)
+            except Exception as ex:
+                self.say("The PDF reader could not open it (%s); opening it in another program." % ex, True)
         d = tempfile.mkdtemp(prefix="mailatt_")
         path = os.path.join(d, re.sub(r"[\\/:*?\"<>|]", "_", name) or "attachment")
         with open(path, "wb") as f:
@@ -9912,7 +9933,7 @@ class MailPage(_QW):
             mn.addAction("Copy all %d addresses" % len(allv), lambda: (QApplication.clipboard().setText(", ".join(allv)), self.say("Copied %d addresses" % len(allv))))
         mn.exec(QCursor.pos())
 
-    def _reply(self, kind):
+    def _reply(self, kind, attach=None):
         if not getattr(self, "msgs", None):
             return
         m, html, plain, atts, inline = self.msgs[-1]
@@ -9946,6 +9967,12 @@ class MailPage(_QW):
         q_ = dict(html=quote, plain=plain_q, inline=inline, head_html=head_html, head_plain=head_plain)
         d = MailCompose(self, to, cc, subj2, "", in_reply_to=mail_header(m, "Message-ID") or mail_header(m, "Message-Id"),
                         references=mail_header(m, "References"), thread_id="" if kind == "forward" else (self.thread_view or {}).get("id", ""), quote=q_)
+        if attach:
+            d.files += list(attach)
+            try:
+                d._att_show()
+            except Exception:
+                pass
         d.exec()
 
     def compose(self):

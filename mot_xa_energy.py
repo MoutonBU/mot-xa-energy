@@ -2700,7 +2700,7 @@ def gh_latest_release(repo, token, timeout=15, base=()):
             raise RuntimeError("GitHub answered %s." % ex.code)
     except Exception as ex:
         raise RuntimeError("Could not reach GitHub: %s" % ex)
-    best_full, best_code = None, None
+    best_full, codes = None, []
     for d in rels:
         if d.get("draft"):
             continue
@@ -2714,11 +2714,15 @@ def gh_latest_release(repo, token, timeout=15, base=()):
             if nm.endswith("_setup.exe") and (best_full is None or v > best_full["ver"]):
                 best_full = dict(rec, kind="full")
             elif nm.endswith(".zip") and "_code_" in nm:
-                mb = re.search(r"base=([0-9.]+)", notes)
+                mb = re.search(r"_b(\d+(?:\.\d+)+)\.zip$", nm) or re.search(r"base=([0-9.]+)", notes)        # a release can carry one quick update per installer it fits (…_b1.86.547.zip)
                 rec["base"] = tuple(int(x) for x in re.findall(r"\d+", mb.group(1))) if mb else ()
-                if best_code is None or v > best_code["ver"]:
-                    best_code = dict(rec, kind="code")
-    code_ok = bool(best_code and base and best_code["base"] == base and best_code["ver"] > base)
+                codes.append(dict(rec, kind="code"))
+    mine = [c for c in codes if base and c["base"] == base and c["ver"] > base]
+    best_code = max(mine, key=lambda c: c["ver"]) if mine else None
+    newest = max(codes, key=lambda c: c["ver"]) if codes else None
+    LAST_CHECK.clear()
+    LAST_CHECK.update(installer=base, full=(best_full or {}).get("ver"), quick=(best_code or {}).get("ver"), newest_quick=(newest or {}).get("ver"), newest_quick_for=(newest or {}).get("base"))
+    code_ok = bool(best_code)
     if code_ok and (not best_full or best_code["ver"] > best_full["ver"]):
         return best_code
     if best_full:
@@ -2726,6 +2730,9 @@ def gh_latest_release(repo, token, timeout=15, base=()):
         alt = best_code if code_ok and best_code["ver"] >= best_full["ver"] else None
         return dict(best_full, alt=alt) if alt else best_full
     raise RuntimeError("The latest release has no installer file.")
+
+
+LAST_CHECK = {}                                   # what the last update check saw (shown in the messages and written to the update log)
 
 
 def _parallel_download(url, dest, total, progress=None, workers=32, block=2 << 20, tries=4):
@@ -13522,8 +13529,20 @@ class MainWindow(QMainWindow):
                     self._offer_update(res)
                 if manual:
                     QMessageBox.information(self, APP_NAME, "Version %s is available (you have %s). Click the red update button at the bottom." % (vtext(res["ver"]), vtext(cur)))
-            elif manual:
-                QMessageBox.information(self, APP_NAME, "You have the latest version (%s)." % vtext(cur))
+            else:
+                lc = dict(LAST_CHECK)
+                try:
+                    self._upd_log("update check: running %s, installer %s, latest full %s, quick for you %s, newest quick %s (for installer %s) -> no update" % (
+                        vtext(cur), vtext(installed_version()), vtext(lc.get("full") or ()), vtext(lc.get("quick") or ()), vtext(lc.get("newest_quick") or ()), vtext(lc.get("newest_quick_for") or ())))
+                except Exception:
+                    pass
+                if manual:
+                    nq, nf = lc.get("newest_quick"), lc.get("newest_quick_for")
+                    extra = ""
+                    if nq and nq > cur and nf and nf != installed_version():
+                        extra = ("\n\nA quick update (%s) exists, but it is built for installer %s and yours is %s. Install the full installer of %s once (File > Check for updates > Full); "
+                                 "after that the quick updates fit again." % (vtext(nq), vtext(nf), vtext(installed_version()), vtext(nf)))
+                    QMessageBox.information(self, APP_NAME, "You have the latest version (%s)." % vtext(cur) + extra)
         th.done.connect(done)
         th.start()
 

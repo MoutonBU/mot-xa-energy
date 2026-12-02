@@ -88,7 +88,18 @@ def decide():
     return "code", "only program code changed"
 
 
+def compatible(commit):
+    """True when a quick (code only) update built now also fits the installer built at `commit`: nothing but program code changed since, and no new libraries."""
+    if non_code(commit, "HEAD"):
+        return False
+    old, _ = tree_imports(commit)
+    new, local = tree_imports()
+    return not [x for x in new - old if x.split(".")[0] not in local and x != "__future__"]
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "compat":
+        sys.exit(0 if compatible(sys.argv[2]) else 1)
     kind, why = decide()
     print(why, file=sys.stderr)
     print(kind)
