@@ -6519,7 +6519,8 @@ class MailPage(_QW):
     def restyle(self):
         p = self._pal()
         bg, fg, mute, line = self.colors()
-        self.setStyleSheet(
+        _ss = {}
+        _ss[self] = (
             "#mailpage{background:%(bg)s;} #mailpage QLabel{color:%(fg)s;background:transparent;} #mailpage QCheckBox{color:%(fg)s;} "
             "#mailpage QFrame#mcard{border:1px solid %(line)s;border-radius:8px;} #mailpage QScrollArea{background:%(bg)s;border:none;} "
             "#mailpage QFrame#mailside{background:%(rail)s;border:1px solid %(pline)s;border-radius:14px;} "
@@ -6545,14 +6546,23 @@ class MailPage(_QW):
             "#mailpage QAbstractScrollArea::corner{background:transparent;} " %
             dict(bg=bg, fg=fg, line=line, rail=p["rail"], pline=p["line"], accent=p["accent"], hover=p["hover"], muted=p["muted"], sel=p["sel"], hotline=p["hotline"]))
         self.cats.setDrawBase(False)
-        self.compose_btn.setStyleSheet("QPushButton{background:%s;color:#ffffff;font-weight:700;font-size:14px;padding:14px 22px;border-radius:12px;text-align:left;border:none;} "
+        _ss[self.compose_btn] = ("QPushButton{background:%s;color:#ffffff;font-weight:700;font-size:14px;padding:14px 22px;border-radius:12px;text-align:left;border:none;} "
                                        "QPushButton:hover{background:%s;}" % (self._accent(), QColor(self._accent()).lighter(125).name()))
-        self.side.setStyleSheet("QListWidget{background:transparent;color:%s;border:none;outline:0;} QListWidget::item{padding:7px 12px;border-radius:9px;} "
+        _ss[self.side] = ("QListWidget{background:transparent;color:%s;border:none;outline:0;} QListWidget::item{padding:7px 12px;border-radius:9px;} "
                                 "QListWidget::item:selected{background:%s;color:%s;font-weight:700;border-left:3px solid %s;} QListWidget::item:hover{background:%s;}"
                                 % (p["text"], p["sel"], p["text"], p["accent"], p["hover"]))
-        self.list.setStyleSheet("QListWidget{background:%s;border:1px solid %s;border-radius:14px;outline:0;}" % (bg, p["line"]))
-        self.thread_host.setStyleSheet("background:%s;" % bg)
-        self.connect_box.setStyleSheet("QFrame{background:%s;border:none;}" % bg)
+        _ss[self.list] = ("QListWidget{background:%s;border:1px solid %s;border-radius:14px;outline:0;}" % (bg, p["line"]))
+        _ss[self.thread_host] = ("background:%s;" % bg)
+        _ss[self.connect_box] = ("QFrame{background:%s;border:none;}" % bg)
+        old_ = self.__dict__.setdefault("_ss_last", {})
+        self.setUpdatesEnabled(False)                                # one repaint at the end, and style sheets that did not change are not set again (that is what made switching slow)
+        try:
+            for w_, st_ in _ss.items():
+                if old_.get(id(w_)) != st_:
+                    old_[id(w_)] = st_
+                    w_.setStyleSheet(st_)
+        finally:
+            self.setUpdatesEnabled(True)
         self._row_cache_reset()
         self._rebuild_acc_bar(True)
 

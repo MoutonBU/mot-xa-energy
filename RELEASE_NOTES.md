@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.577
+Current version: 1.86.578
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Mail: faster and no more long freezes (1.86.578).** A connection that the mail server (or your router) had closed while the program was idle made it wait 30 to 60 seconds before trying again; kept connections are now checked first and replaced at once, and one that does not answer is given up after a few seconds. Other mail accounts: a big Inbox or Sent folder now loads only its newest mail instead of a list of every message. Switching accounts no longer redraws the whole Mail tab's colours when they did not change. The window-freeze recorder now notes any stall longer than about one second (logs/diag.log) with where it happened, so anything left can be found.
 - **Orders: watch the Gmail inbox, the other email inbox, or both (1.86.577).** *Watch my inbox for orders...* now lists your accounts with a tick box each (the main Gmail account and every account of the Mail tab, including the non-Gmail ones such as mcparchitecture.co.za). Tick the inbox or inboxes to watch; the program reads unread mail from your companies' addresses (or with the subject words) in each of them, and never marks it as read or changes it.
 - **Quick updates measured against installer 1.86.575 (1.86.576).** Small releases are quick updates again from the 1.86.575 installer.
 - **Updates are found even when GitHub's list is behind (1.86.575).** GitHub's list of releases can be hours behind: a new release is there but the list does not show it, so the program said "You have the latest version". It now also asks for the next versions by their own address, so a new version is found at once. This release is a full installer: install it once, and updates are found from then on.

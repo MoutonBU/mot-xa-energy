@@ -70,6 +70,19 @@ class _Use:
         with _PL:
             idle = _POOL.setdefault(self.k, [])
             self.c = idle.pop() if idle else None
+        if self.c is not None and time.time() - getattr(self.c, "_t", 0) > 20:
+            # kept open for a while: a router or the server may have closed it silently, and waiting on it would freeze for the whole timeout.
+            # A quick check (4 s at most); if it fails a fresh connection is made at once.
+            try:
+                self.c.sock.settimeout(4)
+                self.c.noop()
+                self.c.sock.settimeout(30)
+            except Exception:
+                try:
+                    self.c.shutdown()
+                except Exception:
+                    pass
+                self.c = None
         if self.c is None:
             S = self.S
             self.c = connect(S.get("imap_host"), S.get("imap_port") or 993, S.get("imap_security") or "SSL",
@@ -83,6 +96,7 @@ class _Use:
             with _PL:
                 idle = _POOL.setdefault(self.k, [])
                 if len(idle) < 4:
+                    self.c._t = time.time()
                     idle.append(self.c)
                     return False
         try:
@@ -188,6 +202,7 @@ def _run(S, fn):
             last = e
             if "dropped" not in str(e):
                 raise
+            drop_pool(S)                                             # the other kept connections are probably dead too: start clean
     raise last
 
 
@@ -1098,8 +1113,24 @@ def _list(S, c, params):
         folds = [n for n, _ in folders(S, c)[1] if n not in (roles.get("TRASH"), roles.get("SPAM"), roles.get("DRAFT"))][:12]
     start = int(params.get("pageToken") or 0)
     allu = []
+    total_ = None
+    fast_ = len(folds) == 1 and not crit and "UNREAD" not in labs and lab in ("INBOX", "SENT", "DRAFT", "TRASH", "SPAM")
     for f in folds:
-        _select(c, f, True)
+        d_ = _select(c, f, True)
+        if fast_:
+            try:
+                n_ = int(d_[0])
+            except Exception:
+                n_ = 0
+            if n_ > 300:
+                # a big folder: only the newest messages are asked for (by their position), not a list of every message in it
+                lo_ = max(1, n_ - (start + PAGE + 10) + 1)
+                typ_, dd_ = c.uid("SEARCH", None, "%d:%d" % (lo_, n_))
+                if typ_ == "OK":
+                    total_ = n_
+                    for u in [int(x) for x in (dd_[0] or b"").split()]:
+                        allu.append((f, u))
+                    continue
         for u in _search(c, crit):
             allu.append((f, u))
     allu.sort(key=lambda x: x[1], reverse=True) if len(folds) == 1 else None
@@ -1161,8 +1192,9 @@ def _list(S, c, params):
             dates[th["id"]] = 0
     if tagged:
         out.sort(key=lambda x: dates.get(x["id"], 0), reverse=True)
-    nxt = str(start + PAGE) if start + PAGE < len(allu) else ""
-    res = {"threads": out, "resultSizeEstimate": len(allu)}
+    tot_ = total_ if total_ else len(allu)
+    nxt = str(start + PAGE) if start + PAGE < tot_ else ""
+    res = {"threads": out, "resultSizeEstimate": tot_}
     if nxt:
         res["nextPageToken"] = nxt
     return res

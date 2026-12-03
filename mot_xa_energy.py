@@ -24449,18 +24449,18 @@ def main():
             QTimer.singleShot(250, _reveal)
         except Exception:
             win.setWindowOpacity(1.0)
-    try:                                            # stall watchdog: when the window stops answering for 3 s, where every thread is and what was clicked last go to logs/diag.log
+    try:                                            # stall watchdog: when the window stops answering for about 1 s, where every thread is and what was clicked last go to logs/diag.log
         import threading, time as _t, faulthandler
         _hb = [_t.time()]
-        _hbt = QTimer(win); _hbt.timeout.connect(lambda: _hb.__setitem__(0, _t.time())); _hbt.start(250)
+        _hbt = QTimer(win); _hbt.timeout.connect(lambda: _hb.__setitem__(0, _t.time())); _hbt.start(100)
         win._hb_timer = _hbt
 
         def _watch():
             frozen_since, dumped = None, 0
             while True:
-                _t.sleep(1.0)
+                _t.sleep(0.4)
                 gap = _t.time() - _hb[0]
-                if gap > 3:
+                if gap > 0.9:
                     if frozen_since is None:
                         frozen_since, dumped = _hb[0], 0
                     if dumped == 0 or (dumped == 1 and gap > 10) or (dumped == 2 and gap > 30):

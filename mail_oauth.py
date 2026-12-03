@@ -370,16 +370,34 @@ _PLOCK = threading.Lock()
 def _gmail_http(method, path, hdr, data, timeout):
     """One request over a kept-open HTTPS connection (no new handshake for every call); returns (status, bytes)."""
     _hc = urllib.request.http.client            # already loaded by urllib
-    with _PLOCK:
-        conn = _POOL.pop() if _POOL else None
+    conn = None
+    while True:
+        with _PLOCK:
+            conn = _POOL.pop() if _POOL else None
+        if conn is None:
+            break
+        if _time.time() - getattr(conn, "_t", 0) > 40:             # idle too long: Google or a router has most likely closed it; do not wait on it
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+            continue
+        break
     for attempt in (0, 1):
+        reused = conn is not None
         if conn is None:
             conn = _hc.HTTPSConnection("gmail.googleapis.com", timeout=timeout)
         try:
+            if reused and conn.sock is not None:
+                conn.sock.settimeout(min(timeout, 15))                # a kept connection that does not answer is given up quickly and replaced
             conn.request(method, path, body=data, headers=hdr)
             r = conn.getresponse()
             raw = r.read()
             st = r.status
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+            conn._t = _time.time()
             with _PLOCK:
                 if len(_POOL) < 8:
                     _POOL.append(conn)
