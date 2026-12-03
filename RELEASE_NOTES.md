@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.579
+Current version: 1.86.580
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Other email accounts: emails open much faster (1.86.580).** Opening an email on a non-Gmail account searched the mailbox once for every message id of the conversation (several slow scans) and read the messages one at a time. It now makes one search per round and one request for all the messages of a folder, and looks at the email's headers once instead of twice.
 - **Starting the program no longer makes the computer lag or freeze (1.86.579).** At start the program was loading the speech engine on the screen thread (about 7 seconds of a frozen window) and also loading the several-GB local writing model into memory. The window now builds in about 1 second instead of 9 here. The speech engine loads quietly in the background after 45 seconds, and the local writing model wakes up the first time it is actually needed.
 - **Mail: faster and no more long freezes (1.86.578).** A connection that the mail server (or your router) had closed while the program was idle made it wait 30 to 60 seconds before trying again; kept connections are now checked first and replaced at once, and one that does not answer is given up after a few seconds. Other mail accounts: a big Inbox or Sent folder now loads only its newest mail instead of a list of every message. Switching accounts no longer redraws the whole Mail tab's colours when they did not change. The window-freeze recorder now notes any stall longer than about one second (logs/diag.log) with where it happened, so anything left can be found.
 - **Orders: watch the Gmail inbox, the other email inbox, or both (1.86.577).** *Watch my inbox for orders...* now lists your accounts with a tick box each (the main Gmail account and every account of the Mail tab, including the non-Gmail ones such as mcparchitecture.co.za). Tick the inbox or inboxes to watch; the program reads unread mail from your companies' addresses (or with the subject words) in each of them, and never marks it as read or changes it.

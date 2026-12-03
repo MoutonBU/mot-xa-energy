@@ -665,19 +665,25 @@ def _members(S, c, folder, uid, roles):
     folds = [folder] + ([sent] if sent and sent != folder else [])
     ids, done = set(), set()
     _select(c, folder, True)
-    for m in (_fetch_ids(c, [uid]) or {}).values():
-        ids |= m
+    typ, d = c.uid("FETCH", str(uid), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO FROM TO SUBJECT)])")   # one look at the mail serves both the ids and the people/subject below
+    h0 = next(iter(_parse_fetch(d)), None)
+    raw0 = (h0["lits"][0] if h0 and h0["lits"] else b"").decode("utf-8", "replace")
+    for hn_ in ("message-id", "references", "in-reply-to"):
+        for mm_ in re.finditer(r"(?im)^%s:\s*(.*(?:\r?\n[ \t].*)*)" % hn_, raw0):
+            ids |= set(_ID_RX.findall(mm_.group(1)))
     for _round in range(2):
         todo = [i for i in ids if i not in done][:10]
         if not todo:
             break
         done.update(todo)
+        crit = []
+        for i in todo:                                                       # ONE search for all the ids (the server scans the folder once, not once per id)
+            for hn_ in ("Message-ID", "References", "In-Reply-To"):
+                crit = ["OR", "HEADER", hn_, i] + crit if crit else ["HEADER", hn_, i]
         for f in folds:
             try:
                 _select(c, f, True)
-                found = set()
-                for i in todo:
-                    found.update(_search(c, ["OR", "HEADER", "Message-ID", i, "OR", "HEADER", "References", i, "HEADER", "In-Reply-To", i]))
+                found = set(_search(c, crit))
                 new = [u for u in found if (f, u) not in out]
                 for u in new[:40]:
                     out.add((f, u))
@@ -691,10 +697,6 @@ def _members(S, c, folder, uid, roles):
     # mail without a matching id (the other side answered the id the server gave it): same subject and the same people
     try:
         me = str(S.get("mail_address", "")).lower()
-        _select(c, folder, True)
-        typ, d = c.uid("FETCH", str(uid), "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT)])")
-        h0 = next(iter(_parse_fetch(d)), None)
-        raw0 = (h0["lits"][0] if h0 and h0["lits"] else b"").decode("utf-8", "replace")
         sm = re.search(r"(?im)^subject:\s*(.*(?:\r?\n[ \t].*)*)", raw0)
         subj0 = _norm_subj(email.header.make_header(email.header.decode_header(re.sub(r"\s+", " ", sm.group(1)))) if sm else "")
         peers = _addrs_of(*re.findall(r"(?im)^(?:from|to):\s*(.*)$", raw0), me=me)
@@ -773,12 +775,30 @@ def _fetch_meta(S, c, folder, uids, roles):
     return out
 
 
+def _full_many(S, folder, uids, c, roles):
+    out = []
+    for i in range(0, len(uids), 10):
+        typ, d = c.uid("FETCH", ",".join(str(u) for u in uids[i:i + 10]), "(UID FLAGS INTERNALDATE BODY.PEEK[])")
+        if typ != "OK":
+            continue
+        for m in _parse_fetch(d):
+            if m["lits"] and m["uid"]:
+                try:
+                    out.append(_full_build(S, folder, m["uid"], m, roles))
+                except Exception:
+                    pass
+    return out
+
+
 def _full_msg(S, folder, uid, c, roles):
     typ, d = c.uid("FETCH", str(uid), "(UID FLAGS INTERNALDATE BODY.PEEK[])")
     ms = [m for m in _parse_fetch(d) if m["lits"]]
     if typ != "OK" or not ms:
         raise RuntimeError("that email is no longer on the mail server")
-    m = ms[0]
+    return _full_build(S, folder, uid, ms[0], roles)
+
+
+def _full_build(S, folder, uid, m, roles):
     raw = m["lits"][0]
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     tid = enc(folder, uid)
@@ -1216,13 +1236,19 @@ def _thread_get(S, c, tid, params):
     folder, uid = dec(tid)
     if (params.get("format") or "metadata") == "full":
         msgs = []
+        byf_ = {}
         for f_, u_ in _members(S, c, folder, uid, roles):
+            byf_.setdefault(f_, []).append(u_)
+        for f_, us_ in byf_.items():                                         # all the messages of a folder in one request
             try:
                 _select(c, f_, True)
-                msgs.append(_full_msg(S, f_, u_, c, roles))
+                msgs += _full_many(S, f_, us_, c, roles)
             except Exception:
-                if (f_, u_) == (folder, uid):
-                    raise
+                if f_ == folder:
+                    try:
+                        msgs.append(_full_msg(S, folder, uid, c, roles))
+                    except Exception:
+                        raise
         uniq = {}
         for m_ in msgs:                                                      # the reply is kept in Sent AND in the Inbox: one message of the conversation
             mid_ = _msg_ids(m_)[0] or ("-", _hv(m_, "from"), _hv(m_, "date"), _hv(m_, "subject"))            # an older mail without an id: the same sender, time and subject is the same mail
