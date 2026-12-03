@@ -62,12 +62,7 @@ class WritingTools(QObject):
             vi.prefetch(vi.MODELS.get(self.S.get("voice_model") or "fast", vi.MODELS["fast"])[0])
         except Exception:
             pass
-        try:
-            import local_ai as LA
-            if self.S.get("writer", "auto") != "online":
-                LA.prewarm()
-        except Exception:
-            pass
+        # the local writing model (Gemma, several GB) is no longer loaded at start: it wakes up the first time it is needed (see below)
 
     def _voice_level(self, i):
         import voice_input as vi

@@ -137,13 +137,14 @@ def prefetch(size):
     """Gets the speech model in the background (download once, then load it), so pressing Speak never waits for it."""
     if size in _model or _prefetching["on"]:
         return
-    ok, _why = available()
-    if not ok:
-        return
     _prefetching["on"] = True
 
     def go():
         try:
+            time.sleep(45)                                           # the program opens first; this heavy loading (it made the whole computer lag at start) waits until it is calm
+            ok, _why = available()                                   # (importing the speech engine takes seconds: never on the screen thread)
+            if not ok:
+                return
             load(size)
         except Exception:
             pass
