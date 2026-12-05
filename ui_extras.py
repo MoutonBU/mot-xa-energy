@@ -8145,6 +8145,7 @@ class MailPage(_QW):
             if not same:
                 self._fill_list()
             self.say("")
+            QTimer.singleShot(1200, self._prefetch_top)            # the newest conversations are fetched quietly now, so a click opens at once
         self.run(work, done)
 
     def _repair_inbox(self, auto=False):
@@ -9335,6 +9336,36 @@ class MailPage(_QW):
             return True
         self.run(work, lambda res, err: self._tbusy.difference_update(ids))
 
+    def _prefetch_top(self):
+        """The newest conversations of the list are fetched quietly, one after the other, so that opening one is instant."""
+        if self.__dict__.get("_pf_on") or not self.ready() or self.mo.gmail_load() > 0.4 or self.mo.gmail_blocked():
+            return
+        rows = [r for r in (getattr(self, "rows", None) or [])[:12]]
+        rows.sort(key=lambda r: 0 if r.get("unread") else 1)               # unread first
+        todo = [r["id"] for r in rows if r.get("id") and r["id"] not in self._topen and r["id"] not in self._tbusy][:5]
+        if not todo:
+            return
+        self._pf_on = True
+        tag = self._acc_tag
+
+        def work():
+            try:
+                for tid in todo:
+                    if tag != self._acc_tag or self.mo.gmail_load() > 0.5 or self.mo.gmail_blocked() or tid in self._topen or tid in self._tbusy:
+                        continue
+                    self._tbusy.add(tid)
+                    try:
+                        self._fetch_thread(tid)
+                        self._thread_images(tid)
+                    except Exception:
+                        pass
+                    finally:
+                        self._tbusy.discard(tid)
+                    _time.sleep(0.15)
+            finally:
+                self._pf_on = False
+        _th.Thread(target=work, daemon=True).start()
+
     def _hover_item(self, it):
         # start fetching a conversation as soon as the pointer rests on it, so the click opens it from memory
         tid = it.data(ROLE_THREAD)
@@ -9433,7 +9464,7 @@ class MailPage(_QW):
             if len(self._tpend.get(tid) or ()) <= 40:                # the pictures of an ordinary email (a signature, a pasted picture): given a moment to come with the text, so it is drawn once, finished
                 _w = _th.Thread(target=lambda: self._thread_images(tid), daemon=True)
                 _w.start()
-                _w.join(1.3)                                         # slower than that: the text goes first and the pictures follow
+                _w.join(0.5)                                         # slower than that: the text goes first and the pictures follow
             return out
 
         _t_open = _time.time()
