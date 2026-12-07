@@ -6079,7 +6079,7 @@ class MailPage(_QW):
         self.timer = QTimer(self)
         self._ntimer = QTimer(self)
         self._ntimer.timeout.connect(self._notify_tick)
-        self._ntimer.start(3000)                               # asks Gmail for new mail every 3 s (one tiny call), also while another tool is open or the window is in the tray
+        self._ntimer.start(1500)                               # asks Gmail for new mail every 1.5 s (one tiny call), also while another tool is open or the window is in the tray
         QTimer.singleShot(2000, self._notify_tick)
         self._sched_timer = QTimer(self)
         self._sched_timer.timeout.connect(self._sched_tick)
@@ -6087,7 +6087,7 @@ class MailPage(_QW):
         QTimer.singleShot(9000, self._sched_tick)
         QTimer.singleShot(5000, self._startup_warm)
         self.timer.timeout.connect(self._tick)
-        self.timer.start(1200)                                 # one tiny request about every second: new mail shows within a second or two of reaching Gmail
+        self.timer.start(500)                                  # one tiny request twice a second (about 1% of Gmail's allowance): new mail shows within a fraction of a second of reaching Gmail
         self._hid = None
         self._busy = False
         self._last_full = 0.0
@@ -7034,14 +7034,29 @@ class MailPage(_QW):
         old_ = self._hid
 
         def work():
-            cur = self.mo.gmail_call(self.S, "GET", "profile").get("historyId", "")
             tids = []
-            if old_ is not None and cur and cur != old_:           # what changed: only those conversations lose their read-ahead copy
-                try:
+            cur = ""
+            if old_ is not None:
+                try:                                                  # ONE request does both jobs: it names the new mailbox marker and what changed since the last one
                     h = self.mo.gmail_call(self.S, "GET", "history", {"startHistoryId": old_, "historyTypes": "messageAdded", "maxResults": 100})
+                    cur = h.get("historyId", "") or old_
                     tids = [(ma.get("message") or {}).get("threadId") for rec in (h.get("history") or []) for ma in (rec.get("messagesAdded") or [])]
                 except Exception:
-                    tids = None                                      # the marker was too old: forget them all
+                    cur = self.mo.gmail_call(self.S, "GET", "profile").get("historyId", "")
+                    tids = None if (cur and cur != old_) else []     # the marker was too old: forget them all
+            else:
+                cur = self.mo.gmail_call(self.S, "GET", "profile").get("historyId", "")
+            new_ = [t for t in dict.fromkeys(x for x in (tids or []) if x)][:20]
+            if new_ and cur != old_ and hasattr(self.mo, "gmail_batch"):
+                try:                                                  # the new mail itself comes in the same breath, so opening it needs no wait
+                    got = self.mo.gmail_batch(self.S, ["threads/%s?format=full" % t for t in new_])
+                    mem = self.__dict__.setdefault("_rawmem", {})
+                    for t, th in zip(new_, got or []):
+                        if isinstance(th, dict) and th.get("messages"):
+                            mem[t] = (_t.time(), th)
+                            self._raw_put(t, th)
+                except Exception:
+                    pass
             return cur, tids
 
         def done(res, err):

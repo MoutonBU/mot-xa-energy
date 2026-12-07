@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.582
+Current version: 1.86.583
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **New mail shows in a fraction of a second (1.86.583).** The program now asks Gmail whether anything changed twice a second (it was every 1.2 s; about 1% of Gmail's allowance) and does it with one request instead of two. When new mail has arrived, the new conversations are fetched at once in a single batched request, so the list updates and opening the new email needs no further wait. The pop-up check while the window is in the tray is every 1.5 s (was 3 s).
 - **Emails open instantly: the whole page arrives in one request (1.86.582).** A fraction of a second after the list shows (before: about two seconds, and one conversation at a time), the program now asks Gmail for every conversation of the page in a single request (one round trip for all 20; other accounts fetch them all at once) and keeps them in memory and on disk. Clicking any of them opens it from there with no wait. The slower background reading that follows is only for pictures and the next pages. It stays out of the way when Gmail is busy or the quota is low.
 - **Emails open faster, on every account (1.86.581).** The newest conversations in the list (unread first) are now fetched quietly in the background a moment after the list appears, so clicking one opens it from memory. The wait for pictures when opening an email is shorter (the text shows first and the pictures follow).
 - **Other email accounts: emails open much faster (1.86.580).** Opening an email on a non-Gmail account searched the mailbox once for every message id of the conversation (several slow scans) and read the messages one at a time. It now makes one search per round and one request for all the messages of a folder, and looks at the email's headers once instead of twice.
