@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.581
+Current version: 1.86.582
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Emails open instantly: the whole page arrives in one request (1.86.582).** A fraction of a second after the list shows (before: about two seconds, and one conversation at a time), the program now asks Gmail for every conversation of the page in a single request (one round trip for all 20; other accounts fetch them all at once) and keeps them in memory and on disk. Clicking any of them opens it from there with no wait. The slower background reading that follows is only for pictures and the next pages. It stays out of the way when Gmail is busy or the quota is low.
 - **Emails open faster, on every account (1.86.581).** The newest conversations in the list (unread first) are now fetched quietly in the background a moment after the list appears, so clicking one opens it from memory. The wait for pictures when opening an email is shorter (the text shows first and the pictures follow).
 - **Other email accounts: emails open much faster (1.86.580).** Opening an email on a non-Gmail account searched the mailbox once for every message id of the conversation (several slow scans) and read the messages one at a time. It now makes one search per round and one request for all the messages of a folder, and looks at the email's headers once instead of twice.
 - **Starting the program no longer makes the computer lag or freeze (1.86.579).** At start the program was loading the speech engine on the screen thread (about 7 seconds of a frozen window) and also loading the several-GB local writing model into memory. The window now builds in about 1 second instead of 9 here. The speech engine loads quietly in the background after 45 seconds, and the local writing model wakes up the first time it is actually needed.

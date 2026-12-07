@@ -8669,6 +8669,12 @@ class MailPage(_QW):
             t_.setSingleShot(True)
             t_.timeout.connect(lambda: (self._prefetch(), self._page_ahead()))
         t_.start(1800)
+        tb_ = self.__dict__.get("_bw_timer")                         # the page's emails are fetched together almost at once (the slower read-ahead above waits for you to rest on the page)
+        if tb_ is None:
+            tb_ = self._bw_timer = QTimer(self)
+            tb_.setSingleShot(True)
+            tb_.timeout.connect(self._batch_warm)
+        tb_.start(150)
 
     def checked_ids(self):
         return [self.list.item(i).data(ROLE_THREAD) for i in range(self.list.count()) if self.list.item(i).data(ROLE_CHECK)]
@@ -8921,6 +8927,14 @@ class MailPage(_QW):
 
     def _raw_get(self, tid):
         import os as _o, gzip as _gz, json as _j
+        try:
+            mem = self.__dict__.get("_rawmem", {}).get(tid)               # fetched with the whole page in one request a moment ago
+            if mem and _time.time() - mem[0] < 600:
+                kn = self.__dict__.get("_hid_known", {}).get(tid)
+                if not kn or mem[1].get("historyId") == kn:
+                    return mem[1]
+        except Exception:
+            pass
         try:
             known = self.__dict__.get("_hid_known", {}).get(tid)
             if not known:
@@ -9299,6 +9313,44 @@ class MailPage(_QW):
         self._topen.clear()
         if self.cur:
             self.open_thread(self.cur, self.subject_lbl.text())
+
+    def _batch_warm(self):
+        """The whole page's conversations come in ONE request (Gmail's batch, or all at once on other accounts), a fraction of a second after the list shows:
+        a click then finds the text already here and opens at once."""
+        if self.__dict__.get("_bw_on") or not self.ready() or not hasattr(self.mo, "gmail_batch"):
+            return
+        if self.mo.gmail_load() > 0.5 or self.mo.gmail_blocked():
+            return
+        ids = [r["id"] for r in (getattr(self, "rows", None) or [])[:MAIL_PAGE] if r.get("id") and r["id"] not in self._topen and r["id"] not in self._tbusy]
+        if not ids:
+            return
+        self._bw_on = True
+        tag = self._acc_tag
+
+        def work():
+            mem = self.__dict__.setdefault("_rawmem", {})
+            need = [t for t in ids if self._raw_get(t) is None]
+            if not need:
+                return 0
+            got = self.mo.gmail_batch(self.S, ["threads/%s?format=full" % t for t in need])
+            n = 0
+            for t, th in zip(need, got or []):
+                if isinstance(th, dict) and th.get("messages") and tag == self._acc_tag:
+                    mem[t] = (_time.time(), th)
+                    self._raw_put(t, th)
+                    n += 1
+            while len(mem) > 60:
+                mem.pop(next(iter(mem)))
+            return n
+
+        def done(res, err):
+            self._bw_on = False
+            try:
+                self._prefetch_top()
+                self._prefetch()
+            except Exception:
+                pass
+        self.run(work, done)
 
     def _prefetch(self):
         """The conversations of the list on screen are loaded in the background (four at a time, newest first), so a click opens from memory."""
