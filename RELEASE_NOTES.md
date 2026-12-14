@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.586
+Current version: 1.86.587
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Marketing: replies and follow-up (1.86.587).** A new "Follow up" step reads the answers from your mailbox (it changes nothing there), marks a plain "yes" or "no" by itself, and lists who to answer and who to phone two days after the email. It counts emails sent, replies and jobs won. Found contacts now carry a phone number where the website shows one.
 - **Marketing: find more estate agents and developers (1.86.586).** Contacts > Find more: choose estate agents or developers, type the towns, and the program searches the web, reads the email address each firm publishes on its website, and lists them for you to tick and add. They start as "Not asked", so they get the permission request first.
 - **Marketing: an animation in the email (1.86.586).** Photos > Add an animation: pick a video or GIF of your work; it is made into a small GIF (up to 8 seconds) that plays in the introduction and weekly emails.
 - **Marketing: the screen no longer jumps up and down (1.86.585).** The step strip was being shown and hidden every second or two on the Marketing screen. It now stays hidden there, as on Mail and Projects.

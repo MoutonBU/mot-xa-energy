@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 
 import contact_finder
 import gif_maker
+import reply_check
 import tool_base
 
 datetime = _dt.datetime
@@ -125,12 +126,12 @@ class Store:
         e = email.strip().lower()
         return next((c for c in self.contacts if c["email"].lower() == e), None)
 
-    def add_contact(self, company, email, kind="", contact="", status="Not asked"):
+    def add_contact(self, company, email, kind="", contact="", status="Not asked", phone=""):
         email = (email or "").strip()
         if "@" not in email or self.find(email):
             return False
         self.contacts.append({"company": (company or "").strip() or email.split("@")[1], "email": email, "contact": (contact or "").strip(),
-                              "type": "Developer" if "develop" in (kind or "").lower() else "Estate agent", "status": status})
+                              "type": "Developer" if "develop" in (kind or "").lower() else "Estate agent", "status": status, "phone": (phone or "").strip()})
         return True
 
     def import_csv(self, path):
@@ -138,7 +139,7 @@ class Store:
         with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             for r in csv.DictReader(f):
                 r = {str(k or "").strip().lower(): (v or "") for k, v in r.items()}
-                n += self.add_contact(r.get("company") or r.get("name"), r.get("email"), r.get("type"), r.get("contact"))
+                n += self.add_contact(r.get("company") or r.get("name"), r.get("email"), r.get("type"), r.get("contact"), phone=r.get("phone"))
         return n
 
     def import_mailer_folder(self, folder):
@@ -167,6 +168,50 @@ class Store:
     def mailed(self, email, kind):
         e = email.lower()
         return any(r["email"] == e and r["kind"] == kind for r in self.log)
+
+    # ---- answers and follow-up ----
+    def first_mailed(self, email):
+        e = email.lower()
+        return min((r["at"] for r in self.log if r["email"] == e), default="")
+
+    def apply_replies(self, replies):
+        """Take in what was read from the mailbox. Returns how many are new. "No" always counts; "Yes" never undoes a "No"."""
+        new = 0
+        for r in replies:
+            c = self.find(r["contact"])
+            sent = self.first_mailed(r["contact"])
+            if not c or not sent or r["at"] < sent[:19].replace(" ", "T") or r["at"] <= (c.get("reply") or {}).get("at", ""):
+                continue
+            c["reply"] = {"at": r["at"], "text": r["text"], "result": r["result"], "done": r["result"] == "No"}
+            if r["result"] == "No":
+                c["status"] = "No"
+            elif r["result"] == "Yes" and c["status"] != "No":
+                c["status"] = "Yes"
+            new += 1
+        if new:
+            self.save()
+        return new
+
+    def follow_ups(self, when=None, days=2):
+        """[(what to do, contact)]: unanswered replies first, then people to phone (mailed at least `days` ago, no answer)."""
+        now = when or datetime.now()
+        answer, phone = [], []
+        for c in self.contacts:
+            r = c.get("reply")
+            if c["status"] == "No" or c.get("won"):
+                continue
+            if r and not r.get("done"):
+                answer.append(("Answer them", c))
+            elif not r and not c.get("called"):
+                sent = self.first_mailed(c["email"])
+                if sent and (now - datetime.fromisoformat(sent[:19])).days >= days:
+                    phone.append(("Phone them", c))
+        return answer + phone
+
+    def results(self):
+        return {"sent": len(self.log), "reached": len({r["email"] for r in self.log}), "replied": sum(bool(c.get("reply")) for c in self.contacts),
+                "yes": sum(c["status"] == "Yes" for c in self.contacts), "no": sum(c["status"] == "No" for c in self.contacts),
+                "won": sum(bool(c.get("won")) for c in self.contacts)}
 
     def due(self, mode, when=None):
         """[contact] still to get this email. mode: request | intro | weekly."""
@@ -392,7 +437,7 @@ class FindDialog(QDialog):
         for i, r in enumerate(self.rows):
             it = self.table.item(i, 0)
             if it.checkState() == Qt.CheckState.Checked:
-                n += self.page.store.add_contact(it.text(), r["email"], r["type"])
+                n += self.page.store.add_contact(it.text(), r["email"], r["type"], phone=r.get("phone", ""))
         self.page.store.save()
         self.page._fill_contacts()
         self.note.setText("%d added to your contacts." % n)
@@ -402,6 +447,7 @@ class MarketingPage(QWidget):
     progress = Signal(str)
     finished = Signal(str)
     animated = Signal(str)
+    replies_read = Signal(object, str)
 
     def __init__(self, win, folder=None):
         super().__init__()
@@ -417,12 +463,13 @@ class MarketingPage(QWidget):
         v.addLayout(top)
         self.tabs = QTabWidget()
         v.addWidget(self.tabs, 1)
-        for title, make in (("1  Photos", self._photos_tab), ("2  Messages", self._messages_tab), ("3  Contacts", self._contacts_tab), ("4  Send", self._send_tab)):
+        for title, make in (("1  Photos", self._photos_tab), ("2  Messages", self._messages_tab), ("3  Contacts", self._contacts_tab), ("4  Send", self._send_tab), ("5  Follow up", self._follow_tab)):
             self.tabs.addTab(make(), title)
-        self.tabs.currentChanged.connect(lambda i: self._refresh_send() if i == 3 else None)
+        self.tabs.currentChanged.connect(lambda i: self._refresh_send() if i == 3 else self._fill_follow() if i == 4 else None)
         self.progress.connect(self._on_progress)
         self.finished.connect(self._on_finished)
         self.animated.connect(self._on_animated)
+        self.replies_read.connect(self._on_replies)
 
     def _button(self, row, text, fn):
         b = QPushButton(text)
@@ -729,6 +776,108 @@ class MarketingPage(QWidget):
         if said_no:
             QMessageBox.information(self, "Marketing", "People who said no stay on the list, so that an import cannot add them again.")
 
+    # ---- follow up ----
+    def _follow_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        row = QHBoxLayout()
+        self.check_btn = self._button(row, "Check for replies", self.check_replies)
+        self._button(row, "Done / phoned", lambda: self._mark("done"))
+        self._button(row, "They said yes", lambda: self._mark("Yes"))
+        self._button(row, "They said no", lambda: self._mark("No"))
+        self._button(row, "Got a job!", lambda: self._mark("won"))
+        row.addStretch(1)
+        v.addLayout(row)
+        self.results_line = QLabel()
+        v.addWidget(self.results_line)
+        self.follow = QTableWidget(0, 5)
+        self.follow.setHorizontalHeaderLabels(["Do this", "Company", "Phone", "Email", "What they wrote"])
+        self.follow.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.follow.horizontalHeader().setStretchLastSection(True)
+        for i, wd in enumerate((110, 200, 140, 230)):
+            self.follow.setColumnWidth(i, wd)
+        self.follow.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.follow.itemChanged.connect(self._phone_changed)
+        v.addWidget(self.follow, 1)
+        self.follow_note = QLabel("Click a row, then a button. Phone numbers can be typed in. A plain \"no\" is taken off the list by itself.")
+        self.follow_note.setWordWrap(True)
+        v.addWidget(self.follow_note)
+        self._fill_follow()
+        return w
+
+    def _fill_follow(self):
+        if not hasattr(self, "follow"):
+            return
+        self._loading = True
+        self._follow_rows = self.store.follow_ups()
+        self.follow.setRowCount(len(self._follow_rows))
+        for i, (todo, c) in enumerate(self._follow_rows):
+            text = (c.get("reply") or {}).get("text", "")
+            for col, val in enumerate((todo, c["company"], c.get("phone", ""), c["email"], text)):
+                it = QTableWidgetItem(val)
+                it.setToolTip(val)
+                if col != 2:
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.follow.setItem(i, col, it)
+        r = self.store.results()
+        self.results_line.setText("<b>%(sent)d</b> emails sent to <b>%(reached)d</b> contacts \u00b7 <b>%(replied)d</b> replied \u00b7 <b>%(yes)d</b> yes \u00b7 <b>%(no)d</b> no \u00b7 jobs won: <b>%(won)d</b>" % r)
+        self._loading = False
+
+    def _phone_changed(self, it):
+        if not self._loading and it.column() == 2:
+            self._follow_rows[it.row()][1]["phone"] = it.text().strip()
+            self.store.save()
+
+    def _mark(self, what):
+        rows = {i.row() for i in self.follow.selectionModel().selectedIndexes()}
+        for i in rows:
+            c = self._follow_rows[i][1]
+            if what == "won":
+                c["won"] = datetime.now().isoformat(timespec="seconds")
+            elif what in ("Yes", "No"):
+                c["status"] = what
+            if c.get("reply"):
+                c["reply"]["done"] = True
+            else:
+                c["called"] = datetime.now().isoformat(timespec="seconds")
+        if rows:
+            self.store.save()
+            self._fill_follow()
+            self._fill_contacts()
+
+    def check_replies(self):
+        S, frm = self._account_for_replies()
+        if not frm:
+            QMessageBox.warning(self, "Marketing", "Set up the account on the Mail tab first.")
+            return
+        self.check_btn.setEnabled(False)
+        self.follow_note.setText("Reading replies in %s..." % frm)
+        addresses = [c["email"] for c in self.store.contacts]
+
+        def work():
+            try:
+                self.replies_read.emit(reply_check.fetch(S, addresses), "")
+            except Exception as e:
+                self.replies_read.emit([], str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _account_for_replies(self):
+        try:
+            self._refresh_send()
+            return self._account()
+        except Exception:
+            return None, ""
+
+    def _on_replies(self, replies, error):
+        self.check_btn.setEnabled(True)
+        if error:
+            self.follow_note.setText("The replies could not be read: " + error)
+            return
+        n = self.store.apply_replies(replies)
+        self.follow_note.setText("%d new %s." % (n, "reply" if n == 1 else "replies"))
+        self._fill_follow()
+        self._fill_contacts()
+
     # ---- send ----
     def _send_tab(self):
         w = QWidget()
@@ -875,6 +1024,11 @@ class MarketingPage(QWidget):
     def _work(self, S, frm, todo, mode, test):
         import register_ext
         sent = fails = 0
+        if not test:                                           # someone who has since answered "no" must not get another one
+            try:
+                self.store.apply_replies(reply_check.fetch(S, [c["email"] for c in self.store.contacts]))
+            except Exception as e:
+                self.progress.emit("Could not check for replies first: %s" % e)
         for i, c in enumerate(todo):
             if i and self._stop.wait(random.randint(MIN_WAIT, MAX_WAIT)):
                 break

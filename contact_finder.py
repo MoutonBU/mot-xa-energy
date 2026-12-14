@@ -69,26 +69,36 @@ def company_name(title, site):
     return next((p[:60] for p in parts if not generic.match(p)), site.split(".")[0].replace("-", " ").title())
 
 
-def read_email(url):
-    """The address on the page, or on the site's contact page."""
+def phone_in(page):
+    """The first phone number the page offers to dial."""
+    for h in re.findall(r'href="tel:([^"]+)"', page, re.I):
+        n = urllib.parse.unquote(_html.unescape(h)).strip()
+        if len(re.sub(r"\D", "", n)) >= 9:
+            return n
+    return ""
+
+
+def read_contact(url):
+    """(email, phone) from the page, or from the site's contact page."""
     site = site_of(url)
     try:
         page = websearch._get(url, timeout=12)[0]
     except Exception:
-        return ""
-    hit = best_email(emails_in(page), site)
+        return "", ""
+    hit, phone = best_email(emails_in(page), site), phone_in(page)
     if hit:
-        return hit
+        return hit, phone
     links = [urllib.parse.urljoin(url, _html.unescape(h)) for h in re.findall(r'href="([^"#]*contact[^"#]*)"', page, re.I)]
     links = [u for u in links if u.startswith("http") and site_of(u) == site and not re.search(r"\.(css|js|png|jpe?g|svg)(\?|$)", u, re.I)]
     for u in list(dict.fromkeys(links + [urllib.parse.urljoin(url, "/contact"), urllib.parse.urljoin(url, "/contact-us")]))[:3]:
         try:
-            hit = best_email(emails_in(websearch._get(u, timeout=12)[0]), site)
+            other = websearch._get(u, timeout=12)[0]
         except Exception:
             continue
+        hit, phone = best_email(emails_in(other), site), phone_in(other) or phone
         if hit:
-            return hit
-    return ""
+            return hit, phone
+    return "", ""
 
 
 def find(areas, kind, have=(), on_found=None, on_status=None, stop=None):
@@ -116,11 +126,11 @@ def find(areas, kind, have=(), on_found=None, on_status=None, stop=None):
                 seen.add(url)
                 if on_status:
                     on_status("Reading " + site)
-                email = read_email(url)
+                email, phone = read_contact(url)
                 if not email or email in have:
                     continue
                 have.add(email)
-                row = {"company": company_name(r["title"], site), "email": email, "type": kind, "area": area, "url": url}
+                row = {"company": company_name(r["title"], site), "email": email, "type": kind, "area": area, "url": url, "phone": phone}
                 out.append(row)
                 if on_found:
                     on_found(row)
