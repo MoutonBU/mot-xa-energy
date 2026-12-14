@@ -12,3 +12,4 @@ matplotlib
 openpyxl
 faster-whisper
 sounddevice
+pillow

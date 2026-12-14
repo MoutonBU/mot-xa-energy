@@ -17,12 +17,13 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QImage, QImageReader, QPixmap
+from PySide6.QtGui import QIcon, QImage, QImageReader, QMovie, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
 import contact_finder
+import gif_maker
 import tool_base
 
 datetime = _dt.datetime
@@ -114,6 +115,10 @@ class Store:
         if len(rest) % 2:                          # the grid is two wide: no half-empty row
             rest = rest[:-1]
         return [main] + rest
+
+    @property
+    def animation(self):
+        return self.dir / "animation.gif"
 
     # ---- contacts ----
     def find(self, email):
@@ -224,7 +229,7 @@ def jpeg(path, w, h=None):
     return bytes(ba.data())
 
 
-def page_html(headline, body, logo_src, photo_srcs, website, phone):
+def page_html(headline, body, logo_src, photo_srcs, website, phone, anim_src=""):
     paras = "".join('<p style="margin:0 0 14px">%s</p>' % html.escape(p).replace("\n", "<br>") for p in body.strip().split("\n\n"))
     img = lambda s, w: '<img src="%s" width="%d" style="display:block;width:100%%;height:auto;border:0" alt="MCP project">' % (s, w)
     gallery = ""
@@ -234,6 +239,8 @@ def page_html(headline, body, logo_src, photo_srcs, website, phone):
             gallery += "<tr>%s</tr>" % "".join('<td width="50%%" valign="top" style="padding:4px %dpx 0 %dpx">%s</td>' % (2 if j == i else 0, 0 if j == i else 2, img(s, 298))
                                               for j, s in enumerate(photo_srcs[i:i + 2], i))
         gallery = '<tr><td bgcolor="#ffffff"><table width="100%%" cellpadding="0" cellspacing="0">%s</table></td></tr>' % gallery
+    if anim_src:
+        gallery = '<tr><td align="center" bgcolor="#ffffff" style="padding:0 0 4px">%s</td></tr>' % img(anim_src, 600) + gallery
     head = services = ""
     if headline:
         head = ('<tr><td align="center" bgcolor="#ffffff" style="padding:20px 24px 0"><div style="font-size:24px;line-height:30px;font-weight:bold;color:#1a1a1a">%s</div>'
@@ -263,10 +270,13 @@ def build_message(store, c, mode, from_email, week=None):
     msg.set_content(body)
     photos = [] if mode == "request" else store.pick_photos(week if mode == "weekly" else None)
     data = [jpeg(p, 1200) if i == 0 else jpeg(p, 600, 400) for i, p in enumerate(photos)]
+    anim = store.animation.read_bytes() if mode != "request" and store.animation.exists() else b""
     msg.add_alternative(page_html(m["headline"], body, "cid:mcplogo", ["cid:mcpphoto%d" % i for i in range(len(data))],
-                                  store.opts["website"], store.opts["phone"]), subtype="html")
+                                  store.opts["website"], store.opts["phone"], "cid:mcpanim" if anim else ""), subtype="html")
     part = msg.get_payload()[1]
     part.add_related(LOGO, "image", "png", cid="<mcplogo>", filename="mcp-logo.png", disposition="inline")
+    if anim:
+        part.add_related(anim, "image", "gif", cid="<mcpanim>", filename="our-work.gif", disposition="inline")
     for i, b in enumerate(data):
         part.add_related(b, "image", "jpeg", cid="<mcpphoto%d>" % i, filename="project%d.jpg" % (i + 1), disposition="inline")
     return msg
@@ -391,6 +401,7 @@ class FindDialog(QDialog):
 class MarketingPage(QWidget):
     progress = Signal(str)
     finished = Signal(str)
+    animated = Signal(str)
 
     def __init__(self, win, folder=None):
         super().__init__()
@@ -411,6 +422,7 @@ class MarketingPage(QWidget):
         self.tabs.currentChanged.connect(lambda i: self._refresh_send() if i == 3 else None)
         self.progress.connect(self._on_progress)
         self.finished.connect(self._on_finished)
+        self.animated.connect(self._on_animated)
 
     def _button(self, row, text, fn):
         b = QPushButton(text)
@@ -442,8 +454,84 @@ class MarketingPage(QWidget):
         self.photo_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         v.addWidget(self.photo_list, 1)
         v.addWidget(QLabel("Each email shows one wide photo and up to four smaller ones. Add more than five to get a different mix each week."))
+        anim = QHBoxLayout()
+        self.anim_view = QLabel()
+        self.anim_view.setFixedSize(200, 120)
+        self.anim_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        anim.addWidget(self.anim_view)
+        side = QVBoxLayout()
+        self.anim_note = QLabel()
+        self.anim_note.setWordWrap(True)
+        side.addWidget(self.anim_note)
+        buttons = QHBoxLayout()
+        self.anim_add = self._button(buttons, "Add an animation...", self.add_animation)
+        self.anim_del = self._button(buttons, "Remove animation", self.remove_animation)
+        buttons.addStretch(1)
+        side.addLayout(buttons)
+        anim.addLayout(side, 1)
+        v.addLayout(anim)
         self._fill_photos()
+        self._show_animation()
         return w
+
+    def _show_animation(self):
+        old = getattr(self, "_movie", None)
+        if old is not None:
+            old.stop()
+        self.anim_view.clear()
+        self._movie = None
+        p = self.store.animation
+        self.anim_del.setEnabled(p.exists())
+        if not p.exists():
+            self.anim_view.setText("No animation")
+            self.anim_note.setText("Pick a video (MP4, MOV, AVI...) or a GIF. It is made into a small GIF that plays in the email, above the photos.")
+            return
+        data = QByteArray(p.read_bytes())            # from memory, so the file is never held open (Windows could not replace it)
+        self._movie_buf = QBuffer()
+        self._movie_buf.setData(data)
+        self._movie_buf.open(QIODevice.OpenModeFlag.ReadOnly)
+        self._movie = QMovie(self._movie_buf, QByteArray(b"gif"))
+        self._movie.jumpToFrame(0)
+        self._movie.setScaledSize(self._movie.currentImage().size().scaled(200, 120, Qt.AspectRatioMode.KeepAspectRatio))
+        self.anim_view.setMovie(self._movie)
+        self._movie.start()
+        self.anim_note.setText("This plays in the email (%.1f MB). Some Outlook versions show only the first picture." % (data.size() / 1e6))
+
+    def add_animation(self):
+        src, _ = QFileDialog.getOpenFileName(self, "Add an animation", "", "Video or GIF (%s)" % " ".join("*" + e for e in gif_maker.VIDEO_TYPES))
+        if not src:
+            return
+        start = 0.0
+        try:
+            secs = gif_maker.length(src)
+        except Exception:
+            secs = 0.0
+        if secs > gif_maker.SECONDS + 0.5:
+            start, ok = QInputDialog.getInt(self, "Add an animation", "The clip is %d seconds long. The email shows %d seconds.\nStart at second:" % (secs, gif_maker.SECONDS),
+                                            0, 0, int(secs - 1))
+            if not ok:
+                return
+        self.anim_add.setEnabled(False)
+        self.anim_note.setText("Making the GIF, one moment...")
+
+        def work():
+            try:
+                gif_maker.make_gif(src, self.store.animation, float(start))
+                self.animated.emit("")
+            except Exception as e:
+                self.animated.emit(str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_animated(self, error):
+        self.anim_add.setEnabled(True)
+        self._show_animation()
+        if error:
+            QMessageBox.warning(self, "Marketing", "The GIF could not be made: " + error)
+
+    def remove_animation(self):
+        if self.store.animation.exists():
+            os.remove(self.store.animation)
+        self._show_animation()
 
     def _fill_photos(self):
         self.photo_list.clear()
