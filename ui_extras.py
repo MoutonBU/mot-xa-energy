@@ -9008,6 +9008,7 @@ class MailPage(_QW):
             refs = {x.lower() for x in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "")}
             inline = {}
             keysof = [mail_cid_keys(a, refs) for a in atts]
+            whole = None
             left = [r for r in re.findall(r"(?i)cid:([^\"'\s>)]+)", html or "") if r.lower() not in {k for ks in keysof for k in ks}]
             left = list(dict.fromkeys(x.lower() for x in left))
             for i_, a in enumerate(atts):                              # a reference nothing answers to by name: the pictures the page does not name take it, in order
@@ -9018,11 +9019,13 @@ class MailPage(_QW):
                     a["_inl"] = True                                  # it is part of the email's own text: not listed again as an attachment
                     a["_keys"] = list(keys)
                 if keys and a["size"] < 12000000:
+                    if whole is None and not self.S.get("imap_host"):
+                        whole = self._whole_mail(m["id"], atts, keysof)
                     for k_ in keys:
                         if a["data"]:
                             inline[k_] = mail_b64(a["data"])
                     if not a["data"] and a["id"]:
-                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:], sk=self._dupkey(keys[0], a["size"]), inl=inline: self._fetch_att_keys(p, inl, ks, sk)))
+                        todo.append((inline, keys[0], lambda p="messages/%s/attachments/%s" % (m["id"], a["id"]), ks=keys[1:], sk=self._dupkey(keys[0], a["size"]), inl=inline, w=whole, c=a["cid"]: self._fetch_att_keys(p, inl, ks, sk, w, c)))
             for u in mail_web_images(html)[:8]:
                 if self.S.get("mail_images") or mail_trusted_image(u):
                     todo.append((inline, "url:" + u, lambda u=u: self._pcache("url|" + u, lambda: _web_picture(u))))
@@ -9254,8 +9257,28 @@ class MailPage(_QW):
         k = (k or "").lower()
         return ("cid|%s|%d" % (k, size)) if size and (("@" in k) or k.startswith("ii_") or len(k) >= 16) else ""
 
-    def _fetch_att_keys(self, p, inline, ks, sk=""):
-        v = self._pcache(sk or p, lambda: self.mo.gmail_bytes(self.S, p, 45))
+    def _whole_mail(self, mid, atts, keysof):
+        """Gmail: an email with three or more pictures is read in one request instead of one request for each. None when that would not pay."""
+        pics = [a for a, k in zip(atts, keysof) if k and a.get("cid") and a.get("id") and not a.get("data")]
+        other = sum(a["size"] for a, k in zip(atts, keysof) if not k)
+        if len(pics) < 3 or other > 1500000:                     # large files attached as well: the pictures alone are quicker
+            return None
+        lock, got = _th.Lock(), {}
+
+        def get(cid):
+            with lock:
+                if "pics" not in got:
+                    import email as _em
+                    import email.policy as _ep
+                    j = self.mo.gmail_call(self.S, "GET", "messages/%s" % mid, {"format": "raw"}, timeout=60)
+                    msg = _em.message_from_bytes(mail_b64(j.get("raw", "")), policy=_ep.default)
+                    got["pics"] = {str(x.get("Content-ID") or "").strip("<> "): x.get_payload(decode=True) for x in msg.walk()
+                                   if not x.is_multipart() and x.get("Content-ID")}
+            return got["pics"].get(cid)
+        return get
+
+    def _fetch_att_keys(self, p, inline, ks, sk="", whole=None, cid=""):
+        v = self._pcache(sk or p, lambda: (whole(cid) if whole and cid else None) or self.mo.gmail_bytes(self.S, p, 45))
         if v:
             for k_ in ks:
                 inline[k_] = v
@@ -9296,7 +9319,7 @@ class MailPage(_QW):
                     with lk:
                         if not q:
                             return
-                        t = q.pop()
+                        t = q.pop(0)                         # from the top of the email down: the logo and first photo come first
                     get(t)
             ws = [_th.Thread(target=worker) for _ in range(min(10, len(q)))]
             for w in ws:

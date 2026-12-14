@@ -802,6 +802,7 @@ def _full_build(S, folder, uid, m, roles):
     raw = m["lits"][0]
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     tid = enc(folder, uid)
+    _raw_keep((_key(S), tid), msg, len(raw))                  # opening the email has downloaded its pictures too: they are not fetched a second time
     pay = _payload(msg, "")
     hdr = {h["name"].lower(): h["value"] for h in pay["headers"]}
     date = m["date"]
@@ -957,25 +958,46 @@ def bytes_(S, path, timeout=120):
         raise RuntimeError("this attachment cannot be read")
     mid, aid = m.group(1), m.group(2)
 
-    def go(c):
-        folder, uid = dec(mid)
-        ck = (_key(S), mid)
-        msg = _RAWMSG.get(ck)
-        if msg is None:                                       # downloaded once; the other pictures and attachments of this email come from memory
-            _select(c, folder, True)
-            typ, d = c.uid("FETCH", str(uid), "(BODY.PEEK[])")
-            ms = [x for x in _parse_fetch(d) if x["lits"]]
-            if not ms:
-                raise RuntimeError("that email is no longer on the mail server")
-            msg = email.message_from_bytes(ms[0]["lits"][0], policy=email.policy.default)
-            if len(_RAWMSG) > 12:
-                _RAWMSG.pop(next(iter(_RAWMSG)), None)
-            _RAWMSG[ck] = msg
-        return _part_bytes(msg, aid)
-    return _run(S, go)
+    ck = (_key(S), mid)
+    msg = _raw_get(ck)
+    if msg is None:
+        with _RAWL:
+            lk = _RAWLOCKS.setdefault(ck, threading.Lock())
+        with lk:                                              # the pictures are asked for all at once: the email is downloaded once, the others wait for it
+            msg = _raw_get(ck)
+            if msg is None:
+                def go(c):
+                    folder, uid = dec(mid)
+                    _select(c, folder, True)
+                    typ, d = c.uid("FETCH", str(uid), "(BODY.PEEK[])")
+                    ms = [x for x in _parse_fetch(d) if x["lits"]]
+                    if not ms:
+                        raise RuntimeError("that email is no longer on the mail server")
+                    return ms[0]["lits"][0]
+                raw = _run(S, go)
+                msg = email.message_from_bytes(raw, policy=email.policy.default)
+                _raw_keep(ck, msg, len(raw))
+    return _part_bytes(msg, aid)                              # from memory: no connection and no download
 
 
-_RAWMSG = {}
+_RAWMSG = {}                     # (account, message) -> (email, bytes): pictures and attachments of an email that is already here
+_RAWLOCKS = {}
+_RAWL = threading.Lock()
+_RAW_MAX = 120 * 1024 * 1024
+
+
+def _raw_get(ck):
+    hit = _RAWMSG.get(ck)
+    return hit[0] if hit else None
+
+
+def _raw_keep(ck, msg, size):
+    with _RAWL:
+        _RAWMSG.pop(ck, None)
+        _RAWMSG[ck] = (msg, size)
+        total = sum(v[1] for v in _RAWMSG.values())
+        while total > _RAW_MAX and len(_RAWMSG) > 1:
+            total -= _RAWMSG.pop(next(iter(_RAWMSG)))[1]
 
 
 _NS = {}
