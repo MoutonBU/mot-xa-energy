@@ -125,6 +125,67 @@ def _footprint(v, f):
     return u.simplify(0.02)
 
 
+FLOOR_CLASSES = ("IfcWall", "IfcWallStandardCase", "IfcSlab", "IfcWindow", "IfcDoor", "IfcColumn", "IfcBeam", "IfcStair", "IfcStairFlight",
+                 "IfcRailing", "IfcCovering", "IfcMember", "IfcBuildingElementProxy", "IfcCurtainWall", "IfcPlate", "IfcBuildingElementPart")
+
+
+def choose_levels(storeys, elems, rooms_raw):
+    """The floors of the house, bottom to top, as [{"layer","name","elev","lo","storey_ids"}].
+    A storey is a floor when it holds rooms or a fair share of the building; roof, site and datum storeys are not floors, and storeys
+    less than 1 m apart (a lower ground floor, a landing level) are joined to their bigger neighbour. Layers: b below the ground floor,
+    g ground floor, 1 first floor, 2 second floor and above."""
+    cnt = {s["id"]: 0 for s in storeys}
+    for e in elems:
+        if e[6] in cnt and e[1] in FLOOR_CLASSES:
+            cnt[e[6]] += 1
+    rooms = {s["id"]: 0 for s in storeys}
+    for r in rooms_raw:
+        st = _storey_of(r[0])
+        if st is not None and st.id() in rooms:
+            rooms[st.id()] += 1
+    top = max(list(cnt.values()) + [1])
+    cand = []
+    for s in storeys:
+        if re.search(r"roof|dak|site|datum|ref", s["name"] or "", re.I):
+            continue
+        if rooms[s["id"]] > 0 or cnt[s["id"]] >= max(15, 0.08 * top):
+            cand.append(dict(s, n=cnt[s["id"]] + 10 * rooms[s["id"]], ids=[s["id"]], lo=s["elev"]))
+    if not cand:
+        cand = [dict(s, n=cnt[s["id"]], ids=[s["id"]], lo=s["elev"]) for s in sorted(storeys, key=lambda x: -cnt[x["id"]])[:2]]
+        cand.sort(key=lambda x: x["elev"])
+    groups = []
+    for c in sorted(cand, key=lambda x: x["elev"]):
+        if groups and c["elev"] - groups[-1]["elev_top"] < 1.0:
+            g = groups[-1]
+            g["ids"] += c["ids"]
+            g["lo"] = min(g["lo"], c["lo"])
+            g["elev_top"] = c["elev"]
+            if c["n"] > g["n"]:
+                g["name"], g["elev"], g["n"] = c["name"], c["elev"], c["n"]
+        else:
+            groups.append(dict(c, elev_top=c["elev"]))
+    # the ground floor: named ground (not lower ground), else the level closest to 0 m from above
+    gi = None
+    for i, g in enumerate(groups):
+        if re.search(r"ground|gelyk|grond", g["name"] or "", re.I) and not re.search(r"lower|basement|kelder", g["name"] or "", re.I):
+            gi = i
+            break
+    if gi is None:
+        gi = min((i for i, g in enumerate(groups) if g["elev"] >= -0.3), key=lambda i: groups[i]["elev"], default=0)
+    out = []
+    for i, g in enumerate(groups):
+        k = i - gi
+        lay = "b" if k < 0 else "g" if k == 0 else "1" if k == 1 else "2"
+        if out and out[-1]["layer"] == lay:                    # several floors above the first share one layer
+            out[-1]["storey_ids"] += g["ids"]
+            continue
+        out.append({"layer": lay, "name": (g["name"] or "").strip() or {"b": "Lower floor", "g": "Ground floor", "1": "First floor", "2": "Second floor"}[lay],
+                    "elev": g["elev"], "lo": g["lo"] - (0.4 if i else 0.0) if i else -1e9, "storey_ids": list(g["ids"])})
+    for i, lv in enumerate(out):
+        lv["lo"] = -1e9 if i == 0 else lv["lo"] - 0.4
+    return out
+
+
 def read_ifc(path, progress=None):
     """Read an IFC file. Returns {"storeys": [{"name","elev"}], "tris": {key: [array (n,3,3)]}, "rooms": [..], "bounds": (x0,y0,x1,y1)}.
     key = (layer, colour, opacity, texture, metal, glass)."""
@@ -188,24 +249,22 @@ def read_ifc(path, progress=None):
         house_pts = [e[2] for e in elems]
     hp = np.vstack(house_pts) if house_pts else np.zeros((1, 3))
     bounds = (float(hp[:, 0].min()), float(hp[:, 1].min()), float(hp[:, 0].max()), float(hp[:, 1].max()))
-    # The floors of the house are the storeys that hold rooms (spaces): the lowest is the ground floor, the next the first floor.
-    # Storeys that only hold the roof, the site, foundations or a datum line do not count, and everything else is sorted by its height.
-    by_id = {s["id"]: s for s in storeys}
-    with_rooms = []
-    for r in rooms_raw:
-        st = _storey_of(r[0])
-        if st is not None and st.id() in by_id and by_id[st.id()] not in with_rooms:
-            with_rooms.append(by_id[st.id()])
-    used = sorted(with_rooms, key=lambda s: s["elev"])
-    if len(used) < 2:               # no rooms in the model: take the storeys that hold walls or floors
-        used = [s for s in storeys if any(e[6] == s["id"] and e[1] in ("IfcWall", "IfcWallStandardCase", "IfcSlab", "IfcWindow", "IfcDoor") for e in elems)] or storeys[:2]
-    if not used:
-        used = [{"id": None, "name": "Ground floor", "elev": float(hp[:, 2].min())}]
-    used = used[:2] if len(used) > 2 else used
-    level_of = {}
-    for i, s in enumerate(used):
-        level_of[s["id"]] = "g" if i == 0 else "1"
-    split_z = used[1]["elev"] if len(used) > 1 else None
+    levels = choose_levels(storeys, elems, rooms_raw)
+    by_st = {}
+    for lv in levels:
+        for sid in lv["storey_ids"]:
+            by_st[sid] = lv
+    bounds_z = [(lv["lo"], lv["layer"]) for lv in levels]          # bottom to top
+    used = levels
+
+    def layer_at(z):
+        lay = bounds_z[0][1]
+        for lo, l in bounds_z:
+            if z >= lo:
+                lay = l
+        return lay
+
+    roof_storeys = {s["id"] for s in storeys if re.search(r"roof|dak", s["name"] or "", re.I)}
 
     def layer_for(el, cls, st_id, zc):
         pre = str(getattr(el, "PredefinedType", "") or "")
@@ -213,12 +272,11 @@ def read_ifc(path, progress=None):
             return "r"
         if cls in ("IfcSite", "IfcGeographicElement"):
             return "x"
+        if st_id in roof_storeys and cls not in ("IfcWall", "IfcWallStandardCase", "IfcWindow", "IfcDoor", "IfcColumn"):
+            return "r"
         if st_id is None and cls in ("IfcBuildingElementProxy", "IfcSlab", "IfcFooting", "IfcCovering", "IfcRailing", "IfcMember"):
             return "s"
-        # by height, not by which storey the drawing program filed it under
-        if split_z is not None and zc >= split_z - 0.05:
-            return "1"
-        return "g"
+        return layer_at(zc)        # by height, not by which storey the drawing program filed it under
 
     for el, cls, v, f, mats, mid, st_id in elems:
         if not len(f):
@@ -241,13 +299,17 @@ def read_ifc(path, progress=None):
             key = (lay, col, round(op, 2), texture_for(nm) if not glass else None, bool(is_metal(nm) or cls == "IfcRoof"), bool(glass))
             tris.setdefault(key, []).append(v[sel])
     # a model without any ground still needs a ground to stand on: a thin lawn plate, a little larger than the house
-    if not any(k[0] in ("s", "x") for k in tris):
-        gz = float(used[0]["elev"]) - 0.06 if used else 0.0
+    need = [l for l in ("s", "x") if not any(k[0] == l for k in tris)]
+    if need and used:
+        gz = float(used[0]["elev"]) - 0.06
         m_ = 6.0
         X0, Y0, X1, Y1 = bounds[0] - m_, bounds[1] - m_, bounds[2] + m_, bounds[3] + m_
         quad = np.array([[[X0, Y0, gz], [X1, Y0, gz], [X1, Y1, gz]], [[X0, Y0, gz], [X1, Y1, gz], [X0, Y1, gz]]], dtype=float)
-        tris[("s", "#9db07f", 1.0, "grass", False, False)] = [quad]
-        tris[("x", "#8c7b66", 1.0, "earth", False, False)] = [quad - np.array([0, 0, 0.5])]
+        if "s" in need:
+            tris[("s", "#9db07f", 1.0, "grass", False, False)] = [quad]
+        if "x" in need:
+            tris[("x", "#8c7b66", 1.0, "earth", False, False)] = [quad - np.array([0, 0, 0.5])]
+
     # rooms
     rooms = []
     for el, v, f in rooms_raw:
@@ -272,11 +334,11 @@ def read_ifc(path, progress=None):
             except Exception:
                 pass
             nm = (getattr(el, "LongName", None) or getattr(el, "Name", None) or "Room").strip() or "Room"
-            rooms.append({"name": nm, "level": level_of.get(sid) or ("1" if split_z is not None and float(v[:, 2].min()) >= split_z - 0.3 else "g"),
+            rooms.append({"name": nm, "level": (by_st[sid]["layer"] if sid in by_st else layer_at(float(v[:, 2].min()) + 0.1)),
                           "poly": [(float(x), float(y)) for x, y in list(fp.exterior.coords)[:-1]], "area": float(area or fp.area)})
         except Exception:
             continue
-    return {"storeys": used, "tris": tris, "rooms": rooms, "bounds": bounds, "ground_z": used[0]["elev"] if used else 0.0}
+    return {"storeys": used, "levels": levels, "tris": tris, "rooms": rooms, "bounds": bounds, "ground_z": used[0]["elev"] if used else 0.0}
 
 
 # ---------------------------------------------------------------- the packed 3D model
@@ -426,21 +488,22 @@ def apply_h(H, pts):
 
 # ---------------------------------------------------------------- numbers
 
-def areas_from_rooms(rooms, cfg):
-    """Floors, garage and facts for the Areas tab, taken from the room names and sizes."""
-    floors = {"g": {"id": "ground", "name": "Ground floor", "inside": 0.0, "covered": 0.0, "open": 0.0},
-              "1": {"id": "first", "name": "First floor", "inside": 0.0, "covered": 0.0, "open": 0.0}}
+def areas_from_rooms(rooms, cfg, levels=None):
+    """Floors, garage and facts for the Areas tab, taken from the room names and sizes. levels = [{"layer","name"}] bottom to top."""
+    ids = {"b": "lower", "g": "ground", "1": "first", "2": "second"}
+    levels = levels or [{"layer": "g", "name": "Ground floor"}, {"layer": "1", "name": "First floor"}]
+    floors = {lv["layer"]: {"id": ids[lv["layer"]], "name": lv["name"], "inside": 0.0, "covered": 0.0, "open": 0.0} for lv in levels}
     garage = 0.0
     beds = baths = wcs = balc = 0
     for r in rooms:
-        f = floors.get(r["level"], floors["1"])
+        f = floors.get(r["level"]) or floors[levels[-1]["layer"]]
         nm = r["name"]
-        if OUT_WORDS.search(nm) and not re.search(r"\bpool\b", nm, re.I):
+        if re.search(r"\bpool\b", nm, re.I):
+            continue
+        if OUT_WORDS.search(nm):
             f["covered" if COVERED_WORDS.search(nm) and not re.search(r"open", nm, re.I) else "open"] += r["area"]
             if re.search(r"balcon", nm, re.I):
                 balc += 1
-        elif re.search(r"\bpool\b", nm, re.I):
-            continue
         else:
             f["inside"] += r["area"]
             if GARAGE_WORDS.search(nm):
@@ -454,7 +517,8 @@ def areas_from_rooms(rooms, cfg):
     for f in floors.values():
         for k in ("inside", "covered", "open"):
             f[k] = round(f[k], 2)
-    fl = [floors["g"]] + ([floors["1"]] if any(r["level"] == "1" for r in rooms) else [])
+    order = ["g", "1", "2", "b"]                       # the ground floor first: the coverage figure is taken from it
+    fl = [floors[k] for k in order if k in floors]
     facts = []
     for v, t in ((beds, "Bedrooms"), (baths, "Bathrooms"), (wcs, "Guest toilets"), (1 if garage else 0, "Garage"), (balc, "Balconies")):
         if v:
@@ -490,28 +554,17 @@ def build_package(cfg, ifc_path, out_dir, progress=None, data=None):
     say("Packing the 3D model", 0.75)
     model_js, (ox, oy) = pack_model(data)
     levels = []
-    names = {"g": ("ground", "Ground floor"), "1": ("first", "First floor")}
-    if cfg.get("level_names"):
-        for k, nm in cfg["level_names"].items():
-            if k in names and nm:
-                names[k] = (names[k][0], nm)
-    zs = {"g": data["storeys"][0]["elev"] - 0.0}
-    if len(data["storeys"]) > 1:
-        zs["1"] = data["storeys"][1]["elev"]
-    for lay in ("g", "1"):
+    ids = {"b": "lower", "g": "ground", "1": "first", "2": "second"}
+    for lv in data["levels"]:
+        lay = lv["layer"]
+        nm = (cfg.get("level_names") or {}).get(lay) or lv["name"]
         rs = [r for r in data["rooms"] if r["level"] == lay]
-        if lay == "1" and lay not in zs:
-            continue
-        lid, lname = names[lay]
-        if not rs and lay == "1":
-            continue
         rooms = []
         for r in sorted(rs, key=lambda x: -x["area"]):
             poly = [[round(x, 3), round(-y, 3)] for x, y in r["poly"]]
-            key = lid + "|" + r["name"]
-            rm = {"id": _slug(r["name"]) + "-" + str(len(rooms)), "name": r["name"], "area": round(r["area"], 1), "poly": poly}
-            rooms.append((key, rm, r))
-        levels.append({"id": lid, "name": lname, "z": round(zs.get(lay, 0.0), 3), "rooms": rooms, "layer": lay})
+            key = ids[lay] + "|" + r["name"]
+            rooms.append((key, {"id": _slug(r["name"]) + "-" + str(len(rooms)), "name": r["name"], "area": round(r["area"], 1), "poly": poly, "images": []}, r))
+        levels.append({"id": ids[lay], "name": nm, "z": round(lv["elev"], 3), "rooms": rooms, "layer": lay})
     # room pictures and clips
     say("Preparing pictures", 0.8)
     rm_media = cfg.get("room_media") or {}
@@ -548,7 +601,7 @@ def build_package(cfg, ifc_path, out_dir, progress=None, data=None):
         lv["plan"] = "media/" + fn
     final_levels = []
     for lv in levels:
-        d = {"id": lv["id"], "name": lv["name"], "z": lv["z"], "rooms": [rm for _k, rm, _r in lv["rooms"]]}
+        d = {"id": lv["id"], "name": lv["name"], "layer": lv["layer"], "z": lv["z"], "rooms": [rm for _k, rm, _r in lv["rooms"]]}
         if lv.get("plan"):
             d["plan"] = lv["plan"]
         final_levels.append(d)
@@ -560,7 +613,7 @@ def build_package(cfg, ifc_path, out_dir, progress=None, data=None):
         ext.append(e)
     tour = {"title": cfg.get("title") or "House tour", "subtitle": cfg.get("subtitle") or "", "exterior": ext, "levels": final_levels}
     allrooms = [{"name": r["name"], "level": r["level"], "area": r["area"]} for r in data["rooms"]]
-    ar = areas_from_rooms(allrooms, cfg)
+    ar = areas_from_rooms(allrooms, cfg, [{"layer": lv["layer"], "name": lv["name"]} for lv in levels])
     ar["roof"] = round(cfg.get("roof_area") or 0, 1) or None
     tour["areas"] = ar
     film = cfg.get("film")

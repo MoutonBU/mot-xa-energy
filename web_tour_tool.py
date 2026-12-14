@@ -46,6 +46,52 @@ def parse_chapters(text):
     return out
 
 
+class _TourHandler(http.server.SimpleHTTPRequestHandler):
+    """Serves the tour folder. Knows the right types for .js and the film (Windows can map .js to text/plain) and answers Range requests, so the film can be skipped through."""
+    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{
+        ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".woff2": "font/woff2", ".mp4": "video/mp4",
+        ".jpg": "image/jpeg", ".png": "image/png", ".html": "text/html; charset=utf-8", "": "application/octet-stream"})
+
+    def log_message(self, *a, **k):
+        pass
+
+    def end_headers(self):
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self):
+        rng = self.headers.get("Range")
+        path = self.translate_path(self.path.split("?", 1)[0])
+        m = re.match(r"bytes=(\d*)-(\d*)$", rng or "")
+        if not m or not os.path.isfile(path):
+            return super().do_GET()
+        size = os.path.getsize(path)
+        a, b = m.groups()
+        start = int(a) if a else max(size - int(b or 0), 0)
+        end = min(int(b), size - 1) if (a and b) else size - 1
+        if start >= size or start > end:
+            self.send_error(416)
+            return
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = fh.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
 class PickView(QWidget):
     """Shows a picture or the room outlines; a click reports the spot in picture pixels or model metres. Numbered markers show the matched points."""
     clicked = Signal(float, float)
@@ -293,6 +339,9 @@ class WebTourPage(QWidget):
         st = d["storeys"]
         self.l_model.setText("Read %d floor(s), %d rooms and %d coloured surfaces. Floors: %s." % (
             len(st), len(d["rooms"]), len(d["tris"]), ", ".join("%s (%.2f m)" % (s["name"], s["elev"]) for s in st)))
+        if not d["rooms"]:
+            self.l_model.setText(self.l_model.text() + "\n\nNO ROOMS in this file. In ArchiCAD, switch the Zone layer on and tick Zones in the IFC export, then save the IFC again. "
+                                 "The 3D house still builds, but the room names, sizes and the Areas tab will be empty.")
         self._fill_rooms()
         self._fill_cut_polys()
 
@@ -667,10 +716,14 @@ class WebTourPage(QWidget):
                 self._server.server_close()
             except Exception:
                 pass
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=self.result["folder"])
-        handler.log_message = lambda *a, **k: None
+        handler = functools.partial(_TourHandler, directory=self.result["folder"])
         socketserver.TCPServer.allow_reuse_address = True
-        self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+        try:
+            self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+        except Exception as ex:
+            QMessageBox.warning(self, "Web Tour", "The preview could not start: %s" % ex)
+            return
+        self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         QDesktopServices.openUrl(QUrl("http://127.0.0.1:%d/index.html" % self._server.server_address[1]))
 
