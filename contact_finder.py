@@ -2,6 +2,7 @@
 the email address it publishes. No sign-in or key is needed. Only the search words leave the computer."""
 import html as _html
 import re
+import time
 import urllib.parse
 
 import websearch
@@ -104,7 +105,7 @@ def read_contact(url):
 def find(areas, kind, have=(), on_found=None, on_status=None, stop=None):
     """[{'company','email','type','area','url'}] new addresses for the comma-separated areas. Raises RuntimeError when the search cannot run."""
     have = {e.lower() for e in have}
-    seen, out, err, searched = set(), [], None, False
+    seen, out, err, searched, failed = set(), [], None, False, 0
     for area in [a.strip() for a in areas.split(",") if a.strip()]:
         for q in QUERIES[kind]:
             if stop is not None and stop.is_set():
@@ -113,10 +114,16 @@ def find(areas, kind, have=(), on_found=None, on_status=None, stop=None):
                 on_status("Searching: " + q.format(a=area))
             try:
                 results = websearch.search(q.format(a=area), 12)
-                searched = True
+                searched, failed = True, 0
             except RuntimeError as e:
-                err = e
+                err, failed = e, failed + 1
+                if failed >= 6:                         # the search engines are refusing for now: stop, keep what there is
+                    if out:
+                        return out
+                    raise
+                time.sleep(20)
                 continue
+            time.sleep(2)                               # a long run that hurries gets blocked
             for r in results:
                 if stop is not None and stop.is_set():
                     return out

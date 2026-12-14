@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.587
+Current version: 1.86.588
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Marketing: search the whole country (1.86.588).** Contacts > Find more > All South Africa fills in towns in all nine provinces and searches for estate agents and developers in one run. It takes a while; Stop keeps what was found, and a new search adds to the list.
 - **Marketing: replies and follow-up (1.86.587).** A new "Follow up" step reads the answers from your mailbox (it changes nothing there), marks a plain "yes" or "no" by itself, and lists who to answer and who to phone two days after the email. It counts emails sent, replies and jobs won. Found contacts now carry a phone number where the website shows one.
 - **Marketing: find more estate agents and developers (1.86.586).** Contacts > Find more: choose estate agents or developers, type the towns, and the program searches the web, reads the email address each firm publishes on its website, and lists them for you to tick and add. They start as "Not asked", so they get the permission request first.
 - **Marketing: an animation in the email (1.86.586).** Photos > Add an animation: pick a video or GIF of your work; it is made into a small GIF (up to 8 seconds) that plays in the introduction and weekly emails.

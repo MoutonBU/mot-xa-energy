@@ -339,6 +339,13 @@ def preview_html(store, c, mode, from_email, week=None):
             % (html.escape(str(msg["Subject"])), html.escape(str(msg["Subject"])), html.escape(c["email"]), htm))
 
 
+ALL_SA = ("Johannesburg, Sandton, Randburg, Roodepoort, Midrand, Kempton Park, Boksburg, Alberton, Pretoria, Centurion, Vereeniging, Krugersdorp, "
+          "Cape Town, Bellville, Durbanville, Somerset West, Stellenbosch, Paarl, Hermanus, Langebaan, George, Knysna, Mossel Bay, Plettenberg Bay, Oudtshoorn, "
+          "Durban, Umhlanga, Ballito, Pinetown, Pietermaritzburg, Richards Bay, Margate, Gqeberha, East London, Jeffreys Bay, Makhanda, Mthatha, "
+          "Bloemfontein, Welkom, Bethlehem, Kimberley, Upington, Rustenburg, Potchefstroom, Klerksdorp, Mahikeng, Hartbeespoort, "
+          "Polokwane, Tzaneen, Bela-Bela, Mbombela, Witbank, Middelburg, Secunda, White River")
+
+
 class FindDialog(QDialog):
     """Search the web for more firms, tick the ones to keep."""
     found = Signal(object)
@@ -356,7 +363,7 @@ class FindDialog(QDialog):
         v = QVBoxLayout(self)
         row = QHBoxLayout()
         self.kind = QComboBox()
-        self.kind.addItems(TYPES)
+        self.kind.addItems(TYPES + ["Both"])
         self.areas = QLineEdit(page.store.opts.get("areas") or "George, Knysna, Mossel Bay")
         self.areas.setPlaceholderText("Towns, with commas between them")
         self.go = QPushButton("Search")
@@ -366,6 +373,8 @@ class FindDialog(QDialog):
         row.addWidget(self.kind)
         row.addWidget(QLabel("in"))
         row.addWidget(self.areas, 1)
+        self.all_sa = QPushButton("All South Africa")
+        row.addWidget(self.all_sa)
         row.addWidget(self.go)
         row.addWidget(self.halt)
         v.addLayout(row)
@@ -381,9 +390,11 @@ class FindDialog(QDialog):
         self.add = QPushButton("Add ticked to contacts")
         row.addWidget(self.add)
         v.addLayout(row)
-        for b in (self.go, self.halt, self.add):
+        for b in (self.go, self.halt, self.add, self.all_sa):
             b.setAutoDefault(False)
         self.go.clicked.connect(lambda _c=False: self.search())
+        self.all_sa.clicked.connect(lambda _c=False: (self.areas.setText(ALL_SA), self.kind.setCurrentText("Both"),
+                                                      self.note.setText("Press Search. The whole country takes an hour or more; you can press Stop at any time and keep what was found.")))
         self.areas.returnPressed.connect(self.search)
         self.halt.clicked.connect(lambda _c=False: self._stop.set())
         self.add.clicked.connect(lambda _c=False: self.add_ticked())
@@ -397,18 +408,20 @@ class FindDialog(QDialog):
             return
         self.page.store.opts["areas"] = self.areas.text().strip()
         self.page.store.save()
-        self.rows = []
-        self.table.setRowCount(0)
         self._stop.clear()
         self.go.setEnabled(False)
         self.halt.setEnabled(True)
-        args = (self.areas.text(), self.kind.currentText(), [c["email"] for c in self.page.store.contacts])
+        args = (self.areas.text(), self.kind.currentText(), [c["email"] for c in self.page.store.contacts] + [r["email"] for r in self.rows])
         self._thread = threading.Thread(target=self._work, args=args, daemon=True)
         self._thread.start()
 
     def _work(self, areas, kind, have):
         try:
-            n = len(contact_finder.find(areas, kind, have, self.found.emit, self.status.emit, self._stop))
+            n = 0
+            for k in (TYPES if kind == "Both" else [kind]):
+                rows = contact_finder.find(areas, k, have, self.found.emit, self.status.emit, self._stop)
+                have = have + [r["email"] for r in rows]
+                n += len(rows)
             self.done_.emit("%d new addresses found. Check them, then add the ticked ones." % n)
         except Exception as e:
             self.done_.emit("The search did not work: %s" % e)
