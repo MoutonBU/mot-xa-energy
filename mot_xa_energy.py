@@ -10193,6 +10193,14 @@ class MainWindow(QMainWindow):
         except Exception as e_:
             print("tool not started: sdp_creator", e_)
             self.sdp_page = None
+        self.marketing_page = None
+        try:
+            import marketing_tool
+            self.marketing_page = marketing_tool.MarketingPage(self)
+            self.main_tabs.addTab(self.marketing_page, "Marketing")
+        except Exception as e_:
+            print("tool not started: marketing_tool", e_)
+            self.marketing_page = None
         self._build_home()
 
         self.assign_table = QTableWidget(0, 8)
@@ -15352,7 +15360,7 @@ class MainWindow(QMainWindow):
 
     def _tile_cols(self):
         TILE_COL = {"Drawing register": "#36b3a6", "Orders": "#e2a93f", "Invoicing": "#55b57a", "Detail tool": "#5b9be6", "Costing": "#a587e0", "SANS": "#ff4056",
-                    "Site and areas": "#c08e5c", "SDP Creator": "#c08e5c", "Guidelines review": "#93a0b4", "Light & Ventilation": "#e8b84a", "Energy (XA)": "#f0795a", "Coverage & FAR": "#d9628f", "Mail": "#4aa3df", "Projects": "#9bc53d"}      # muted, one hue per tool
+                    "Site and areas": "#c08e5c", "SDP Creator": "#c08e5c", "Guidelines review": "#93a0b4", "Light & Ventilation": "#e8b84a", "Energy (XA)": "#f0795a", "Coverage & FAR": "#d9628f", "Mail": "#4aa3df", "Projects": "#9bc53d", "Marketing": "#dd4b4b"}      # muted, one hue per tool
         return _UT.tile_colors(TILE_COL)                 # the colours chosen in Appearance > Colours
 
     def _retile(self):
@@ -15480,6 +15488,7 @@ class MainWindow(QMainWindow):
                 ("SANS", "Light and ventilation, energy and coverage checks for the building regulations.", "sun", "SANS"),
                 ("Site and areas", "Building lines on the stand, the sewer, water and electrical lines to the house, and the area schedule with unit mix and floor area ratio.", "land", "Building lines"),
                 ("Guidelines review", "Check the plans against the estate's architectural guidelines and the council's or state's checklist.", "shield", "Guidelines review"),
+                ("Marketing", "The weekly email to estate agents and developers, with your own photos.", "mail", "Marketing"),
         ))
         import ui_extras as ux_h
         ux_h.HomeGrid(g, [(d[0], tile(*d)) for d in _defs], SETTINGS, save_settings)       # the person can drag the cards into their own order
