@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.591
+Current version: 1.86.592
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Web Tour: ground and first floor split correctly (1.86.592).** The two floors are now the storeys that hold rooms, and every wall, floor and window is put on a floor by its height, so storeys such as Foundation, Roof or Site no longer count as a floor.
 - **Web Tour no longer freezes the program (1.86.591).** Reading the IFC and building the tour now run in a separate process, like the floor plan reader, so the suite stays responsive while it works.
 - **Web Tour: the client house tour from your IFC, renders and film (1.86.590).** A new Web Tour tool on the home screen. Choose the IFC model (the 3D house, the rooms and their sizes are read from it), add the exterior renders, the animation with its chapters, pictures or clips for each room, and optionally match a cutaway render to the plan with four clicks. Build writes a folder and a zip (index.html, the 3D model, the renders, the film) with the 3D house, exploded view, floor by floor with clickable rooms, an Areas tab (coverage and floor area ratio) and the Film tab. Upload the folder to any web host. The same tour as Fernwood 66.
 - **Mail: pictures in emails arrive faster (1.86.589).** Other email accounts: opening an email already downloads its pictures, so they are no longer downloaded again, one full email per picture. Gmail: an email with three or more pictures is read in one request instead of one for each. On both, the logo and top pictures are fetched first.

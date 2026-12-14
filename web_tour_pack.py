@@ -188,17 +188,24 @@ def read_ifc(path, progress=None):
         house_pts = [e[2] for e in elems]
     hp = np.vstack(house_pts) if house_pts else np.zeros((1, 3))
     bounds = (float(hp[:, 0].min()), float(hp[:, 1].min()), float(hp[:, 0].max()), float(hp[:, 1].max()))
-    # which storeys hold anything: the lowest is the ground floor, the next the first floor
-    used = []
-    for s in storeys:
-        if any(e[6] == s["id"] for e in elems) or any((_storey_of(r[0]) is not None and _storey_of(r[0]).id() == s["id"]) for r in rooms_raw):
-            used.append(s)
+    # The floors of the house are the storeys that hold rooms (spaces): the lowest is the ground floor, the next the first floor.
+    # Storeys that only hold the roof, the site, foundations or a datum line do not count, and everything else is sorted by its height.
+    by_id = {s["id"]: s for s in storeys}
+    with_rooms = []
+    for r in rooms_raw:
+        st = _storey_of(r[0])
+        if st is not None and st.id() in by_id and by_id[st.id()] not in with_rooms:
+            with_rooms.append(by_id[st.id()])
+    used = sorted(with_rooms, key=lambda s: s["elev"])
+    if len(used) < 2:               # no rooms in the model: take the storeys that hold walls or floors
+        used = [s for s in storeys if any(e[6] == s["id"] and e[1] in ("IfcWall", "IfcWallStandardCase", "IfcSlab", "IfcWindow", "IfcDoor") for e in elems)] or storeys[:2]
     if not used:
-        used = storeys[:2] or [{"id": None, "name": "Ground floor", "elev": float(hp[:, 2].min())}]
+        used = [{"id": None, "name": "Ground floor", "elev": float(hp[:, 2].min())}]
+    used = used[:2] if len(used) > 2 else used
     level_of = {}
     for i, s in enumerate(used):
         level_of[s["id"]] = "g" if i == 0 else "1"
-    storey_z = [(s["elev"], level_of[s["id"]]) for s in used]
+    split_z = used[1]["elev"] if len(used) > 1 else None
 
     def layer_for(el, cls, st_id, zc):
         pre = str(getattr(el, "PredefinedType", "") or "")
@@ -206,22 +213,17 @@ def read_ifc(path, progress=None):
             return "r"
         if cls in ("IfcSite", "IfcGeographicElement"):
             return "x"
-        if st_id in level_of:
-            return level_of[st_id]
-        if st_id is not None:                      # a storey with nothing else in it: treat by height
-            pass
-        if cls in ("IfcBuildingElementProxy", "IfcSlab", "IfcFooting", "IfcCovering", "IfcRailing", "IfcMember") and st_id is None:
+        if st_id is None and cls in ("IfcBuildingElementProxy", "IfcSlab", "IfcFooting", "IfcCovering", "IfcRailing", "IfcMember"):
             return "s"
-        lay = "g"
-        for ez, l in storey_z:
-            if zc >= ez - 0.2:
-                lay = l
-        return lay
+        # by height, not by which storey the drawing program filed it under
+        if split_z is not None and zc >= split_z - 0.05:
+            return "1"
+        return "g"
 
     for el, cls, v, f, mats, mid, st_id in elems:
         if not len(f):
             continue
-        zc = float(v[:, 2].mean())
+        zc = (float(v[:, 2].min()) + float(v[:, 2].max())) / 2.0
         lay = layer_for(el, cls, st_id, zc)
         styles = [_rgb_of(m) for m in mats]
         for k in sorted(set(mid.tolist())):
@@ -270,19 +272,11 @@ def read_ifc(path, progress=None):
             except Exception:
                 pass
             nm = (getattr(el, "LongName", None) or getattr(el, "Name", None) or "Room").strip() or "Room"
-            rooms.append({"name": nm, "level": level_of.get(sid, "g" if not storey_z else _by_z(storey_z, float(v[:, 2].min()))),
+            rooms.append({"name": nm, "level": level_of.get(sid) or ("1" if split_z is not None and float(v[:, 2].min()) >= split_z - 0.3 else "g"),
                           "poly": [(float(x), float(y)) for x, y in list(fp.exterior.coords)[:-1]], "area": float(area or fp.area)})
         except Exception:
             continue
     return {"storeys": used, "tris": tris, "rooms": rooms, "bounds": bounds, "ground_z": used[0]["elev"] if used else 0.0}
-
-
-def _by_z(storey_z, z):
-    lay = storey_z[0][1]
-    for ez, l in storey_z:
-        if z >= ez - 0.3:
-            lay = l
-    return lay
 
 
 # ---------------------------------------------------------------- the packed 3D model

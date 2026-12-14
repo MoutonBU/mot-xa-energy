@@ -9,7 +9,7 @@ import web_tour_pack as wt
 def make_house(path):
     f = ifcopenshell.api.run("project.create_file")
     proj = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcProject", name="Test")
-    ifcopenshell.api.run("unit.assign_unit", f)
+    ifcopenshell.api.run("unit.assign_unit", f, length={"is_metric": True, "raw": "METERS"})
     ctx = ifcopenshell.api.run("context.add_context", f, context_type="Model")
     body = ifcopenshell.api.run("context.add_context", f, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW", parent=ctx)
     site = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcSite", name="Site")
@@ -18,6 +18,11 @@ def make_house(path):
     ifcopenshell.api.run("aggregate.assign_object", f, products=[bld], relating_object=site)
     sts = []
     for i, (nm, el) in enumerate((("Ground floor", 0.0), ("First floor", 3.0))):
+        s = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcBuildingStorey", name=nm)
+        s.Elevation = el
+        ifcopenshell.api.run("aggregate.assign_object", f, products=[s], relating_object=bld)
+        sts.append(s)
+    for nm, el in (("Foundation", -0.5), ("Roof level", 6.0)):          # storeys with no rooms must not count as a floor
         s = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcBuildingStorey", name=nm)
         s.Elevation = el
         ifcopenshell.api.run("aggregate.assign_object", f, products=[s], relating_object=bld)
@@ -41,7 +46,7 @@ def make_house(path):
             ifcopenshell.api.run("style.assign_representation_styles", f, shape_representation=rep, styles=[sty])
         return el
 
-    for k, st in enumerate(sts):
+    for k, st in enumerate(sts[:2]):
         z = st.Elevation
         box("IfcWall", st, 0, 0, z, 10, 0.2, 3.0, "S wall %d" % k, style)
         box("IfcWall", st, 0, 6, z, 10, 0.2, 3.0, "N wall %d" % k, style)
@@ -56,8 +61,9 @@ def make_house(path):
         pts = [(0.0, 0.0), (float(w), 0.0), (float(w), float(d)), (0.0, float(d))]
         rep = ifcopenshell.api.run("geometry.add_slab_representation", f, context=body, depth=2.6, polyline=pts)
         ifcopenshell.api.run("geometry.assign_representation", f, product=sp, representation=rep)
+    box("IfcWall", sts[2], 0, 0, -0.5, 10, 0.3, 0.5, "Footing wall", style)
     roof = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcRoof", name="Roof")
-    ifcopenshell.api.run("spatial.assign_container", f, products=[roof], relating_structure=sts[1])
+    ifcopenshell.api.run("spatial.assign_container", f, products=[roof], relating_structure=sts[3])
     m = np.eye(4)
     m[:3, 3] = (0, 0, 6.0)
     ifcopenshell.api.run("geometry.edit_object_placement", f, product=roof, matrix=m)
@@ -81,6 +87,9 @@ names = sorted(r["name"] for r in d["rooms"])
 assert names == ["Kitchen", "Lounge", "Main bedroom", "Main covered balcony"], names
 k = [r for r in d["rooms"] if r["name"] == "Kitchen"][0]
 assert abs(k["area"] - 30.0) < 0.5 and k["level"] == "g", k
+lv = {l: [k for k in d["tris"] if k[0] == l] for l in "g1r"}
+g_z = [float(a.reshape(-1, 3)[:, 2].max()) for k in lv["g"] for a in d["tris"][k]]
+assert g_z and max(g_z) < 3.2 and all(float(a.reshape(-1, 3)[:, 2].min()) >= 2.9 for k in lv["1"] for a in d["tris"][k] if k[5] is False), "floors mixed up"
 layers = {key[0] for key in d["tris"]}
 assert {"g", "1", "r"} <= layers, layers
 assert any(key[1] in ("#b34c33", "#b24c33") for key in d["tris"]), [key[1] for key in d["tris"]]
