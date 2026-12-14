@@ -24528,4 +24528,8 @@ if __name__ == "__main__":
         import ifc_plan as _ifc_plan
         _ifc_plan.worker_main(sys.argv[2], sys.argv[3])
         sys.exit(0)
+    if len(sys.argv) >= 4 and sys.argv[1] == "--tour-worker":      # the Web Tour reads the IFC and builds in a separate process (see web_tour_pack.run_isolated)
+        import web_tour_pack as _wtp
+        _wtp.worker_main(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     main()

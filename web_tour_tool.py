@@ -273,7 +273,7 @@ class WebTourPage(QWidget):
         def work():
             try:
                 import web_tour_pack as wt
-                d = wt.read_ifc(p)
+                d = wt.run_isolated("read", ifc=p, progress=lambda a, b: self.progress.emit(a, b))
                 self.model_read.emit(d, "")
             except Exception as ex:
                 self.model_read.emit(None, "%s: %s" % (type(ex).__name__, ex))
@@ -625,7 +625,7 @@ class WebTourPage(QWidget):
         def work():
             try:
                 import web_tour_pack as wt
-                r = wt.build_package(cfg, self.ifc_path, out, lambda t, f: self.progress.emit(t, f), data=self.data)
+                r = wt.run_isolated("build", cfg=cfg, ifc=self.ifc_path, out=out, progress=lambda a, b: self.progress.emit(a, b))
                 r["error"] = ""
             except Exception as ex:
                 import traceback

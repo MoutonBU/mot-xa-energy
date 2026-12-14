@@ -615,6 +615,82 @@ def build_package(cfg, ifc_path, out_dir, progress=None, data=None):
     return {"folder": out_dir, "zip": zpath, "rooms": len(data["rooms"]), "tris": sum(len(a) for v in data["tris"].values() for a in v)}
 
 
+
+# ---------------------------------------------------------------- a separate process, so the program never freezes
+
+def worker_main(inpath, outpath):
+    """Runs in its own process (mot_xa_energy.py --tour-worker in, out). Reads the request, does the job, writes the answer."""
+    import pickle
+    import traceback
+    with open(inpath, "rb") as fh:
+        req = pickle.load(fh)
+    prog = req.get("progress_file")
+
+    def say(t, f):
+        try:
+            with open(prog, "w", encoding="utf8") as fh:
+                json.dump([t, f], fh)
+        except Exception:
+            pass
+    try:
+        if req["op"] == "read":
+            res = {"ok": read_ifc(req["ifc"], say)}
+        else:
+            res = {"ok": build_package(req["cfg"], req["ifc"], req["out"], say)}
+    except Exception as ex:
+        res = {"error": "%s: %s" % (type(ex).__name__, ex), "trace": traceback.format_exc()[-800:]}
+    with open(outpath, "wb") as fh:
+        pickle.dump(res, fh)
+
+
+def run_isolated(op, progress=None, timeout=1800, **kw):
+    """Do read_ifc / build_package in a separate process and return its answer. Raises RuntimeError with a plain message."""
+    import pickle
+    import tempfile
+    import time
+    d = tempfile.mkdtemp(prefix="webtour_")
+    inp, out, prog = os.path.join(d, "in.pkl"), os.path.join(d, "out.pkl"), os.path.join(d, "progress.json")
+    kw["op"], kw["progress_file"] = op, prog
+    with open(inp, "wb") as fh:
+        pickle.dump(kw, fh)
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--tour-worker", inp, out]
+    else:
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "mot_xa_energy.py"), "--tour-worker", inp, out]
+    flags = {"creationflags": 0x08000000} if os.name == "nt" else {}
+    errf = open(os.path.join(d, "err.txt"), "wb")
+    pr = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errf, **flags)
+    t0 = time.time()
+    last = None
+    while pr.poll() is None:
+        if time.time() - t0 > timeout:
+            pr.kill()
+            raise RuntimeError("This took too long and was stopped. The rest of the program is fine.")
+        try:
+            with open(prog, encoding="utf8") as fh:
+                cur = json.load(fh)
+            if cur != last and progress:
+                progress(cur[0], cur[1])
+            last = cur
+        except Exception:
+            pass
+        time.sleep(0.3)
+    errf.close()
+    try:
+        with open(out, "rb") as fh:
+            res = pickle.load(fh)
+    except Exception:
+        tail = ""
+        try:
+            tail = open(os.path.join(d, "err.txt"), errors="replace").read()[-300:]
+        except Exception:
+            pass
+        raise RuntimeError("The model reader stopped without an answer (code %s). %s" % (pr.returncode, tail))
+    shutil.rmtree(d, ignore_errors=True)
+    if "error" in res:
+        raise RuntimeError(res["error"])
+    return res["ok"]
+
 if __name__ == "__main__":      # python web_tour_pack.py model.ifc out_folder "Title"
     if len(sys.argv) < 3:
         print("usage: web_tour_pack.py model.ifc out_folder [title]")
