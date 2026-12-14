@@ -10201,6 +10201,14 @@ class MainWindow(QMainWindow):
         except Exception as e_:
             print("tool not started: marketing_tool", e_)
             self.marketing_page = None
+        self.webtour_page = None
+        try:
+            import web_tour_tool
+            self.webtour_page = web_tour_tool.WebTourPage(self)
+            self.main_tabs.addTab(self.webtour_page, "Web Tour")
+        except Exception as e_:
+            print("tool not started: web_tour_tool", e_)
+            self.webtour_page = None
         self._build_home()
 
         self.assign_table = QTableWidget(0, 8)
@@ -10714,7 +10722,7 @@ class MainWindow(QMainWindow):
 
     def _update_steps(self):
         try:
-            self.step_strip.setVisible(self.main_tabs.currentIndex() not in (getattr(self, "launcher_idx", None) or ()) and self.main_tabs.currentWidget() not in (getattr(self, "mail_page", None), getattr(self, "board_page", None), getattr(self, "marketing_page", None)))
+            self.step_strip.setVisible(self.main_tabs.currentIndex() not in (getattr(self, "launcher_idx", None) or ()) and self.main_tabs.currentWidget() not in (getattr(self, "mail_page", None), getattr(self, "board_page", None), getattr(self, "marketing_page", None), getattr(self, "webtour_page", None)))
             self.step_strip.update_states(self._step_states())
         except Exception:
             pass
@@ -15360,7 +15368,7 @@ class MainWindow(QMainWindow):
 
     def _tile_cols(self):
         TILE_COL = {"Drawing register": "#36b3a6", "Orders": "#e2a93f", "Invoicing": "#55b57a", "Detail tool": "#5b9be6", "Costing": "#a587e0", "SANS": "#ff4056",
-                    "Site and areas": "#c08e5c", "SDP Creator": "#c08e5c", "Guidelines review": "#93a0b4", "Light & Ventilation": "#e8b84a", "Energy (XA)": "#f0795a", "Coverage & FAR": "#d9628f", "Mail": "#4aa3df", "Projects": "#9bc53d", "Marketing": "#dd4b4b"}      # muted, one hue per tool
+                    "Site and areas": "#c08e5c", "SDP Creator": "#c08e5c", "Guidelines review": "#93a0b4", "Light & Ventilation": "#e8b84a", "Energy (XA)": "#f0795a", "Coverage & FAR": "#d9628f", "Mail": "#4aa3df", "Projects": "#9bc53d", "Marketing": "#dd4b4b", "Web Tour": "#b8a24a"}      # muted, one hue per tool
         return _UT.tile_colors(TILE_COL)                 # the colours chosen in Appearance > Colours
 
     def _retile(self):
@@ -15489,6 +15497,7 @@ class MainWindow(QMainWindow):
                 ("Site and areas", "Building lines on the stand, the sewer, water and electrical lines to the house, and the area schedule with unit mix and floor area ratio.", "land", "Building lines"),
                 ("Guidelines review", "Check the plans against the estate's architectural guidelines and the council's or state's checklist.", "shield", "Guidelines review"),
                 ("Marketing", "The weekly email to estate agents and developers, with your own photos.", "mail", "Marketing"),
+                ("Web Tour", "Feed in the IFC model, renders and film and get the clickable web house tour for the client, ready to upload.", "building", "Web Tour"),
         ))
         import ui_extras as ux_h
         ux_h.HomeGrid(g, [(d[0], tile(*d)) for d in _defs], SETTINGS, save_settings)       # the person can drag the cards into their own order

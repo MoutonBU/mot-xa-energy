@@ -12,8 +12,8 @@ SUBJECTS = [(0, "Project", "home"), (6, "Drawing register", "clipboard"), (10, "
             (8, "Building lines", "compass"), (12, "House placing", "land"), (15, "SDP Creator", "plan"), (9, "Guidelines review", "check_circle")]
 CTX = {13: "sans", 11: "invoicing", 10: "orders", 1: "sans", 2: "sans", 3: "sans", 4: "detail", 5: "costing", 6: "register", 7: "site", 8: "site", 9: "rules", 12: "site", 15: "site"}      # which tool a main tab belongs to
 TOOL_COL = {"sans": "#d8132b", "invoicing": "#55b57a", "orders": "#e2a93f", "detail": "#5b9be6", "costing": "#a587e0", "register": "#36b3a6", "site": "#c08e5c", "rules": "#93a0b4",
-            "lv": "#e8b84a", "xa": "#f0795a", "cov": "#d9628f", "mail": "#4aa3df", "board": "#9bc53d", "mktg": "#dd4b4b"}      # each tool has its own colour: the same as its card on the home screen
-TAB_KEY = {"Light && Ventilation": "lv", "Light & Ventilation": "lv", "Energy (XA)": "xa", "Coverage && FAR": "cov", "Coverage & FAR": "cov", "Mail": "mail", "Projects": "board", "Marketing": "mktg"}
+            "lv": "#e8b84a", "xa": "#f0795a", "cov": "#d9628f", "mail": "#4aa3df", "board": "#9bc53d", "mktg": "#dd4b4b", "tour": "#b8a24a"}      # each tool has its own colour: the same as its card on the home screen
+TAB_KEY = {"Light && Ventilation": "lv", "Light & Ventilation": "lv", "Energy (XA)": "xa", "Coverage && FAR": "cov", "Coverage & FAR": "cov", "Mail": "mail", "Projects": "board", "Marketing": "mktg", "Web Tour": "tour"}
 PSUB_ICONS = {"Drawings": "clipboard", "Orders": "tag", "Client changes": "edit", "Sent and revisions": "export",
               "Fixtures and sanitary ware": "drop", "Building materials": "layers", "Whole building and budget": "calc"}
 LV_SUBS = [(0, "Windows", "window"), (1, "Doors", "door"), (2, "Rooms", "room"), (3, "Results", "results"), (4, "Plan", "plan")]
@@ -230,7 +230,7 @@ class Rail(QFrame):
         for label, idx, ico in (("Drawing register", 6, "clipboard"), ("Orders", 10, "tag"), ("Detail tool", 4, "ruler"), ("Costing", 5, "calc"), (None, None, None),
                                 ("Light && Ventilation", 1, "lightvent"), ("Energy (XA)", 2, "bolt"), ("Coverage && FAR", 3, "building"), (None, None, None),
                                 ("Building lines", 8, "land"), ("House placing", 12, "land"), ("SDP Creator", 15, "plan"), ("Guidelines review", 9, "clipboard"), (None, None, None),
-                                ("Mail", "Mail", "mail"), ("Projects", "Projects", "board"), ("Marketing", "Marketing", "mail"), (None, None, None),
+                                ("Mail", "Mail", "mail"), ("Projects", "Projects", "board"), ("Marketing", "Marketing", "mail"), ("Web Tour", "Web Tour", "building"), (None, None, None),
                                 ("Home (start screen)", -1, "home")):
             if label is None:
                 m.addSeparator()
@@ -692,7 +692,7 @@ def install_shell(win, make_icon, light_fn):
         ribbon.show_for(cur)
         cw_ = mt.currentWidget()
         full = cw_ is not None and (cw_ is getattr(win, "mail_page", None) or cw_ is getattr(win, "board_page", None)
-                                    or cw_ is getattr(win, "marketing_page", None))     # Mail, Projects and Marketing use the whole window
+                                    or cw_ is getattr(win, "marketing_page", None) or cw_ is getattr(win, "webtour_page", None))     # Mail, Projects, Marketing and Web Tour use the whole window
         ribbon.setVisible(not lp and not full)
         ss = getattr(win, "step_strip", None)
         if ss is not None:
