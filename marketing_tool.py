@@ -18,10 +18,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QImage, QImageReader, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
+import contact_finder
 import tool_base
 
 datetime = _dt.datetime
@@ -283,6 +284,110 @@ def preview_html(store, c, mode, from_email, week=None):
             % (html.escape(str(msg["Subject"])), html.escape(str(msg["Subject"])), html.escape(c["email"]), htm))
 
 
+class FindDialog(QDialog):
+    """Search the web for more firms, tick the ones to keep."""
+    found = Signal(object)
+    status = Signal(str)
+    done_ = Signal(str)
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.rows = []
+        self._stop = threading.Event()
+        self._thread = None
+        self.setWindowTitle("Find estate agents and developers")
+        self.resize(860, 520)
+        v = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.kind = QComboBox()
+        self.kind.addItems(TYPES)
+        self.areas = QLineEdit(page.store.opts.get("areas") or "George, Knysna, Mossel Bay")
+        self.areas.setPlaceholderText("Towns, with commas between them")
+        self.go = QPushButton("Search")
+        self.halt = QPushButton("Stop")
+        self.halt.setEnabled(False)
+        row.addWidget(QLabel("Find"))
+        row.addWidget(self.kind)
+        row.addWidget(QLabel("in"))
+        row.addWidget(self.areas, 1)
+        row.addWidget(self.go)
+        row.addWidget(self.halt)
+        v.addLayout(row)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Company", "Email", "Area", "Website"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        v.addWidget(self.table, 1)
+        self.note = QLabel("Check the list, untick anything wrong, then add. New contacts start as \"Not asked\".")
+        self.note.setWordWrap(True)
+        v.addWidget(self.note)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.add = QPushButton("Add ticked to contacts")
+        row.addWidget(self.add)
+        v.addLayout(row)
+        for b in (self.go, self.halt, self.add):
+            b.setAutoDefault(False)
+        self.go.clicked.connect(lambda _c=False: self.search())
+        self.areas.returnPressed.connect(self.search)
+        self.halt.clicked.connect(lambda _c=False: self._stop.set())
+        self.add.clicked.connect(lambda _c=False: self.add_ticked())
+        self.found.connect(self._add_row)
+        self.status.connect(self.note.setText)
+        self.done_.connect(self._finished)
+        self.finished.connect(lambda _r: self._stop.set())          # closing the window stops the search
+
+    def search(self):
+        if (self._thread and self._thread.is_alive()) or not self.areas.text().strip():
+            return
+        self.page.store.opts["areas"] = self.areas.text().strip()
+        self.page.store.save()
+        self.rows = []
+        self.table.setRowCount(0)
+        self._stop.clear()
+        self.go.setEnabled(False)
+        self.halt.setEnabled(True)
+        args = (self.areas.text(), self.kind.currentText(), [c["email"] for c in self.page.store.contacts])
+        self._thread = threading.Thread(target=self._work, args=args, daemon=True)
+        self._thread.start()
+
+    def _work(self, areas, kind, have):
+        try:
+            n = len(contact_finder.find(areas, kind, have, self.found.emit, self.status.emit, self._stop))
+            self.done_.emit("%d new addresses found. Check them, then add the ticked ones." % n)
+        except Exception as e:
+            self.done_.emit("The search did not work: %s" % e)
+
+    def _add_row(self, r):
+        i = self.table.rowCount()
+        self.table.insertRow(i)
+        self.rows.append(r)
+        for col, key in enumerate(("company", "email", "area", "url")):
+            it = QTableWidgetItem(r[key])
+            it.setToolTip(r[key])
+            if col:
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            else:
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                it.setCheckState(Qt.CheckState.Checked)
+            self.table.setItem(i, col, it)
+
+    def _finished(self, text):
+        self.note.setText(text)
+        self.go.setEnabled(True)
+        self.halt.setEnabled(False)
+
+    def add_ticked(self):
+        n = 0
+        for i, r in enumerate(self.rows):
+            it = self.table.item(i, 0)
+            if it.checkState() == Qt.CheckState.Checked:
+                n += self.page.store.add_contact(it.text(), r["email"], r["type"])
+        self.page.store.save()
+        self.page._fill_contacts()
+        self.note.setText("%d added to your contacts." % n)
+
+
 class MarketingPage(QWidget):
     progress = Signal(str)
     finished = Signal(str)
@@ -438,6 +543,7 @@ class MarketingPage(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         row = QHBoxLayout()
+        self._button(row, "Find more...", self.find_more)
         self._button(row, "Add...", self.add_contact)
         self._button(row, "Import a list (.csv)...", self.import_csv)
         self._button(row, "Import from MCP_Mailer folder...", self.import_folder)
@@ -484,6 +590,12 @@ class MarketingPage(QWidget):
             return
         self.store.contacts[it.row()]["company" if it.column() == 0 else "contact"] = it.text().strip()
         self.store.save()
+
+    def find_more(self):
+        if getattr(self, "_finder", None) is None:
+            self._finder = FindDialog(self)
+        self._finder.show()
+        self._finder.raise_()
 
     def add_contact(self):
         email, ok = QInputDialog.getText(self, "Add a contact", "Email address")

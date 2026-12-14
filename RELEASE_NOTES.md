@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.585
+Current version: 1.86.586
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Marketing: find more estate agents and developers (1.86.586).** Contacts > Find more: choose estate agents or developers, type the towns, and the program searches the web, reads the email address each firm publishes on its website, and lists them for you to tick and add. They start as "Not asked", so they get the permission request first.
 - **Marketing: the screen no longer jumps up and down (1.86.585).** The step strip was being shown and hidden every second or two on the Marketing screen. It now stays hidden there, as on Mail and Projects.
 - **New: Marketing (1.86.584).** A new card on the start screen sends the MCP email to estate agents and developers. Add your own photos, edit the wording, keep the contact list and who said yes or no (the MCP_Mailer folder can be imported), preview, send yourself a test, and send from any Mail tab account. Emails go out a few minutes apart between 08:00 and 17:00, at most 25 per run. The weekly email goes only to people who said yes, and its photos change from week to week.
 - **New mail shows in a fraction of a second (1.86.583).** The program now asks Gmail whether anything changed twice a second (it was every 1.2 s; about 1% of Gmail's allowance) and does it with one request instead of two. When new mail has arrived, the new conversations are fetched at once in a single batched request, so the list updates and opening the new email needs no further wait. The pop-up check while the window is in the tray is every 1.5 s (was 3 s).
