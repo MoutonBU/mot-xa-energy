@@ -86,7 +86,7 @@ _LOGO = "iVBORw0KGgoAAAANSUhEUgAAAaQAAAFWCAYAAAAmFuknAAAlh0lEQVR42u2debikdXmm7/e
 
 def _early_splash():
     """The splash is on screen before the big program files are even read, so the start feels instant."""
-    if any(a in sys.argv for a in ("--ready", "--restore", "--tray", "--plan-worker", "--selftest")):
+    if any(a in sys.argv for a in ("--ready", "--restore", "--tray", "--plan-worker", "--tour-worker", "--selftest")):
         return None
     try:
         import base64
@@ -252,6 +252,10 @@ def run():
     if len(sys.argv) >= 4 and sys.argv[1] == "--plan-worker":
         import ifc_plan
         ifc_plan.worker_main(sys.argv[2], sys.argv[3])
+        sys.exit(0)
+    if len(sys.argv) >= 4 and sys.argv[1] == "--tour-worker":      # the Web Tour reads and builds in a separate process
+        import web_tour_pack
+        web_tour_pack.worker_main(sys.argv[2], sys.argv[3])
         sys.exit(0)
     M.main()
 
