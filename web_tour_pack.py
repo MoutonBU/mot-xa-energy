@@ -494,6 +494,7 @@ def areas_from_rooms(rooms, cfg, levels=None):
     levels = levels or [{"layer": "g", "name": "Ground floor"}, {"layer": "1", "name": "First floor"}]
     floors = {lv["layer"]: {"id": ids[lv["layer"]], "name": lv["name"], "inside": 0.0, "covered": 0.0, "open": 0.0} for lv in levels}
     garage = 0.0
+    garages = 0
     beds = baths = wcs = balc = 0
     for r in rooms:
         f = floors.get(r["level"]) or floors[levels[-1]["layer"]]
@@ -508,6 +509,7 @@ def areas_from_rooms(rooms, cfg, levels=None):
             f["inside"] += r["area"]
             if GARAGE_WORDS.search(nm):
                 garage += r["area"]
+                garages += 1
         if re.search(r"bed(room)?\b|\bmaster\b|\bmain bed", nm, re.I) and not re.search(r"bath|en-?suite|dress", nm, re.I):
             beds += 1
         elif re.search(r"bath|en-?suite|shower", nm, re.I):
@@ -520,7 +522,7 @@ def areas_from_rooms(rooms, cfg, levels=None):
     order = ["g", "1", "2", "b"]                       # the ground floor first: the coverage figure is taken from it
     fl = [floors[k] for k in order if k in floors]
     facts = []
-    for v, t in ((beds, "Bedrooms"), (baths, "Bathrooms"), (wcs, "Guest toilets"), (1 if garage else 0, "Garage"), (balc, "Balconies")):
+    for v, t in ((beds, "Bedrooms"), (baths, "Bathrooms"), (wcs, "Guest toilets"), (garages, "Garages" if garages > 1 else "Garage"), (balc, "Balconies")):
         if v:
             facts.append([v, t])
     for line in cfg.get("extra_facts", []) or []:
