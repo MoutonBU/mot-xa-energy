@@ -23736,6 +23736,22 @@ def _sb(method, path, body=None, token=None, timeout=15):
         except Exception:
             d = {}
         msg = d.get("msg") or d.get("error_description") or d.get("message") or d.get("error") or ("HTTP %s" % ex.code)
+        code_ = str(d.get("error_code") or d.get("code") or "")
+        low_ = (str(msg) + " " + code_).lower()
+        if "already registered" in low_ or "user_already_exists" in low_ or "email_exists" in low_:
+            msg = "That email already has an account. Press Sign in, or use 'Forgot password' to get a new one."
+        elif "rate limit" in low_ or "over_email_send_rate_limit" in low_ or ex.code == 429:
+            msg = "Too many emails were sent just now. Wait a few minutes and try again."
+        elif "weak_password" in low_ or "password should" in low_ or "pwned" in low_ or "easy to guess" in low_:
+            msg = "That password is too easy to guess. Use at least 8 characters, with letters and numbers, and nothing common."
+        elif "invalid" in low_ and "email" in low_:
+            msg = "That email address does not look right. Check it and try again."
+        elif "signups not allowed" in low_ or "signup_disabled" in low_:
+            msg = "New accounts are switched off at the moment. Ask Mouton to let you in."
+        elif "database error" in low_:
+            msg = "The account service had a problem making your account. Try again in a minute; if it keeps happening, tell Mouton."
+        elif "sending" in low_ and ("mail" in low_ or "email" in low_):
+            msg = "The account service could not send the email (its mail setup needs attention). Tell Mouton: it is the Supabase email (SMTP) setting."
         raise SbError(str(msg), False, ex.code)
     except Exception as ex:
         raise SbError("No internet connection (%s)" % ex, True)
