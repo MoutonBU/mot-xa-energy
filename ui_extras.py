@@ -7404,6 +7404,7 @@ class MailPage(_QW):
         self._rs_at = now
         S = self.S
         done = dict(self.G.get("mail_done") or {})
+        seen = self.G.setdefault("mail_seen", {})                     # {conversation: newest mail time when the program first saw it outside the Inbox}
         TABS = ("CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS")
         limit_ms = (now - 3 * 86400) * 1000
 
@@ -7431,11 +7432,27 @@ class MailPage(_QW):
                         continue                                            # you filed it and nothing newer came
                     if not dts and not incoming:
                         continue
+                    # A conversation is only brought back for mail that arrived AFTER the program first saw it outside the Inbox. Mail you filed
+                    # somewhere else (Gmail on the web, your phone, a Gmail filter) or while the program was closed has no record here, and must stay filed.
+                    base = seen.get(t["id"])
+                    if base is None:
+                        seen[t["id"]] = newest
+                        continue
+                    if newest <= base + 8000:
+                        continue
                     self.mo.gmail_call(S, "POST", "threads/%s/modify" % t["id"], body={"addLabelIds": ["INBOX", "CATEGORY_PERSONAL"], "removeLabelIds": list(TABS)})
+                    seen.pop(t["id"], None)
                     n += 1
                 except Exception as e:
                     if "limit" in str(e).lower():
                         break
+            if len(seen) > 6000:
+                for k_ in list(seen)[:len(seen) - 4000]:
+                    seen.pop(k_, None)
+            try:
+                self.get_M().save_settings()
+            except Exception:
+                pass
             return n
 
         def fin(res, err):
@@ -8160,7 +8177,7 @@ class MailPage(_QW):
             if not same:
                 self._fill_list()
             self.say("")
-            QTimer.singleShot(1200, self._prefetch_top)            # the newest conversations are fetched quietly now, so a click opens at once
+            QTimer.singleShot(400, self._prefetch_top)            # the newest conversations are fetched quietly now, so a click opens at once
         self.run(work, done)
 
     def _repair_inbox(self, auto=False):
@@ -8195,6 +8212,9 @@ class MailPage(_QW):
                         newest = max([int(m.get("internalDate") or 0) for m in th.get("messages", []) or []] or [0])
                         if newest and newest < (_time.time() - MAIL_REPAIR_DAYS * 86400) * 1000:
                             continue                                        # old: only recent conversations are brought back
+                        dts_ = (self.G.get("mail_done") or {}).get(t["id"])
+                        if dts_ and newest <= dts_ + 8000:
+                            continue                                        # you filed or archived it, and nothing newer came: it stays
                         if any("INBOX" in lb for lb in ms) and not any(x in lb for lb in ms for x in TABS):
                             continue
                         if not any("SENT" in lb for lb in ms) or not any("SENT" not in lb and "DRAFT" not in lb for lb in ms):
@@ -9430,15 +9450,16 @@ class MailPage(_QW):
         """The newest conversations of the list are fetched quietly, one after the other, so that opening one is instant."""
         if self.__dict__.get("_pf_on") or not self.ready() or self.mo.gmail_load() > 0.4 or self.mo.gmail_blocked():
             return
-        rows = [r for r in (getattr(self, "rows", None) or [])[:12]]
+        rows = [r for r in (getattr(self, "rows", None) or [])[:20]]
         rows.sort(key=lambda r: 0 if r.get("unread") else 1)               # unread first
-        todo = [r["id"] for r in rows if r.get("id") and r["id"] not in self._topen and r["id"] not in self._tbusy][:5]
-        if not todo:
+        todo_all = [r["id"] for r in rows if r.get("id") and r["id"] not in self._topen and r["id"] not in self._tbusy][:12]
+        if not todo_all:
             return
         self._pf_on = True
         tag = self._acc_tag
+        left_ = [2]                                                         # two helpers work through the list side by side
 
-        def work():
+        def work(todo):
             try:
                 for tid in todo:
                     if tag != self._acc_tag or self.mo.gmail_load() > 0.5 or self.mo.gmail_blocked() or tid in self._topen or tid in self._tbusy:
@@ -9451,10 +9472,13 @@ class MailPage(_QW):
                         pass
                     finally:
                         self._tbusy.discard(tid)
-                    _time.sleep(0.15)
+                    _time.sleep(0.1)
             finally:
-                self._pf_on = False
-        _th.Thread(target=work, daemon=True).start()
+                left_[0] -= 1
+                if left_[0] <= 0:
+                    self._pf_on = False
+        for part_ in (todo_all[0::2], todo_all[1::2]):
+            _th.Thread(target=work, args=(part_,), daemon=True).start()
 
     def _hover_item(self, it):
         # start fetching a conversation as soon as the pointer rests on it, so the click opens it from memory
@@ -9544,6 +9568,12 @@ class MailPage(_QW):
             self._render_thread()
             self._later_images(tid)
             return
+        row_ = next((r for r in (getattr(self, "rows", None) or []) if r.get("id") == tid), None)
+        if row_ and (row_.get("snippet") or row_.get("sender")):                # what the list already knows is shown at once while the rest comes
+            ph_ = _QL("<b>%s</b><br><span style='color:#8a9099'>%s</span>" % (_html.escape(str(row_.get("sender") or "")), _html.escape(str(row_.get("snippet") or ""))))
+            ph_.setTextFormat(Qt.TextFormat.RichText)
+            ph_.setWordWrap(True)
+            self.thread_lay.addWidget(ph_)
         self.thread_lay.addStretch(1)
         self.thread_lay.addWidget(MailPulse(self._accent()), 0, Qt.AlignmentFlag.AlignHCenter)
         self.thread_lay.addStretch(1)
