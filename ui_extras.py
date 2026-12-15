@@ -10528,6 +10528,13 @@ class BoardAPI:
             msg = ""
             if isinstance(data, dict):
                 msg = data.get("msg") or data.get("message") or data.get("error_description") or data.get("error") or ""
+            low = (str(msg) + " " + (str(data.get("error_code") or "") if isinstance(data, dict) else "")).lower()
+            if "not confirmed" in low:
+                msg = "Your email address is not confirmed yet. Open the email from Supabase (look in Spam too) and click its link, then press Sign in. If it never arrived, ask Mouton to confirm you."
+            elif "rate limit" in low or code == 429:
+                msg = "Too many emails were sent just now. Wait a few minutes (do not press Create account again), then press Sign in."
+            elif "invalid login" in low or "invalid_credentials" in low:
+                msg = "That email and password do not match. If this is your first time, press Create account."
             err = BoardError(str(msg) or ("The board answered with an error (%d)" % code))
             err.code = code
             raise err
@@ -10555,7 +10562,17 @@ class BoardAPI:
 
     def sign_up(self, email, password):
         """True when the person can sign in at once, False when an email has to be confirmed first."""
-        res = self._http("POST", "/auth/v1/signup", {"email": email.strip().lower(), "password": password}) or {}
+        em = email.strip().lower()
+        try:                                                                   # already has an account (confirmed)? Then just sign in: no email is needed or sent
+            self.sign_in(em, password)
+            return True
+        except BoardError as e:
+            low = str(e).lower()
+            if "not confirmed" in low:
+                return False                                                   # created before; the confirm email was sent already: do NOT send another (that is what made them bounce)
+            if getattr(e, "code", 0) not in (400, 401, 422) and "invalid" not in low:
+                raise
+        res = self._http("POST", "/auth/v1/signup", {"email": em, "password": password}) or {}
         if res.get("access_token"):
             self._store(res)
             return True
@@ -11855,7 +11872,7 @@ class BoardPage(QWidget):
                 self.pw.clear()
                 self.load_people(first=True)
             else:
-                self.lmsg.setText("<div style='font-size:14px'>Account created. Open the email just sent to <b>%s</b> and click the confirm link. The page it opens may say \"localhost refused to connect\": that is fine, your account is confirmed. Come back here and press <b>Sign in</b> (your password is still filled in).</div>" % em)
+                self.lmsg.setText("<div style='font-size:14px'>Almost there. A confirm email was sent to <b>%s</b> (check Spam too; it can take a few minutes). Click its link. The page it opens may say \"localhost refused to connect\": that is fine, your account is confirmed. Come back here and press <b>Sign in</b> (your password is still filled in). Please do not press Create account again: that sends more emails. If nothing arrives, ask Mouton to confirm you.</div>" % em)
         self.run(lambda: self.api.sign_up(em, pw), done)
 
     def _sign_out(self):

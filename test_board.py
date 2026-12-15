@@ -140,7 +140,7 @@ try:
     A.sign_in("a@x.com", "wrong")
     raise SystemExit("a wrong password must fail")
 except B.BoardError as e:
-    assert "Invalid" in str(e)
+    assert "do not match" in str(e)
 A.sign_in("a@x.com", "pw-a-1")
 assert A.me() == "a@x.com" and A.signed_in()
 assert B.BoardAPI(GB).sign_up("c@x.com", "secret1") is False           # needs the confirmation email
