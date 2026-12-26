@@ -968,7 +968,7 @@ class LivePanel(QDialog):
             h.append("<p>&#10007; <b>%s</b> (%s): %s</p>" % (r["room"], r["floor"], "; ".join(why)))
         over = [r for r in need if not r["glaze_ok"]]
         if over:
-            h.append("<p style='color:%s'>Glazing over the limit: %s</p>" % (bad, ", ".join(r["room"] for r in over)))
+            h.append("<p style='color:%s'>Over 20%% on their own (a guide, the rule is per storey): %s</p>" % ("#b7791f", ", ".join(r["room"] for r in over)))
         nores = [r["name"] for r in m["rooms"] if not r["tags"]]
         if nores:
             h.append("<p style='color:#b7791f'>No window or door linked: %s</p>" % ", ".join(nores[:12]))
@@ -977,9 +977,9 @@ class LivePanel(QDialog):
         if not xr:
             h.append("<p>Nothing to check yet.</p>")
         for f in xr:
-            good = f["within"]
+            good = f.get("ok", f["within"])
             h.append("<p style='color:%s'>%s %s: glazing %.1f%% of floor (limit %g%%)%s</p>" % (
-                ok if good else bad, "&#10003;" if good else "&#10007;", f["floor"], f["pct"], f["limit"], "" if good else " - calculation needed"))
+                ok if good else bad, "&#10003;" if good else "&#10007;", f["floor"], f["pct"], f["limit"], "" if f["within"] else " - " + str(f.get("verdict", "")).lower()))
         h.append("<p style='color:#888'>Windows use typical glazed and openable percentages until you set them per type. "
                  "Walls (cavity or solid) and the coverage are not read from Archicad yet.</p>")
         h.append("<p style='color:#888'>Updated in %.1f s.</p>" % secs)

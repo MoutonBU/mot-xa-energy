@@ -185,12 +185,12 @@ def glazing_summary(results):
     """How many glazed windows/doors there are, how much glass, and which rooms need a rational design."""
     nw = sum(r["n_win"] for r in results)
     nd = sum(r["n_door"] for r in results)
-    glz = sum(r["glazed"] for r in results)
+    glz = sum(r["fen"] for r in results)
     flr = sum(r["area"] for r in results)
     over = [r["room"] for r in results if not r["glaze_ok"]]
     txt = (f"Glazing: {nw:g} glazed window(s) + {nd:g} glazed door(s) = {glz:.2f} m2 on {flr:.2f} m2 of floor "
-           f"({(glz / flr * 100 if flr else 0):.1f}%, limit {GLAZE_LIMIT[0]:g}% per room)   |   ")
-    txt += ("Rational design needed for: " + ", ".join(over)) if over else "No room exceeds the glazing limit."
+           f"({(glz / flr * 100 if flr else 0):.1f}%, frames included)   |   ")
+    txt += (("Rooms over %g%% on their own: " % GLAZE_LIMIT[0]) + ", ".join(over) + ". This is a guide only: Energy (XA) checks each storey as a whole.") if over else "No room is over the guide."
     return txt
 
 
@@ -1494,14 +1494,14 @@ def house_totals(results):
     for name, rs in groups:
         area = sum(r["area"] for r in rs)
         need = [r for r in rs if not r["circulation"] and not r["no_area"]]
-        glz = sum(r["glazed"] for r in rs)
+        glz = sum(r["fen"] for r in rs)
         gmax = area * GLAZE_LIMIT[0] / 100.0
         lreq = sum(r["light_req"] for r in need)
-        lact = sum(r["glazed"] for r in need)
+        lact = sum(r["light_area"] for r in need)
         vreq = sum(r["vent_req"] for r in need)
         vact = sum(r["openable"] for r in need)
         out.append({"scope": name, "area": area, "rows": [
-            ("Glazing limit (max %g%% of net floor area)" % GLAZE_LIMIT[0], gmax, glz, glz <= gmax + 1e-9, "max"),
+            ("Windows with frames, guide %g%% (Energy XA decides per storey)" % GLAZE_LIMIT[0], gmax, glz, glz <= gmax + 1e-9, "max"),
             ("Natural light (rooms needing it)", lreq, lact, lact + 1e-9 >= lreq, "min"),
             ("Ventilation (rooms needing it)", vreq, vact, vact + 1e-9 >= vreq, "min")]})
     return out
@@ -1608,6 +1608,39 @@ def excluded_reason(name):
     return ""
 
 
+GARAGE_RE = re.compile(r"\bgarages?\b|\bmotorhuis", re.I)
+
+
+def xa_area_excluded(name):
+    """Rooms that do not count in the nett floor area of SANS 10400-XA (3.14: the floor area inside the building envelope). Passages, enclosed stairs and
+    storerooms DO count; garages (outside the envelope, 5.5.5) and outdoor spaces do not."""
+    if EXTERNAL_RE.search(name or ""):
+        return "External space - not inside the building envelope"
+    if GARAGE_RE.search(name or "") and not LIVED_IN_RE.search(name or ""):
+        return "Garage - outside the building envelope: not in the nett floor area"
+    return ""
+
+
+def xa_counts(rm):
+    """Is this room part of a storey's (or unit's) nett floor area? With units, a shared passage that belongs to no unit is nobody's floor area."""
+    return not xa_area_excluded(rm.name) and not (UNIT_MODE[0] and not (rm.unit or "").strip() and excluded_reason(rm.name))
+
+
+XA_NO_CALC = {"agg_u": 0.0, "max_u": 1.0, "agg_s": 0.0, "max_s": 1.0}
+
+
+def fen_verdict(limit, within, calc_ok, t4_ok, no_frame):
+    """(ok, text) of a storey's fenestration. Editions 2 and 3: up to 20 % any window; above it the weighted U-value and SHGC of table 4 (5.3.4, 5.3.5), for glass and
+    frame together (5.3.1). The SANS 204:2011 calculation decides only when the old 15 % limit of the 2011 edition is set."""
+    if within:
+        return True, "WITHIN %g%%" % limit
+    if limit <= 15.0 + 1e-9:
+        return bool(calc_ok), "CALCULATION OK" if calc_ok else "CALCULATION FAILS"
+    if no_frame:
+        return False, "CHOOSE THE FRAMES"
+    return bool(t4_ok), "MEETS TABLE 4" if t4_ok else "FAILS TABLE 4"
+
+
 STORAGE_RE = re.compile(r"\b(storage|stores?|store\s?rooms?|cupboards?|linen)\b", re.I)
 LIVED_IN_RE = re.compile(r"\b(bed|bedroom|sleep|lounge|living|kitchen|dining|study|office|studio|flat|dwelling)", re.I)
 
@@ -1630,6 +1663,7 @@ WC_ARTIFICIAL_RE = re.compile(r"\b(toilets?|wc|w\.c\.?|vc|lavatory|loo|cloakroom
 def check_room(room, schedule, light_pct):
     tags = parse_tags(room.tags)
     glazed = 0.0
+    fen = 0.0                              # whole opening, frame included (SANS 10400-XA 3.12)
     lit = 0.0
     openable = 0.0
     missing = []
@@ -1644,6 +1678,8 @@ def check_room(room, schedule, light_pct):
         if not op.counts:
             continue
         glazed += op.glazed_m2 * qty
+        if op.glazed_m2 > 0:
+            fen += op.area_m2 * qty
         lit += op.light_m2 * qty
         openable += op.openable_m2 * qty
         detail.append(f"{tag} x{qty:g} = {op.glazed_m2 * qty:.2f}")
@@ -1662,12 +1698,13 @@ def check_room(room, schedule, light_pct):
     # 4.2.1.1.3: the 0,2 m2 floor goes with the 10 % route (b); the 5 % route (a, category 1) has none
     light_req = area * light_pct / 100.0 if cat1 else max(area * light_pct / 100.0, MIN_LIGHT_M2)
     vent_req = max(area * VENT_PERCENT / 100.0, MIN_VENT_CAT1_M2 if cat1 else MIN_VENT_M2)
-    glaze_pct = 0.0 if no_area else glazed / area * 100.0
+    glaze_pct = 0.0 if no_area else fen / area * 100.0
     glaze_max = area * GLAZE_LIMIT[0] / 100.0
     return {
         "glaze_pct": glaze_pct,
         "glaze_max": glaze_max,
-        "glaze_ok": no_area or glazed <= glaze_max + 1e-9,
+        "glaze_ok": no_area or fen <= glaze_max + 1e-9,        # a guide: the rule is per storey, see Energy (XA)
+        "fen": fen,
         "n_win": n_win, "n_door": n_door,
         "room": room.name,
         "floor": room.floor,
@@ -11527,55 +11564,30 @@ class MainWindow(QMainWindow):
         import dataclasses
         try:
             sched = self._with_skips(self.read_schedule(), "skip_lv")
-            rooms = [rm for rm in self.read_rooms() if not lv_excluded_reason(rm.name) and rm.area_m2 > 0]
+            rooms = [rm for rm in self.read_rooms() if xa_counts(rm) and rm.area_m2 > 0]
         except Exception:
             return
         lim = GLAZE_LIMIT[0]
-
-        def per_room(frame=None):
-            out = []
-            for rm in rooms:
-                g = 0.0
-                for t, q in parse_tags(rm.tags).items():
-                    o = sched.get(t)
-                    if o is None or not o.counts:
-                        continue
-                    if frame is not None and o.glazed_area_m2 <= 0:
-                        o = dataclasses.replace(o, frame_mm=max(o.frame_mm, frame))
-                    g += o.glazed_m2 * q
-                out.append((rm, g, rm.area_m2 * lim / 100.0))
-            return out
-        rows = per_room()
-        flr = sum(a for _r, _g, a in [(r, g, r.area_m2) for r, g, _al in rows])
-        have = sum(g for _r, g, _al in rows)
-        allow = flr * lim / 100.0
-        over = sorted([(g - al, rm, g, al) for rm, g, al in rows if g > al + 1e-6], key=lambda t: -t[0])
-        if not rows or not flr:
-            html, ok = "<b>Glazing limit %g%%</b><br>Give the rooms an area and their window tags to check the glazing." % lim, None
-        elif not over:
-            html = ("<b>Glazing is within the limit</b><br>Allowed: %.2f m\u00b2 of glass (%g%% of %.1f m\u00b2 floor).<br>"
-                    "We have: %.2f m\u00b2, so %.2f m\u00b2 to spare. No room is over its own limit." % (allow, lim, flr, have, allow - have))
-            ok = True
+        grp = {}                                                     # per storey (or unit): nett floor area and window area, frames included (SANS 10400-XA 3.12, 3.14)
+        for rm in rooms:
+            g_ = grp.setdefault(room_group(rm.floor, rm.unit), [0.0, 0.0])
+            g_[0] += rm.area_m2
+            for t, q in parse_tags(rm.tags).items():
+                o = sched.get(t)
+                if o is not None and o.counts and o.glazed_m2 > 0:
+                    g_[1] += o.area_m2 * q
+        if not grp:
+            html, ok = "<b>Window limit %g%%</b><br>Give the rooms an area and their window tags to check it." % lim, None
         else:
-            cut = sum(d for d, *_ in over)
-            fix = None
-            for f_ in range(0, 201, 5):                          # how wide would the frames have to be, on every window and door, to be within the limit?
-                if all(g <= al + 1e-6 for _r, g, al in per_room(float(f_))):
-                    fix = f_
-                    break
-            lines = ["<b>Glazing is over the limit</b>",
-                     "Allowed: %.2f m\u00b2 of glass (%g%% of %.1f m\u00b2 floor).<br>We have: %.2f m\u00b2 &nbsp;&rarr;&nbsp; <b>%.2f m\u00b2 too much</b> (%d room%s)." % (
-                         allow, lim, flr, have, cut, len(over), "" if len(over) == 1 else "s"),
-                     "<b>To be within the limit, do one of these:</b>",
-                     "&bull; Take out <b>%.2f m\u00b2</b> of glass: make the windows / doors smaller, or take one out." % cut]
-            if fix is not None and fix > 0:
-                lines.append("&bull; Or make the frames wider: about <b>%d mm</b> on every window and door (set Frame width in the toolbar)." % fix)
-            elif fix == 0:
-                lines.append("&bull; Frames alone are enough: tick Deduct frames.")
+            lines = ["%s: %.2f m\u00b2 of %.1f m\u00b2 floor = <b>%.1f%%</b>%s" % (n_, f_, a_, f_ / a_ * 100, "" if f_ <= a_ * lim / 100 + 1e-6 else
+                     " (%.2f m\u00b2 over)" % (f_ - a_ * lim / 100)) for n_, (a_, f_) in grp.items()]
+            ok = all(f_ <= a_ * lim / 100 + 1e-6 for a_, f_ in grp.values())
+            if ok:
+                lines.insert(0, "<b>Windows are within %g%% on every %s</b>" % (lim, "unit" if UNIT_MODE[0] else "storey"))
             else:
-                lines.append("&bull; Frames alone cannot do it (even 200 mm frames are not enough).")
-            lines.append("<b>Rooms over:</b> " + "; ".join("%s has %.2f m\u00b2, allowed %.2f (reduce %.2f)" % (rm.name[:20], g, al, d) for d, rm, g, al in over[:4]))
-            html, ok = "<br>".join(lines), False
+                lines.insert(0, "<b>Over %g%%: the glass and frames must meet table 4</b>" % lim)
+                lines.append("Choose the frame and glass under Energy (XA), or make the windows smaller. Frames count as part of the window, so wider frames do not help.")
+            html = "<br>".join(lines)
         col = {True: "background:#e7f5ec;color:#14532d;border:2px solid #1f7a3d;", False: "background:#fdecee;color:#7f1020;border:2px solid #b3202f;",
                None: "background:#eee;color:#333;border:2px solid #999;"}[ok]
         for l_ in getattr(self, "_glz_labels", []):
@@ -11941,7 +11953,7 @@ class MainWindow(QMainWindow):
                 f"{res['vent_pct']:.1f}% (min {res['vent_req']:.2f} m2)",
                 ("PASS (mechanical)" if res.get("mech_used") else "PASS") if res["vent_ok"] else "FAIL",
                 f"{res['glaze_pct']:.1f}% (max {GLAZE_LIMIT[0]:g}% = {res['glaze_max']:.2f} m2)",
-                "WITHIN LIMIT" if res["glaze_ok"] else "RATIONAL DESIGN", "; ".join(notes)]
+                "WITHIN" if res["glaze_ok"] else "OVER (GUIDE)", "; ".join(notes)]
             for c, v in enumerate(cells):
                 item = QTableWidgetItem(v)
                 if c == 5:
@@ -11949,12 +11961,12 @@ class MainWindow(QMainWindow):
                 if c == 8:
                     item.setData(Qt.ItemDataRole.UserRole, "pass" if res["vent_ok"] else "fail")
                 if c == 10:
-                    item.setData(Qt.ItemDataRole.UserRole, "pass" if res["glaze_ok"] else "fail")
+                    item.setData(Qt.ItemDataRole.UserRole, "pass" if res["glaze_ok"] else None)
                 t.setItem(r, c, item)
             if not res["glaze_ok"]:
                 notes_item = t.item(r, 11)
-                notes_item.setText(f"Glazing is over {GLAZE_LIMIT[0]:g}% of the floor area - a rational "
-                                   "design is needed. " + notes_item.text())
+                notes_item.setText(f"Windows are over {GLAZE_LIMIT[0]:g}% of this room (a guide: Energy XA "
+                                   "checks the whole storey). " + notes_item.text())
             if res["light_ok"] and res["vent_ok"]:
                 passed += 1
         for rm, why in skipped:      # listed for information only, never counted
@@ -12023,7 +12035,7 @@ class MainWindow(QMainWindow):
             for c, (item, perm, act, ok, kind) in enumerate(g["rows"], start=2):
                 it = QTableWidgetItem(f"{act:.2f}  of  {'max' if kind == 'max' else 'min'} {perm:.2f}")
                 it.setData(Qt.ItemDataRole.UserRole, "pass" if ok else "fail")
-                it.setToolTip(item + (" - " + ("within the limit" if ok else "over the limit: rational design needed")
+                it.setToolTip(item + (" - " + ("within" if ok else "over 20%: see Energy (XA), which checks each storey")
                                       if kind == "max" else " - " + ("passes" if ok else "fails")))
                 t.setItem(r, c, it)
 
@@ -17368,7 +17380,9 @@ class MainWindow(QMainWindow):
         heading("6. Windows and glazed doors (fenestration)",
                 "XA lets you skip the calculation when glazing is within the limit of the net floor area "
                 "of each storey (20% in the 2021 and 2026 editions, 15% in 2011) and orientation and shading comply. "
-                "Above the limit, the SANS 204 calculation is needed. In per-unit mode each unit is checked separately.")
+                "Above the limit, the average U-value and solar gain (SHGC) of the windows must meet table 4, for glass and frame together. The SANS 204 calculation "
+                "belongs to the 2011 edition and is only shown for information (it decides again if you set the limit to 15%). The nett floor area includes passages, "
+                "stairs and storerooms, not garages or stoeps. In per-unit mode each unit is checked separately.")
         row = QHBoxLayout()
         row.addWidget(QLabel("Glazing limit % of net floor area:"))
         self.xa_limit = QDoubleSpinBox()
@@ -17376,7 +17390,7 @@ class MainWindow(QMainWindow):
         self.xa_limit.setDecimals(1)
         self.xa_limit.setValue(20.0)
         row.addWidget(self.xa_limit)
-        row.addWidget(QLabel("Zone for the SANS 204:2011 calculation:"))
+        row.addWidget(QLabel("Zone for the SANS 204:2011 figures (information):"))
         self.xa_zone11 = QComboBox()
         self.xa_zone11.addItems(["1", "2", "3", "4", "5", "6"])
         self.xa_zone11.setToolTip("The 2011 edition has 6 climatic zones. Used only for the "
@@ -17390,8 +17404,8 @@ class MainWindow(QMainWindow):
         v.addLayout(row)
         self.xa_fen_table = QTableWidget(0, 7)
         self.xa_fen_table.setHorizontalHeaderLabels(
-            ["Floor", "Net floor area m2", "Fenestration m2", "% of floor", "Screening",
-             "Conductance (actual / max)", "Solar heat gain (actual / max)"])
+            ["Floor", "Nett floor area m2", "Fenestration m2", "% of floor", "Result",
+             "SANS 204:2011 conductance (information)", "SANS 204:2011 solar gain (information)"])
         self.xa_fen_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.xa_fen_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.xa_fen_table.setMinimumHeight(120)
@@ -18391,9 +18405,6 @@ class MainWindow(QMainWindow):
                 "Run the XA check to see which windows are the problem.")
             return
         note = ""
-        if any(f.get("within") for f in (getattr(self, "xa_fen_results", None) or [])):
-            note = ("<p style='color:#c8a24a'>A group inside the screening limit (20%) does not need the SANS 204 calculation. Its red figures "
-                    "above are shown so you can see where the margin is, not because the deemed-to-satisfy route fails.</p>")
         lab.setText(note + "".join(parts))
 
     def _screening_statement(self):
@@ -18402,24 +18413,25 @@ class MainWindow(QMainWindow):
         if not fens:
             return ""
         lim = fens[0]["limit"]
-        unit = "unit" if UNIT_MODE[0] else "storey"
+        old = lim <= 15.0 + 1e-9                                   # the 2011 edition
         inside = [f for f in fens if f["within"]]
-        outside = [f for f in fens if not f["within"]]
-        info = [f["floor"] for f in inside if (not f["calc"]["ok"])]
+        good = [f for f in fens if not f["within"] and f["ok"]]
+        bad = [f for f in fens if not f["ok"]]
+        nm = lambda fs: ", ".join("%s (%.1f%%)" % (f["floor"], f["pct"]) for f in fs)
+        how = "the SANS 204:2011 calculation of conductance and solar heat gain" if old else "the maximum U-value and solar heat gain coefficient of SANS 10400-XA table 4 (5.3.4 and 5.3.5)"
         out = []
         if inside:
-            names = ", ".join("%s (%.1f%%)" % (f["floor"], f["pct"]) for f in inside)
-            out.append("<b>Deemed to satisfy (glazing screening):</b> the glazing of %s %s within the %g%% limit of the net floor area. "
-                       "Under SANS 10400-XA the fenestration requirement is therefore deemed to be satisfied and the SANS 204 calculation of "
-                       "aggregate conductance and solar heat gain is not required, provided the orientation and shading requirements below are met."
-                       % (names, ("is" if len(inside) == 1 else "are each"), lim))
-        if info:
-            out.append("The SANS 204 conductance and solar heat gain figures are still shown in the table for information. Where one is marked in red "
-                       "(%s) the aggregate is above its SANS 204 figure for that %s, but this does not affect compliance, because %s is within the "
-                       "%g%% glazing limit and the calculation is not required." % (", ".join(info), unit, "that " + unit, lim))
-        if outside:
-            out.append("<b>Calculation required:</b> %s %s above the %g%% limit, so the SANS 204 aggregate conductance and solar heat gain calculation "
-                       "applies and must be met." % (", ".join("%s (%.1f%%)" % (f["floor"], f["pct"]) for f in outside), "is" if len(outside) == 1 else "are", lim))
+            out.append("<b>Within the limit:</b> the fenestration of %s is not more than %g%% of the nett floor area, so any window is acceptable%s." % (
+                nm(inside), lim, "" if old else " (SANS 10400-XA table 4)"))
+        if good:
+            out.append("<b>Above the limit, complies:</b> %s. The windows meet %s." % (nm(good), how))
+        if bad:
+            out.append("<b>Does not comply yet:</b> %s. The windows must meet %s.%s" % (
+                nm(bad), how, " Choose the window frames first: the U-value must be for glass and frame together (5.3.1)." if any(f["no_frame"] for f in bad) and not old else ""))
+        out.append("Nett floor area is the floor area of the rooms inside the building envelope, with passages, stairs and storerooms and without garages and outdoor spaces. "
+                   "The area of internal walls is left out, which is on the safe side.")
+        if not old:
+            out.append("The SANS 204:2011 figures are shown for information only; the current SANS 10400-XA does not use them.")
         return out
 
     def _show_problems_on_plan(self):
@@ -18558,7 +18570,7 @@ class MainWindow(QMainWindow):
         rows = self.lt_rows()
         inn = sum(r["kwh"] for r in rows)
         ext = self.lt_ext_kwh()
-        nfa = sum(r.area_m2 for r in self.xa_rooms() if not excluded_reason(r.name))
+        nfa = sum(r.area_m2 for r in self.xa_rooms() if not EXTERNAL_RE.search(r.name or ""))
         load_w = sum(r["n"] * r["w"] for r in rows) + sum(e["n"] * e["w"] for e in self._lt_ext)
         led = self.lt_lamp.currentIndex() in (0, 1)
         return {"nfa": nfa, "allow_w": self._lt_lpd() * nfa, "load_w": load_w, "led": led, "kwh_m2": self.lt_kwh_m2.value(),
@@ -18828,7 +18840,7 @@ class MainWindow(QMainWindow):
             g = unit_label(r.unit) or "No unit"
             c_ = self._lt_calc(r)
             a_ = grp.setdefault(g, [0.0, 0.0])
-            if not excluded_reason(r.name):
+            if not EXTERNAL_RE.search(r.name or "") and (r.unit or not excluded_reason(r.name)):
                 a_[0] += r.area_m2
             a_[1] += c_["n"] * c_["w"]
         grp = {g_: v_ for g_, v_ in grp.items() if v_[0] > 0}          # common areas with no floor area (passages, stoeps) are not a unit
@@ -19310,7 +19322,7 @@ class MainWindow(QMainWindow):
         entries, subs = [], []
         for n in names_:
             rooms_u = units[n]
-            nfa = sum(r.area_m2 for r in rooms_u if not excluded_reason(r.name))
+            nfa = sum(r.area_m2 for r in rooms_u if not EXTERNAL_RE.search(r.name or ""))      # the 80 m2 of category 1 is the whole floor area, passages too
             cat1 = {1: True, 2: False}.get(int(d.get("cat", 0)), 0 < nfa <= 80.0)
             pp = ANNEX_B["store_cat1"] if cat1 else ANNEX_B["store_l"]
             lit = ANNEX_B["hotw_cat1"] if cat1 else ANNEX_B["hotw_l"]
@@ -19373,7 +19385,7 @@ class MainWindow(QMainWindow):
             ppl = ppls[key]
             col_ = (sh_total * ppl / sol_p if sol_p else 0.0) if shared else d.get("col", 0.0)
             pre_ = d.get("pre", 0.0) if _hw_is_solar(str(d.get("sys", ""))) else 0.0
-            nfa_ = sum(r_.area_m2 for r_ in rooms if not excluded_reason(r_.name))
+            nfa_ = sum(r_.area_m2 for r_ in rooms if not EXTERNAL_RE.search(r_.name or ""))
             cat1 = {1: True, 2: False}.get(int(d.get("cat", 0)), 0 < nfa_ <= 80.0)
             units = self._hw_units(rooms) if whole else []
             if len(units) >= 2:
@@ -20192,7 +20204,7 @@ class MainWindow(QMainWindow):
     def _run_xa_inner(self):
         self._xa_refresh()
         zone11 = self.xa_zone11.currentText()
-        rooms = [rm for rm in self.xa_rooms() if not excluded_reason(rm.name)]
+        rooms = [rm for rm in self.xa_rooms() if xa_counts(rm)]
         sched = self.xa_schedule()
         # glass table follows the schedule tags
         gt = self.xa_glass_table
@@ -20369,19 +20381,24 @@ class MainWindow(QMainWindow):
                                         "within": within, "calc": calc})
             r = ft.rowCount()
             ft.insertRow(r)
-            vals = [fl, f"{nfa:.2f}", f"{fen:.2f}", f"{pct:.1f}%",
-                    f"WITHIN {limit:g}%" if within else "CALCULATION NEEDED",
+            vals = [fl, f"{nfa:.2f}", f"{fen:.2f}", f"{pct:.1f}%", "",
                     f"{calc['agg_u']:.2f} / {calc['max_u']:.2f}", f"{calc['agg_s']:.2f} / {calc['max_s']:.2f}"]
             for c, val in enumerate(vals):
                 it = QTableWidgetItem(val)
-                if c == 4:
-                    it.setData(Qt.ItemDataRole.UserRole, "pass" if within else "fail")
-                if c == 5:
-                    it.setData(Qt.ItemDataRole.UserRole, "pass" if calc["agg_u"] <= calc["max_u"] + 1e-9 else "fail")
-                if c == 6:
-                    it.setData(Qt.ItemDataRole.UserRole, "pass" if calc["agg_s"] <= calc["max_s"] + 1e-9 else "fail")
                 ft.setItem(r, c, it)
         rows_o, by_sector, notes_o = xa_orientation_check(orient_groups, north, lat)
+        for i_, fr in enumerate(self.xa_fen_results):
+            nof_ = sorted({w_["tag"] for w_ in orient_groups[fr["floor"]]["wins"] if XA_FRAMES.get(self.xa_glass.get(w_["tag"], {}).get("frame", "")) is None
+                           and self.xa_glass.get(w_["tag"], {}).get("frame") != "Custom frame U-value" and self.xa_glass.get(w_["tag"], {}).get("type") != "Custom"})
+            t4_ = all(rw_["ok"] for rw_ in rows_o if rw_["floor"] == fr["floor"])
+            fr["ok"], fr["verdict"] = fen_verdict(limit, fr["within"], fr["calc"]["ok"], t4_, bool(nof_))
+            fr["t4_ok"], fr["no_frame"] = t4_, nof_
+            it = QTableWidgetItem(fr["verdict"])
+            it.setData(Qt.ItemDataRole.UserRole, "pass" if fr["ok"] else "fail")
+            ft.setItem(i_, 4, it)
+            if nof_ and not fr["within"] and limit > 15:
+                notes_o.append("%s: choose the frame of %s. Above 20 %% the U-value must be for glass and frame together; the U-value of the glass alone may not be used (5.3.1)."
+                               % (fr["floor"], ", ".join(nof_)))
         try:
             if xa_sccp(self.xa_town.currentText()):
                 bad_ = sorted(t_ for t_, g_ in self.xa_glass.items() if "single low" in str(g_.get("type", "")).lower())
@@ -20406,7 +20423,7 @@ class MainWindow(QMainWindow):
             for fr in self.xa_fen_results:
                 g_ = orient_groups.get(fr["floor"]) or {"wins": []}
                 self.xa_advice.append(fen_advisor.advise(
-                    fr["floor"], fr["nfa"], fr["limit"], g_["wins"], fr["calc"], XA_GLASS,
+                    fr["floor"], fr["nfa"], fr["limit"], g_["wins"], fr["calc"] if limit <= 15 else {**XA_NO_CALC, "ok": fr["ok"]}, XA_GLASS,
                     [r_ for r_ in rows_o if r_["floor"] == fr["floor"]], zone11, fr["fen"]))
         except Exception:
             self.xa_advice = []
@@ -20414,7 +20431,7 @@ class MainWindow(QMainWindow):
             import fen_headroom
             self.xa_head = fen_headroom.analyse_global(self.xa_head_entries,
                                                        {fr["floor"]: fr["calc"] for fr in self.xa_fen_results if fr["floor"] in self.xa_head_entries})
-            self.xa_head["within"] = {fr["floor"]: fr["within"] for fr in self.xa_fen_results}
+            self.xa_head["within"] = {fr["floor"]: fr["ok"] for fr in self.xa_fen_results}
         except Exception:
             self.xa_head = None
         self._fill_size_tab()
@@ -21258,14 +21275,14 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
             c = f["calc"]
             frows.append([cell(f["floor"], bold=True), cell(f"{f['nfa']:.2f}", "right"),
                           cell(f"{f['fen']:.2f}", "right"), cell(f"{f['pct']:.1f}%", "right"),
-                          cell(f"WITHIN {f['limit']:g}%" if f["within"] else "CALCULATION NEEDED", "center",
-                               "#1B7F3B" if f["within"] else RED, True, bg="#E7F5EB" if f["within"] else "#FCE8EB"),
-                          cell(f"{c['agg_u']:.2f} / {c['max_u']:.2f}", "right", None if c["agg_u"] <= c["max_u"] else RED),
-                          cell(f"{c['agg_s']:.2f} / {c['max_s']:.2f}", "right", None if c["agg_s"] <= c["max_s"] else RED)])
+                          cell(f["verdict"], "center",
+                               "#1B7F3B" if f["ok"] else RED, True, bg="#E7F5EB" if f["ok"] else "#FCE8EB"),
+                          cell(f"{c['agg_u']:.2f} / {c['max_u']:.2f}", "right", "#777777"),
+                          cell(f"{c['agg_s']:.2f} / {c['max_s']:.2f}", "right", "#777777")])
         body.sec = 'Fenestration'
         body.append(f'<p style="font-size:12pt; font-weight:bold; color:{RED}; margin-left:10px; margin-top:12px;">Fenestration (windows and glazed doors) per storey</p>')
-        body.append(table(["Floor", "Net floor area m2", "Fenestration m2", "% of floor", "Screening",
-                           "Conductance actual / max", "Solar gain actual / max"], frows, [16, 13, 13, 9, 17, 16, 16])
+        body.append(table(["Floor", "Nett floor area m2", "Fenestration m2", "% of floor", "Result",
+                           "SANS 204:2011 conductance (information)", "SANS 204:2011 solar gain (information)"], frows, [16, 13, 13, 9, 17, 16, 16])
                     if frows else "<p style='font-size:9pt;'>Run the check first.</p>")
         for t_ in (self._screening_statement() or []):
             body.append(f'<p style="font-size:8.5pt; color:#222222; margin-left:10px; margin-top:6px;">{t_}</p>')
@@ -21518,7 +21535,7 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
         except Exception:
             rooms = []
         inside = [rm for rm in rooms if not EXTERNAL_RE.search(rm.name or "")]
-        hab = [rm for rm in inside if not excluded_reason(rm.name)]
+        hab = [rm for rm in inside if xa_counts(rm)]
         self.xa_nett.setText(f"{sum(rm.area_m2 for rm in hab):.2f} m2" if hab else "-")
         code = self.xa_occ.currentText().split(" - ")[0].strip()
         zone = self.xa_zone.currentText()
@@ -21643,19 +21660,13 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
             n_ok = sum(1 for r in results if r["light_ok"] and r["vent_ok"])
             rows.append(("SANS 10400-O", "Natural light and ventilation, rooms that pass both",
                          f"{n_ok} of {len(results)} rooms", n_ok == len(results)))
-            try:
-                tot = house_totals(results)
-                gl_ok = all(r_[3] for g in tot for r_ in g["rows"] if r_[4] == "max")
-                rows.append(("SANS 10400-O", "Glazing limit (max % of floor area)", "within the limit" if gl_ok else "rational design needed", gl_ok))
-            except Exception:
-                pass
         checks = [xa_check_element(el, zone) for el in self.xa_elements]
         if checks:
             ok = sum(1 for c in checks if c["ok"])
             rows.append(("SANS 10400-XA", f"Roof, wall and floor R-values (energy zone {zone})", f"{ok} of {len(checks)} comply", ok == len(checks)))
         fens = getattr(self, "xa_fen_results", []) or []
         if fens:
-            ok = sum(1 for f in fens if f["within"] or f["calc"]["ok"])
+            ok = sum(1 for f in fens if f["ok"])
             rows.append(("SANS 10400-XA", "Fenestration per storey", f"{ok} of {len(fens)} storeys", ok == len(fens)))
         orows = (getattr(self, "xa_orient", None) or {}).get("rows", [])
         if orows:
@@ -22054,16 +22065,16 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
             c = f["calc"]
             frows.append([cell(f["floor"], bold=True), cell(f"{f['nfa']:.2f}", "right"),
                           cell(f"{f['fen']:.2f}", "right"), cell(f"{f['pct']:.1f}%", "right"),
-                          cell(f"within {f['limit']:g}%" if f["within"] else "calculation needed", "center",
-                               OKC if f["within"] else BADC, True),
-                          cell(f"{c['agg_u']:.2f} / {c['max_u']:.2f}", "right", None if c["agg_u"] <= c["max_u"] + 1e-9 else BADC),
-                          cell(f"{c['agg_s']:.2f} / {c['max_s']:.2f}", "right", None if c["agg_s"] <= c["max_s"] + 1e-9 else BADC)])
+                          cell(f["verdict"].lower(), "center", OKC if f["ok"] else BADC, True),
+                          cell(f"{c['agg_u']:.2f} / {c['max_u']:.2f}", "right", "#777777"),
+                          cell(f"{c['agg_s']:.2f} / {c['max_s']:.2f}", "right", "#777777")])
         s4 = [h1("4. FENESTRATION"),
-              para(f"Windows and glazed doors {'per unit' if UNIT_MODE[0] else 'per storey'} against {limit:g}% of the net floor area. Where the limit is "
-                   "exceeded the SANS 204:2011 aggregate conductance and solar heat gain are checked against "
-                   "the net floor area multiplied by the zone constants (CU, CSHGC)."),
-              table(["Unit" if UNIT_MODE[0] else "Storey", "Net floor area m2", "Fenestration m2", "% of floor", "Screening",
-                     "Conductance actual / max", "Solar gain actual / max"],
+              para(f"Windows and glazed doors {'per unit' if UNIT_MODE[0] else 'per storey'} against {limit:g}% of the nett floor area. "
+                   + ("Where the limit is exceeded the SANS 204:2011 aggregate conductance and solar heat gain are checked against "
+                      "the nett floor area multiplied by the zone constants (CU, CSHGC)." if limit <= 15 else
+                      "Where the limit is exceeded the area-weighted U-value and solar heat gain coefficient (SHGC) must meet SANS 10400-XA table 4.")),
+              table(["Unit" if UNIT_MODE[0] else "Storey", "Nett floor area m2", "Fenestration m2", "% of floor", "Result",
+                     "SANS 204:2011 conductance (information)", "SANS 204:2011 solar gain (information)"],
                     frows or [[cell("Run the check - no rooms entered.")] + [cell("")] * 6],
                     [15, 13, 13, 9, 17, 17, 16], hbg=ACTBG)]
         cu, cs = XA_FEN_2011.get(zone11, (1.4, 0.11))
@@ -22147,8 +22158,8 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
                 env_ok_u = all(c["ok"] for _e, c in els) if els else False
                 urows.append([cell(g, bold=True), cell(f"{nfa:.2f}", "right"),
                               cell(f"{f['pct']:.1f}%" if f else "-", "right"),
-                              cell(("within limit" if f["within"] else ("calc OK" if f["calc"]["ok"] else "FAIL")) if f else "-",
-                                   "center", OKC if f and (f["within"] or f["calc"]["ok"]) else BADC, True),
+                              cell(f["verdict"].lower() if f else "-",
+                                   "center", OKC if f and f["ok"] else BADC, True),
                               cell("OK" if light_ok else "FAIL", "center", OKC if light_ok else BADC, True),
                               cell("OK" if vent_ok else "FAIL", "center", OKC if vent_ok else BADC, True),
                               cell(f"{sum(1 for _e, c in els if c['ok'])} of {len(els)}", "center",
@@ -22241,24 +22252,24 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
         else:
             s6.append(para("No elements entered."))
         env_ok = all(c["ok"] for c in checks) if checks else False
-        fen_ok = all(f["within"] or f["calc"]["ok"] for f in fens) if fens else False
+        fen_ok = all(f["ok"] for f in fens) if fens else False
         orows = (getattr(self, "xa_orient", None) or {}).get("rows", [])
         orient_ok = all(r_["ok"] for r_ in orows)
         fen_ok = fen_ok and orient_ok
         lv = [g for g in house_totals(results)] if results else []
-        lv_ok = all(r[3] for g in lv for r in g["rows"]) if lv else False
+        lv_ok = all(r["light_ok"] and r["vent_ok"] for r in results) if lv else False
         if route_c:
             overall = overall_energy
         else:
             overall = env_ok and fen_ok
         sumtxt = []
         sumtxt.append(f"Envelope elements: {sum(c['ok'] for c in checks)} of {len(checks)} comply.")
-        sumtxt.append(f"Fenestration: {sum(1 for f in fens if f['within'] or f['calc']['ok'])} of {len(fens)} "
-                      "storeys satisfy the limit or the calculation.")
+        sumtxt.append(f"Fenestration: {sum(1 for f in fens if f['ok'])} of {len(fens)} "
+                      "storeys comply.")
         if orows:
             sumtxt.append(f"Orientation and glazing performance (table 4): {sum(1 for r_ in orows if r_['ok'])} of "
                           f"{len(orows)} storey / facing groups comply.")
-        sumtxt.append("Natural light, ventilation and glazing limit (SANS 10400-O): "
+        sumtxt.append("Natural light and ventilation (SANS 10400-O): "
                       + ("all within limits." if lv_ok else "one or more items need attention."))
         if overall is None:
             verdict_txt = "Energy simulation results are required to conclude on the rational design route."
@@ -22680,12 +22691,12 @@ Glazing limit: glazing may not exceed {GLAZE_LIMIT[0]:g}% of the net floor area,
             row = [cell(g["scope"], bold=True), cell(f"{g['area']:.2f}", "right")]
             for item, perm, act, ok, kind in g["rows"]:
                 row.append(cell(f"{act:.2f} of {'max' if kind == 'max' else 'min'} {perm:.2f}  "
-                                + (("OK" if ok else "RATIONAL DESIGN") if kind == "max"
+                                + (("OK" if ok else "SEE ENERGY XA") if kind == "max"
                                    else ("PASS" if ok else "FAIL")),
                                 "center", "#1B7F3B" if ok else RED, True, bg="#E7F5EB" if ok else "#FCE8EB"))
             hrows.append(row)
         body.append(f'<p style="font-size:12pt; font-weight:bold; color:{RED}; margin-left:10px;">Building totals - actual vs permissible (m2)</p>')
-        body.append(table(["Block / unit" if UNIT_MODE[0] else "Whole building / floor", "Net floor area", f"Glazing (max {GLAZE_LIMIT[0]:g}%)",
+        body.append(table(["Block / unit" if UNIT_MODE[0] else "Whole building / floor", "Net floor area", f"Windows (guide {GLAZE_LIMIT[0]:g}%)",
                            "Natural light (min)", "Ventilation (min)"], hrows))
         for fl in dict.fromkeys(r["group"] for r in self.results):
             rs = [r for r in self.results if r["group"] == fl]
@@ -22832,7 +22843,7 @@ Glazing limit: glazing may not exceed {GLAZE_LIMIT[0]:g}% of the net floor area,
                             f"{r['vent_req']:.2f}",
                             "PASS" if r["vent_ok"] else "FAIL",
                             f"{r['glaze_pct']:.1f}", f"{r['glaze_max']:.2f}",
-                            "WITHIN LIMIT" if r["glaze_ok"] else "RATIONAL DESIGN"])
+                            "WITHIN" if r["glaze_ok"] else "OVER (GUIDE)"])
 
 
 # --------------------------------------------------------------------------

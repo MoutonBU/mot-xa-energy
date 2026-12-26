@@ -119,14 +119,13 @@ def advise(group, nfa, limit_pct, wins, calc, glass, orient_rows=None, zone="", 
             "fixes": fixes})
     # 3. more glass than the screening limit allows (only matters when the calculation above is not met)
     over = pct > limit_pct + 1e-9
-    if over:
+    if over and not calc["ok"]:
         allowed = nfa * limit_pct / 100.0
         ranked = _top(wins, lambda w: w["area"])
         out["issues"].append({
             "kind": "screen", "title": "Glazing is %.1f%% of the floor, the screening limit is %g%% (%.2f m2 too much)" % (pct, limit_pct, fen - allowed),
             "windows": [{**w, "contrib": w["area"], "share": w["area"] / fen * 100} for w in ranked[:5]],
-            "fixes": ["Keep glazing to %.2f m2 (or run the SANS 204 calculation, which this group %s)." % (
-                allowed, "passes" if calc["ok"] else "does not pass yet")]})
+            "fixes": ["Keep the windows, frames included, to %.2f m2, or choose glass and frames that meet table 4." % allowed]})
         if not calc["ok"]:
             mark(ranked[:3], "area")
     # 4. Table 4 facade groups
