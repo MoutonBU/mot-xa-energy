@@ -23676,6 +23676,7 @@ def acc_remember(email):
 
 
 def acc_forget():
+    SB_LIVE.update(access="", refresh="", exp=0.0, email="")
     SETTINGS["sb_refresh"] = ""
     d = _acc_load()
     d.pop("remember", None)
@@ -23776,8 +23777,31 @@ def sb_redeem(token, key):
     return d.get("state", "none") if isinstance(d, dict) else "none"
 
 
+SB_LIVE = {"access": "", "refresh": "", "exp": 0.0, "email": ""}      # the suite's own sign-in while it runs (the Projects tab uses it too)
+_SB_LOCK = __import__("threading").Lock()
+
+
+def sb_access(force=False):
+    """A valid access token of the suite's own sign-in; it is renewed when it is about to run out. Safe from any thread."""
+    import time as _t_
+    with _SB_LOCK:
+        if SB_LIVE["access"] and not force and _t_.time() < SB_LIVE["exp"] - 60:
+            return SB_LIVE["access"]
+        rt = SB_LIVE["refresh"] or SETTINGS.get("sb_refresh", "")
+        if not rt:
+            raise SbError("Sign in to the suite with your online account to see the projects.", False, 401)
+        u = sb_refresh(rt)
+        if SETTINGS.get("sb_refresh", ""):          # only kept on this PC when the person chose to stay signed in
+            SETTINGS["sb_refresh"] = u["refresh"]
+            save_settings()
+        return SB_LIVE["access"]
+
+
 def _sb_pack(d):
     u = d.get("user") or {}
+    if d.get("access_token"):
+        import time as _t_
+        SB_LIVE.update(access=d["access_token"], refresh=d.get("refresh_token", ""), exp=_t_.time() + int(d.get("expires_in") or 3600), email=str(u.get("email") or "").lower())
     return {"name": (u.get("user_metadata") or {}).get("name") or (u.get("email") or ""), "email": u.get("email", ""),
             "status": "?", "refresh": d.get("refresh_token", ""), "token": d.get("access_token", "")}
 

@@ -1,10 +1,11 @@
 # MCP Practice Suite - Release notes
 
-Current version: 1.86.596
+Current version: 1.86.597
 (`MCP_XA_Energy_Setup_x.y.z.exe`) and in Windows' list of installed programs.
 
 ## What is new since the first version (1.0.0)
 
+- **Projects: no more separate sign-in, and an admin panel (1.86.597).** The Projects tab now opens with the suite account you are already signed in with: no second password and no confirm emails. Under *Projects > Users* the admin adds people by email, makes someone admin or member, and removes them; a removed person loses the board within about half a minute. Somebody who is added before they have a suite account shows as "No suite account yet"; once they have made one, the admin presses Allow. The projects moved to the suite's own account service. Everybody needs this version: older versions still open the old board, and changes made there after today are not all carried over.
 - **Web Tour: no more second suite window (1.86.594).** Reading an IFC or building a tour no longer opens another copy of the suite. The Areas tab now counts every garage.
 - **Web Tour: reads real ArchiCAD IFC files (1.86.593).** Tried on the Erf 2 Buffelbaai and Fernwood Stand 66 files. The floors are found from the rooms and the size of each storey (a lower ground floor or landing is joined to its neighbour; Roof, Site and datum storeys are ignored), and a basement and a second floor now get their own tab and their own layer in the exploded view. A model without a roof or rooms no longer breaks the page. The browser preview now serves the film so it can be skipped through, and uses the right file types on Windows.\n- **Web Tour: ground and first floor split correctly (1.86.592).** The two floors are now the storeys that hold rooms, and every wall, floor and window is put on a floor by its height, so storeys such as Foundation, Roof or Site no longer count as a floor.
 - **Web Tour no longer freezes the program (1.86.591).** Reading the IFC and building the tour now run in a separate process, like the floor plan reader, so the suite stays responsive while it works.

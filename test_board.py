@@ -53,6 +53,22 @@ class H(BaseHTTPRequestHandler):
         em = self._who()
         if not em:
             return self._send(401, {"message": "no"})
+        if u.path.startswith("/rest/v1/rpc/"):
+            fn = u.path.rsplit("/", 1)[1]
+            m = [x for x in DB["members"] if x["email"] == em]
+            if fn == "board_state":
+                return self._send(200, {"state": "member", "role": m[0]["role"], "email": em} if m else {"state": "none"})
+            if not m or m[0]["role"] != "admin":
+                return self._send(400, {"message": "Only the board admin can do that."})
+            if fn == "board_people":
+                return self._send(200, [dict(x, state="active") for x in DB["members"]])
+            if fn == "board_add":
+                old = [x for x in DB["members"] if x["email"] == b["p_email"]]
+                if old:
+                    old[0]["role"] = b["p_role"]
+                    return self._send(200, "updated")
+                DB["members"].append({"email": b["p_email"], "name": b["p_name"], "role": b["p_role"], "added_at": now()})
+                return self._send(200, "active")
         if u.path == "/rest/v1/board_projects" and isinstance(b, list):
             out = []
             for x in b:
@@ -90,7 +106,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(401, {"message": "no"})
         if u.path.endswith("board_members"):
             return self._send(200, DB["members"])
-        rows = DB["projects"]
+        rows = DB["projects"] if any(m["email"] == self._who() for m in DB["members"]) else []
         if "updated_at" in q:
             rows = [r for r in rows if r["updated_at"] >= q["updated_at"][0][4:]]
         self._send(200, rows)
@@ -98,8 +114,9 @@ class H(BaseHTTPRequestHandler):
     def do_DELETE(self):
         q = parse_qs(urlparse(self.path).query)
         em = q["email"][0][3:]
+        gone = [m for m in DB["members"] if m["email"] == em]
         DB["members"] = [m for m in DB["members"] if m["email"] != em]
-        self._send(204, None)
+        self._send(200, gone)
 
 
 srv = HTTPServer(("127.0.0.1", 0), H)
@@ -133,26 +150,27 @@ class Host(QWidget):
     def toast(self, text, *a): self.msgs.append(text)
 
 
-# the connection itself
-GA, GB = {"board_url": URL}, {"board_url": URL}
-A, Bo = B.BoardAPI(GA), B.BoardAPI(GB)
-try:
-    A.sign_in("a@x.com", "wrong")
-    raise SystemExit("a wrong password must fail")
-except B.BoardError as e:
-    assert "do not match" in str(e)
-A.sign_in("a@x.com", "pw-a-1")
-assert A.me() == "a@x.com" and A.signed_in()
-assert B.BoardAPI(GB).sign_up("c@x.com", "secret1") is False           # needs the confirmation email
+# the suite's own sign-in, one pretend program per person
+class Suite:
+    def __init__(self, em):
+        self.SB_LIVE = {"email": em, "refresh": "ref-" + em, "access": "tok-" + em}
+    def sb_conf(self): return URL, "key"
+    def sb_access(self, force=False): return self.SB_LIVE["access"]
+    def save_settings(self): pass
+
+
+GA, GB = {}, {}
+MA, MB = Suite("a@x.com"), Suite("b@x.com")
+old = B.BoardAPI({"board_url": URL})                                    # the old board's sign-in still works (used once, to bring its projects across)
+old.sign_in("a@x.com", "pw-a-1")
+assert old.me() == "a@x.com" and old.signed_in()
 print("ok1")
 
-# two people, two pages
+# two people, two pages: no sign-in on the page itself
 ha, hb = Host(), Host()
-pa = B.BoardPage(ha, GA, lambda: False, lambda: sys.modules[__name__])
-pb = B.BoardPage(hb, GB, lambda: False, lambda: sys.modules[__name__])
-save = lambda: None
-sys.modules[__name__].save_settings = save
-Bo.sign_in("b@x.com", "pw-b-1")
+pa = B.BoardPage(ha, GA, lambda: False, lambda: MA)
+pb = B.BoardPage(hb, GB, lambda: False, lambda: MB)
+sys.modules[__name__].save_settings = lambda: None
 pa.timer.setInterval(100)
 pb.timer.setInterval(100)
 pa.show(); pb.show()
@@ -191,8 +209,16 @@ pa.run(lambda: pa.api.add_member("d@x.com", "Dee", "member"), lambda r, e: done.
 assert wait(lambda: done, 4) and done[0] is None and any(m["email"] == "d@x.com" for m in DB["members"])
 pa.run(lambda: pa.api.remove_member("d@x.com"), lambda r, e: done.append(e))
 assert wait(lambda: len(done) == 2, 4) and not any(m["email"] == "d@x.com" for m in DB["members"])
-# signing out
-pb._sign_out(); assert pb.stack.currentIndex() == 0 and not GB.get("board_session")
+# the panel lists everybody, and somebody who is removed loses the board at once
+dlg = B.TeamDialog(pa)
+assert wait(lambda: dlg.lst.topLevelItemCount() == 2, 4)
+dlg.lst.setCurrentItem(dlg.lst.topLevelItem(0)); assert not dlg.b_rm.isEnabled()          # not yourself
+dlg.lst.setCurrentItem(dlg.lst.topLevelItem(1)); assert dlg.b_rm.isEnabled() and not dlg.b_allow.isEnabled()
+if os.environ.get("TEAM_SHOT"):
+    dlg.show(); app.processEvents(); dlg.grab().save(os.environ["TEAM_SHOT"])
+dlg.close()
+pa.run(lambda: pa.api.remove_member("b@x.com"), lambda r, e: done.append(e))
+assert wait(lambda: pb.stack.currentIndex() == 0 and not pb.rows, 8), "removed: nothing left on the screen"
 print("ok6")
 
 # to-dos inside a project, nested

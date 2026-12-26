@@ -10532,9 +10532,9 @@ class BoardAPI:
             if "not confirmed" in low:
                 msg = "Your email address is not confirmed yet. Open the email from Supabase (look in Spam too) and click its link, then press Sign in. If it never arrived, ask Mouton to confirm you."
             elif "rate limit" in low or code == 429:
-                msg = "Too many emails were sent just now. Wait a few minutes (do not press Create account again), then press Sign in."
+                msg = "Too many emails were sent just now. Wait a few minutes and try again."
             elif "invalid login" in low or "invalid_credentials" in low:
-                msg = "That email and password do not match. If this is your first time, press Create account."
+                msg = "That email and password do not match."
             err = BoardError(str(msg) or ("The board answered with an error (%d)" % code))
             err.code = code
             raise err
@@ -10559,24 +10559,6 @@ class BoardAPI:
     def sign_in(self, email, password):
         tok = self._http("POST", "/auth/v1/token", {"email": email.strip().lower(), "password": password}, {"grant_type": "password"})
         self._store(tok)
-
-    def sign_up(self, email, password):
-        """True when the person can sign in at once, False when an email has to be confirmed first."""
-        em = email.strip().lower()
-        try:                                                                   # already has an account (confirmed)? Then just sign in: no email is needed or sent
-            self.sign_in(em, password)
-            return True
-        except BoardError as e:
-            low = str(e).lower()
-            if "not confirmed" in low:
-                return False                                                   # created before; the confirm email was sent already: do NOT send another (that is what made them bounce)
-            if getattr(e, "code", 0) not in (400, 401, 422) and "invalid" not in low:
-                raise
-        res = self._http("POST", "/auth/v1/signup", {"email": em, "password": password}) or {}
-        if res.get("access_token"):
-            self._store(res)
-            return True
-        return False
 
     def sign_out(self):
         self.G.pop("board_session", None)
@@ -10644,6 +10626,88 @@ class BoardAPI:
 
     def remove_member(self, email):
         self._rest("DELETE", "board_members", params={"email": "eq." + email})
+
+
+class SuiteBoardAPI(BoardAPI):
+    """The board in the suite's own account service: whoever is signed in to the suite and is on the admin's list is in. No second sign-in."""
+
+    def __init__(self, G, get_M, save=None):
+        super().__init__(G, save)
+        self.get_M = get_M
+
+    @property
+    def url(self):
+        return (self.get_M().sb_conf() or ("", ""))[0]
+
+    @property
+    def key(self):
+        return (self.get_M().sb_conf() or ("", ""))[1]
+
+    def me(self):
+        return str(self.get_M().SB_LIVE.get("email") or "").lower()
+
+    def signed_in(self):
+        M = self.get_M()
+        return bool(M.sb_conf() and (M.SB_LIVE.get("refresh") or self.G.get("sb_refresh")))
+
+    def sign_out(self):
+        pass                                                                   # the suite's own sign-in is never dropped from here
+
+    def _bearer(self, force=False):
+        try:
+            return self.get_M().sb_access(force)
+        except Exception as e:
+            err = BoardError(str(e))
+            err.code = getattr(e, "status", 0)
+            raise err
+
+    def _rpc(self, name, body=None):
+        return self._rest("POST", "rpc/" + name, body or {})
+
+    def state(self):
+        return self._rpc("board_state") or {"state": "none"}
+
+    def people(self):
+        return self._rpc("board_people") or []
+
+    def add_member(self, email, name, role):
+        return self._rpc("board_add", {"p_email": email, "p_name": name, "p_role": role})
+
+    def allow(self, email):
+        return self._rpc("board_allow", {"p_email": email})
+
+    def remove_member(self, email):
+        r = self._rest("DELETE", "board_members", params={"email": "eq." + email}, extra={"Prefer": "return=representation"})
+        if not r:
+            raise BoardError("That person could not be removed.")
+
+    def bring_from_old(self):
+        """Admin only: live projects still on the old board (its own sign-in, before 1.86.597) and their cover pictures come across. Nothing on the old board changes."""
+        if not (self.G.get("board_session") or {}).get("refresh"):
+            return 0
+        old = BoardAPI(self.G, self._save)
+        src = [r for r in old._rest("GET", "board_projects", params={"select": "*", "deleted": "is.false"}) or []]
+        have = {r["id"]: r for r in self._rest("GET", "board_projects", params={"select": "id,cover,deleted"}) or []}
+        n = 0
+        todo = [r for r in src if r["id"] not in have]
+        while todo:                                                           # a project before its to-dos
+            ready = [r for r in todo if not r.get("parent_id") or r["parent_id"] in have]
+            if not ready:
+                break
+            for r in ready:
+                self.add({k: v for k, v in r.items() if v is not None and k not in ("updated_at", "updated_by")})
+                have[r["id"]] = r
+                n += 1
+            todo = [r for r in todo if r["id"] not in have]
+        copied = self.G.setdefault("board_covers_copied", [])
+        for r in src:
+            h = have.get(r["id"]) or {}
+            if r.get("cover") and not h.get("cover") and not h.get("deleted") and r["id"] not in copied:
+                self.change(r["id"], {"cover": r["cover"]})
+                copied.append(r["id"])
+                n += 1
+        self._save()
+        return n
 
 
 # ------------------------------------------------------------------------------------------------ the cards
@@ -11531,83 +11595,144 @@ class ProjectDialog(QDialog):
 
 
 class TeamDialog(QDialog):
+    """The admin panel: who may see and change the projects."""
+    STATES = {"active": ("On the board", "#55b57a"), "waiting": ("Waiting: press Allow", "#e2a93f"), "invited": ("No suite account yet", "#8a9099")}
+
     def __init__(self, page):
         super().__init__(page)
         self.page = page
-        self.setWindowTitle("Who is on the board")
-        self.resize(480, 420)
+        self.setWindowTitle("Projects: users")
+        self.resize(720, 480)
         v = QVBoxLayout(self)
-        self.lst = QListWidget()
+        hd = QLabel("Only the people in this list see the Projects tab. They need no extra sign-in: their suite account is enough.")
+        hd.setWordWrap(True)
+        v.addWidget(hd)
+        self.lst = QTreeWidget()
+        self.lst.setRootIsDecorated(False)
+        self.lst.setHeaderLabels(["Name", "Email", "Role", "Status"])
+        for i_, w_ in enumerate((140, 270, 90)):
+            self.lst.setColumnWidth(i_, w_)
+        self.lst.currentItemChanged.connect(lambda *_a: self._sel())
         v.addWidget(self.lst, 1)
+        bar2 = QHBoxLayout()
+        self.b_allow = QPushButton("Allow")
+        self.b_allow.setStyleSheet("QPushButton:enabled{background:%s;color:#12161a;font-weight:800;}" % BOARD_ACCENT)
+        self.b_allow.clicked.connect(self._allow)
+        self.b_role = QPushButton("Make admin")
+        self.b_role.clicked.connect(self._role)
+        self.b_rm = QPushButton("Remove from Projects")
+        self.b_rm.clicked.connect(self._rm)
+        for w in (self.b_allow, self.b_role, self.b_rm):
+            bar2.addWidget(w)
+        bar2.addStretch(1)
+        v.addLayout(bar2)
+        self.em = QLineEdit()
+        self.em.setPlaceholderText("Email address of their suite account")
+        self.nm = QLineEdit()
+        self.nm.setPlaceholderText("Name")
+        self.rl = QComboBox()
+        self.rl.addItem("Member", "member")
+        self.rl.addItem("Admin", "admin")
+        self.rl.setToolTip("An admin can also add and remove people")
+        a = QPushButton("Add user")
+        a.clicked.connect(self._add)
+        self.em.returnPressed.connect(self._add)
+        row = QHBoxLayout()
+        row.addWidget(self.em, 3)
+        row.addWidget(self.nm, 2)
+        row.addWidget(self.rl)
+        row.addWidget(a)
+        v.addLayout(row)
         self.msg = QLabel("")
         self.msg.setWordWrap(True)
         v.addWidget(self.msg)
-        self.em = QLineEdit()
-        self.em.setPlaceholderText("Their email address (the one they sign up with)")
-        self.nm = QLineEdit()
-        self.nm.setPlaceholderText("Their name")
-        self.rl = QComboBox()
-        self.rl.addItem("Member (adds and moves projects)", "member")
-        self.rl.addItem("Admin (can also add and remove people)", "admin")
-        for w in (self.em, self.nm, self.rl):
-            v.addWidget(w)
-        bar = QHBoxLayout()
-        a = QPushButton("Add to the board")
-        a.clicked.connect(self._add)
-        r = QPushButton("Remove selected")
-        r.clicked.connect(self._rm)
         c = QPushButton("Close")
+        c.setAutoDefault(False)
         c.clicked.connect(self.accept)
-        for w in (a, r):
-            bar.addWidget(w)
+        bar = QHBoxLayout()
         bar.addStretch(1)
         bar.addWidget(c)
         v.addLayout(bar)
-        self._rows = []
+        for b in (a, self.b_allow, self.b_role, self.b_rm):
+            b.setAutoDefault(False)
+        self._sel()
         self.reload()
+
+    def _cur(self):
+        it = self.lst.currentItem()
+        return it.data(0, BROLE) if it is not None else None
+
+    def _sel(self):
+        m = self._cur()
+        own = bool(m) and m["email"] == self.page.api.me()
+        self.b_allow.setEnabled(bool(m) and m.get("state") == "waiting")
+        self.b_role.setEnabled(bool(m) and not own)
+        self.b_role.setText("Make member" if m and m.get("role") == "admin" else "Make admin")
+        self.b_rm.setEnabled(bool(m) and not own)
 
     def reload(self):
         def done(res, err):
             if err:
-                self.msg.setText(err)
+                self._say(err)
                 return
-            self._rows = res
+            keep = (self._cur() or {}).get("email")
             self.lst.clear()
             for m in res:
-                it = QListWidgetItem("%s   %s   [%s]" % (m.get("name") or "", m["email"], m.get("role")))
-                it.setData(BROLE, m["email"])
-                self.lst.addItem(it)
-        self.page.run(self.page.api.members, done)
+                txt, col = self.STATES.get(m.get("state"), ("", "#8a9099"))
+                it = QTreeWidgetItem([m.get("name") or "", m["email"], "Admin" if m.get("role") == "admin" else "Member", txt])
+                it.setData(0, BROLE, m)
+                it.setForeground(3, QColor(col))
+                self.lst.addTopLevelItem(it)
+                if m["email"] == keep:
+                    self.lst.setCurrentItem(it)
+            self._sel()
+        self.page.run(self.page.api.people, done)
+
+    def _say(self, text):
+        try:
+            self.msg.setText(text)
+        except RuntimeError:                                                   # the window was closed meanwhile
+            pass
+
+    def _do(self, fn, ok):
+        def done(res, err):
+            self._say(err or (ok(res) if callable(ok) else ok))
+            self.page.load_people()
+            try:
+                self.reload()
+            except RuntimeError:
+                pass
+            return not err
+        self.page.run(fn, done)
 
     def _add(self):
-        em, nm, rl = self.em.text().strip(), self.nm.text().strip(), self.rl.currentData()
+        em, nm, rl = self.em.text().strip().lower(), self.nm.text().strip(), self.rl.currentData()
         if "@" not in em:
-            self.msg.setText("Type their email address.")
+            self._say("Type their email address.")
             return
 
-        def done(res, err):
-            self.msg.setText(err or "Added. Tell them to open Projects, press Create account with this email, and confirm the email Supabase sends them.")
-            if not err:
-                self.em.clear()
-                self.nm.clear()
-                self.page.load_people()
-                self.reload()
-        self.page.run(lambda: self.page.api.add_member(em, nm, rl), done)
+        def ok(res):
+            self.em.clear()
+            self.nm.clear()
+            return {"active": "%s is on the board. Projects opens for them by itself." % em,
+                    "invited": "%s is on the list, but has no suite account yet. When they have made one, press Allow here." % em}.get(res, "Saved.")
+        self._do(lambda: self.page.api.add_member(em, nm, rl), ok)
+
+    def _allow(self):
+        m = self._cur()
+        if m and QMessageBox.question(self, "Projects", "A suite account was made with %s.\n\nOnly allow it if you know this person made it themselves. Allow it to see the projects?" % m["email"]) == QMessageBox.StandardButton.Yes:
+            self._do(lambda: self.page.api.allow(m["email"]), "%s is on the board." % m["email"])
+
+    def _role(self):
+        m = self._cur()
+        if m:
+            rl = "member" if m.get("role") == "admin" else "admin"
+            self._do(lambda: self.page.api.add_member(m["email"], m.get("name") or "", rl), "%s is now %s." % (m["email"], "an admin" if rl == "admin" else "a member"))
 
     def _rm(self):
-        it = self.lst.currentItem()
-        if it is None:
-            return
-        em = it.data(BROLE)
-        if em == self.page.api.me():
-            self.msg.setText("You cannot remove yourself.")
-            return
-
-        def done(res, err):
-            self.msg.setText(err or "Removed.")
-            self.page.load_people()
-            self.reload()
-        self.page.run(lambda: self.page.api.remove_member(em), done)
+        m = self._cur()
+        if m and QMessageBox.question(self, "Projects", "Remove %s from Projects?\n\nThey no longer see any project. Their suite account and what they added stay." % (m.get("name") or m["email"])) == QMessageBox.StandardButton.Yes:
+            self._do(lambda: self.page.api.remove_member(m["email"]), "%s was removed." % m["email"])
 
 
 # ------------------------------------------------------------------------------------------------ the page
@@ -11622,7 +11747,8 @@ class BoardPage(QWidget):
         super().__init__()
         self.host, self.G, self.is_light, self.get_M = host, G, is_light, get_M
         self.setObjectName("boardpage")
-        self.api = BoardAPI(G, lambda: self._save())
+        self.api = SuiteBoardAPI(G, get_M, lambda: self._save())
+        self._old_done = False
         import board_hours as _bh
         self.hours = _bh.HoursStore(self)     # hours per project (board_hours.py)
         self.hours.listeners.append(lambda: self.render() if self.loaded else None)
@@ -11736,12 +11862,13 @@ class BoardPage(QWidget):
         self.timer_btn.clicked.connect(lambda: (__import__("board_hours").timer_stop(self), self.update_timer_btn()))
         self.timer_btn.hide()
         top.insertWidget(top.indexOf(self.hours_btn), self.timer_btn)
-        self.team_btn = QPushButton("Team")
+        self.team_btn = QPushButton("Users")
+        self.team_btn.setToolTip("Admin: add people to the projects or remove them")
         self.team_btn.clicked.connect(lambda: TeamDialog(self).exec())
         top.addWidget(self.team_btn)
         self.who_btn = QPushButton("")
-        self.who_btn.setToolTip("Sign out of the board")
-        self.who_btn.clicked.connect(self._sign_out)
+        self.who_btn.setToolTip("You are here with your suite account")
+        self.who_btn.setFlat(True)
         top.addWidget(self.who_btn)
         from PySide6.QtWidgets import QSizePolicy as _QSP
         for i_ in range(top.count()):                               # buttons keep their own width (they stretched across the page while signed out)
@@ -11763,27 +11890,10 @@ class BoardPage(QWidget):
         self.lmsg.setFixedWidth(520)
         self.lmsg.setMinimumHeight(70)
         lv.addWidget(self.lmsg, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.em = QLineEdit()
-        self.em.setPlaceholderText("Your email address")
-        self.pw = QLineEdit()
-        self.pw.setPlaceholderText("Password")
-        self.pw.setEchoMode(QLineEdit.EchoMode.Password)
-        self.pw.returnPressed.connect(self._signin)
-        for w in (self.em, self.pw):
-            w.setFixedWidth(380)
-            w.setMinimumHeight(36)
-            lv.addWidget(w, 0, Qt.AlignmentFlag.AlignHCenter)
-        bb = QHBoxLayout()
-        bb.addStretch(1)
-        s1 = QPushButton("Sign in")
+        s1 = QPushButton("Try again")
         s1.setStyleSheet("QPushButton{background:%s;color:#12161a;font-weight:800;padding:9px 28px;border-radius:6px;}" % BOARD_ACCENT)
-        s1.clicked.connect(self._signin)
-        s2 = QPushButton("Create account")
-        s2.clicked.connect(self._signup)
-        bb.addWidget(s1)
-        bb.addWidget(s2)
-        bb.addStretch(1)
-        lv.addLayout(bb)
+        s1.clicked.connect(self._start)
+        lv.addWidget(s1, 0, Qt.AlignmentFlag.AlignHCenter)
         lv.addStretch(2)
         self.stack.addWidget(lg)
         # board
@@ -11829,88 +11939,68 @@ class BoardPage(QWidget):
             % {"bg": bg, "fg": fg, "line": line, "col": "#f0f2f5" if self.is_light() else "#1a1c20", "inp": "#ffffff" if self.is_light() else "#16181b"})
         self.render()
 
-    # ---- sign-in flow
+    # ---- who may see the board (the suite's own sign-in decides)
     def _start(self):
         if self.api.signed_in():
+            if self.stack.currentIndex() == 0:
+                self._wait_screen("Opening the projects...")
             self.load_people(first=True)
         else:
-            self._login_screen("Sign in to share projects live with your team.<br><span style='color:#8a9099'>New here? Press <b>Create account</b> with the email address that was added to the board for you.</span>")
+            self._wait_screen("Projects opens with your suite account.<br><span style='color:#8a9099'>You are working without an online sign-in now. Sign out of the suite and sign in again while you have internet.</span>")
 
-    def _login_screen(self, msg):
+    def _wait_screen(self, msg):
         self.stack.setCurrentIndex(0)
         self.lmsg.setText("<div style='font-size:15px'>%s</div>" % msg)
-        for w in (self.new_btn, self.tpl_btn, self.today_btn, self.team_btn, self.who_btn, self.search, self.mine):
+        for w in (self.new_btn, self.tpl_btn, self.today_btn, self.hours_btn, self.team_btn, self.who_btn, self.search, self.mine):
             w.setVisible(False)
         self.live.setText("")
-        if self.api.me() and not self.em.text():
-            self.em.setText(self.api.me())
 
-    def _signin(self):
-        em, pw = self.em.text().strip(), self.pw.text()
-        if "@" not in em or not pw:
-            self.lmsg.setText("<div style='color:#ff5a6a'>Type your email address and password.</div>")
-            return
-
-        def done(res, err):
-            if err:
-                self.lmsg.setText("<div style='color:#ff5a6a;font-size:14px'>%s</div>" % err)
-                return
-            self.pw.clear()
-            self.load_people(first=True)
-        self.run(lambda: self.api.sign_in(em, pw), done)
-
-    def _signup(self):
-        em, pw = self.em.text().strip(), self.pw.text()
-        if "@" not in em or len(pw) < 6:
-            self.lmsg.setText("<div style='color:#ff5a6a'>Type your email address and choose a password of at least 6 characters, then press Create account.</div>")
-            return
-
-        def done(res, err):
-            if err:
-                self.lmsg.setText("<div style='color:#ff5a6a;font-size:14px'>%s</div>" % err)
-            elif res:
-                self.pw.clear()
-                self.load_people(first=True)
-            else:
-                self.lmsg.setText("<div style='font-size:14px'>Almost there. A confirm email was sent to <b>%s</b> (check Spam too; it can take a few minutes). Click its link. The page it opens may say \"localhost refused to connect\": that is fine, your account is confirmed. Come back here and press <b>Sign in</b> (your password is still filled in). Please do not press Create account again: that sends more emails. If nothing arrives, ask Mouton to confirm you.</div>" % em)
-        self.run(lambda: self.api.sign_up(em, pw), done)
-
-    def _sign_out(self):
-        self.api.sign_out()
+    def _shut_out(self, msg):
+        """not on the list (any more): nothing of the board stays on the screen or in memory"""
         self.rows.clear()
+        self.hours.rows.clear()
+        self.hours.since = None
         self.team = []
         self.since = None
         self.loaded = False
-        self._login_screen("You are signed out.")
+        self.is_admin = False
+        self.render()
+        self._wait_screen(msg)
 
     # ---- loading
     def load_people(self, first=False):
+        def work():
+            st = self.api.state()
+            return st, (self.api.members() if st.get("state") == "member" else [])
+
         def done(res, err):
             if err:
-                if not self.api.signed_in():
-                    self._login_screen("<span style='color:#ff5a6a'>%s</span>" % err)
-                else:
-                    self.status.setText(err)
+                if self.stack.currentIndex() == 0:
+                    self._wait_screen("<span style='color:#ff5a6a'>%s</span>" % err)
                 return
-            self.team = res or []
+            st, team = res
             me = self.api.me()
-            mine = [m for m in self.team if m["email"].lower() == me]
-            self.is_admin = bool(mine and mine[0].get("role") == "admin")
-            if not mine:
-                self._login_screen("You are signed in as <b>%s</b>, but this email is not on the board yet.<br>Ask the board's admin to add it under <b>Team</b>, then press Sign in again." % me)
-                self.api.sign_out()
+            if st.get("state") != "member":
+                self._shut_out("You are signed in as <b>%s</b>.<br>%s" % (me, "You were added to Projects; Mouton still has to press <b>Allow</b> under Users. This page then opens by itself." if st.get("state") == "waiting"
+                                                                        else "This account is not on the Projects list. Ask Mouton to add it under Projects > Users. This page then opens by itself."))
                 return
+            fresh = first or not self.loaded
+            self.team = team
+            self.is_admin = st.get("role") == "admin"
             self.stack.setCurrentIndex(1)
-            for w in (self.new_btn, self.tpl_btn, self.today_btn, self.who_btn, self.search, self.mine):
+            for w in (self.new_btn, self.tpl_btn, self.today_btn, self.hours_btn, self.who_btn, self.search, self.mine):
                 w.setVisible(True)
             self.team_btn.setVisible(self.is_admin)
-            self.who_btn.setText("%s  ·  Sign out" % (self.who(me) or me))
-            if first or not self.loaded:
+            self.who_btn.setText(self.who(me) or me)
+            if self.is_admin and not self._old_done:
+                self._old_done = True
+                self.run(self.api.bring_from_old, lambda n, e: self.poll() if n else None)      # what is still on the old board comes across
+            if fresh:
                 self.since = None
                 self.poll()
             else:
                 self.render()
-        self.run(self.api.members, done)
+        self.run(work, done)
 
     def poll(self):
         if self.busy or not self.api.signed_in() or self.stack.currentIndex() != 1:
@@ -11922,8 +12012,6 @@ class BoardPage(QWidget):
             self.busy = False
             if err:
                 self.live.setText("<span style='color:#ff5a6a'>● Offline</span>")
-                if not self.api.signed_in():
-                    self._login_screen("<span style='color:#ff5a6a'>%s</span>" % err)
                 return
             self.last_ok = _btime.time()
             self.live.setText("<span style='color:%s'>● Live</span>" % BOARD_ACCENT)
@@ -11938,6 +12026,8 @@ class BoardPage(QWidget):
                 self.due_check()                     # at the first look after loading, then every 15 minutes
             except Exception:
                 pass
+        if self._tick_n % 15 == 7 and self.api.signed_in():          # every 30 s: added, allowed or removed by the admin meanwhile?
+            self.load_people()
         if self.isVisible() or self._tick_n % 3 == 0:                # every 2 s while you look at it, every 6 s in the background
             self.poll()
         if self.loaded and self._tick_n % 15 == 1:                  # hours: every 30 s
