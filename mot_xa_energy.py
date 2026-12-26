@@ -37,6 +37,8 @@ MIN_LIGHT_M2 = 0.2
 # SANS 10400-O:2011 (Ed 3) 4.3.1.1.3: ventilation = 5% of floor area, but never less than 0.2 m2
 # (0.1 m2 for category 1 rooms: E4, F2, H3, H4, H5). The larger value applies.
 MIN_VENT_M2 = 0.2
+CALC_RULES = 599          # raised when the way results are worked out changes, so that an older project can say so
+XA_EDITION = "SANS 10400-XA:2026 (Edition 3)"
 RULES_EDITION = ["SANS 10400-O:2011 (Edition 3)"]   # the edition the numbers below come from; change it with 'Rules...' once the numbers are checked against a newer one
 LIGHT_FULL_OPENING = [False]    # True: daylight counted on the whole opening incl. frame (SANS 10400-O 4.2.1.1.3 wording), False: on the glass only
 MIN_VENT_CAT1_M2 = 0.1
@@ -158,7 +160,7 @@ def room_group(floor, unit):
     return (unit_label(unit) or "No unit") if UNIT_MODE[0] else floor
 
 
-WET_ROOM_RE = re.compile(r"\b(bath|bathroom|bathfoom|toilet|wc|shower|ensuite|en-suite|powder|cloak)", re.I)
+WET_ROOM_RE = re.compile(r"\b(bath|bathroom|bathfoom|toilet|wc|shower|ensuite|en-suite|powder|cloak|badk|stortk)|toilet", re.I)
 
 
 def parse_tags(text):
@@ -536,6 +538,60 @@ XA_MATERIALS = {
     "Custom (type conductivity)": (0.10, None, False),
     "Custom (type fixed R)": (None, 0.10, False),
 }
+
+
+XA_DENSITY = {   # kg/m3, typical dry values, used only to see whether a wall is 270 kg/m2 or more (SANS 10400-XA 5.5). None: not known, the designer says it
+    "Clay brick (common)": 1800, "Concrete block (hollow)": 1200, "Dense concrete": 2300, "Cement plaster": 1850, "Gypsum plasterboard": 800,
+    "Fibre cement board": 1400, "Timber (softwood)": 500, "Air cavity (unventilated, 50 mm)": 0, "Air cavity (unventilated, 60 mm)": 0,
+    "EPS (standard density)": 15, "XPS": 32, "PIR / PUR rigid foam": 32, "Glass wool blanket": 12, "Glass wool batt": 24, "Stone / rock wool": 60,
+    "Fibre glass loose-fill": 15, "Cellulose fibre loose-fill": 35, "Polyester fibre blanket": 12, "AAC block (aerated concrete ~600 kg/m3)": 600,
+    "Clay brick (perforated / hollow)": 1400, "Concrete (medium density)": 1800, "Cement screed": 2000, "Ceramic tiles": 2000, "Waterproofing membrane": 1100,
+    "OSB / plywood board": 650, "Steel sheeting": 7800, "Air space under roof (unventilated)": 0, "Spray polyurethane foam": 32}
+XA_HEAVY_KG = 270.0
+W_HEAVY, W_LIGHT = "Wall - heavy (>= 270 kg/m2)", "Wall - light (< 270 kg/m2)"
+
+
+def wall_mass(el):
+    """(kg/m2, where it comes from) of a wall: the supplier's figure when one was typed, otherwise the layers. (None, "") when a layer's weight is not known."""
+    try:
+        m = float(el.get("mass_kg") or 0.0)
+    except (TypeError, ValueError):
+        m = 0.0
+    if m > 0:
+        return m, "given"
+    tot = 0.0
+    if not el.get("layers"):
+        return None, ""
+    for l in el["layers"]:
+        d = XA_DENSITY.get(l.get("mat"))
+        if d is None:
+            return None, ""
+        try:
+            tot += d * float(l.get("t") or 0.0) / 1000.0
+        except (TypeError, ValueError):
+            return None, ""
+    return tot, "layers"
+
+
+def xa_wall_type(el):
+    """The type an external wall must be checked as: heavy from 270 kg/m2, else light. The chosen type stays when the weight is not known."""
+    t = el.get("type", "")
+    if t not in (W_HEAVY, W_LIGHT):
+        return t
+    m, _src = wall_mass(el)
+    return t if m is None else (W_HEAVY if m + 1e-9 >= XA_HEAVY_KG else W_LIGHT)
+
+
+def wall_mass_note(el):
+    if el.get("type", "") not in (W_HEAVY, W_LIGHT):
+        return ""
+    m, src = wall_mass(el)
+    if m is None:
+        return "Wall weight not known (a custom layer): type the kg/m2 under Edit layers, 270 or more is a heavy wall." if el.get("layers") else ""
+    t = "%.0f kg/m2 (%s): %s wall." % (m, "as given" if src == "given" else "from the layers", "heavy" if m + 1e-9 >= XA_HEAVY_KG else "light")
+    if src == "layers" and abs(m - XA_HEAVY_KG) <= 30:
+        t += " This is close to the 270 limit: confirm the weight with the supplier and type it under Edit layers."
+    return t
 
 
 def layer_r(layer):
@@ -967,6 +1023,8 @@ def xa_cat1_wall_note(thick_mm):
 
 
 def xa_check_element(el, zone):
+    if xa_wall_type(el) != el.get("type", ""):                # the weight decides, not the name that was picked
+        el = {**el, "type": xa_wall_type(el)}
     req = xa_required_r(zone, el.get("type", ""))
     total = element_total_r(el)
     ok = total + 1e-9 >= req
@@ -1001,7 +1059,9 @@ def xa_check_element(el, zone):
                          f"{ins[-1]['mat']} (or another insulation).")
         else:
             notes.append(f"Short by R {extra:.2f}: add insulation.")
-    if el.get("note"):
+    if wall_mass_note(el):
+        notes.append(wall_mass_note(el))
+    if el.get("note") and el["note"] != XA_MASS_NOTE:
         notes.append(el["note"])
     if el.get("type", "").startswith("Wall - light") and el.get("metal_frame"):
         if not any(l.get("thermal_break") for l in layers):
@@ -1593,30 +1653,66 @@ XA_OCCUPANCY = [   # SANS 10400-A occupancy classes
     "H3 - Domestic residence", "H4 - Dwelling house", "H5 - Hospitality", "J1 - High risk storage",
     "J2 - Moderate risk storage", "J3 - Low risk storage", "J4 - Parking garage"]
 
-EXTERNAL_RE = re.compile(r"\b(stoep|stoop|stoeps|patio|veranda|verandah|porch|deck|terrace|balcony|"
-                         r"braai|pergola|courtyard|carport|yard)\b", re.I)
-NONHAB_RE = re.compile(r"\b(passage|corridor|hall|hallway|lobby|landing|stairs?|staircase)\b|^\s*pass\b", re.I)
+EXTERNAL_RE = re.compile(r"\b(stoep|stoop|stoeps|\w+stoep|patio|veranda|verandah|porch|deck|terrace|balcony|"
+                         r"braai|pergola|courtyard|carport|yard|balkon|binnehof|motorafdak|afdak|agterplaas|prieel)\b", re.I)
+NONHAB_RE = re.compile(r"\b(passage|corridor|hall|hallway|lobby|landing|stairs?|staircase|gang|gange|\w*portaal|trap|trappe|traphuis|trapportaal)\b|^\s*pass\b", re.I)
+
+# what a room is: read from its name (English or Afrikaans), or set by the user under 'Room types...'
+ROOM_KINDS = [("room", "Habitable room"), ("bath", "Bathroom"), ("wc", "Toilet (WC)"), ("passage", "Passage, hall, stairs"), ("store", "Storeroom"),
+              ("garage", "Garage"), ("outside", "Outside (stoep, patio, carport)")]
+ROOM_TYPES = {}                  # {room name in lower case: kind}, kept with the project
+
+
+def _room_key(name):
+    return " ".join(str(name or "").lower().split())
+
+
+def room_kind_auto(name):
+    n = name or ""
+    if EXTERNAL_RE.search(n):
+        return "outside"
+    if NONHAB_RE.search(n):
+        return "passage"
+    if GARAGE_RE.search(n) and not LIVED_IN_RE.search(n):
+        return "garage"
+    if STORAGE_RE.search(n) and not LIVED_IN_RE.search(n):
+        return "store"
+    if WC_ARTIFICIAL_RE.search(n):
+        return "wc"
+    return "bath" if WET_ROOM_RE.search(n) else "room"
+
+
+def room_kind(name):
+    return ROOM_TYPES.get(_room_key(name)) or room_kind_auto(name)
+
+
+def is_outside(name):
+    return room_kind(name) == "outside"
+
+
+def is_bedroom(name):
+    return bool(re.search(r"bed|slaapk|slaapvertrek", name or "", re.I) and not re.search(r"bath|badk", name or "", re.I)) and room_kind(name) == "room"
 
 
 def excluded_reason(name):
     """Rooms that are left out of the light, ventilation and XA calculations:
     external spaces (stoep, patio...) and non-habitable circulation (passages)."""
-    if EXTERNAL_RE.search(name or ""):
+    if room_kind(name) == "outside":
         return "External space (not inside the building) - not part of the calculation"
-    if NONHAB_RE.search(name or ""):
+    if room_kind(name) == "passage":
         return "Passage / circulation - not a habitable room: no light, ventilation or XA calculation"
     return ""
 
 
-GARAGE_RE = re.compile(r"\bgarages?\b|\bmotorhuis", re.I)
+GARAGE_RE = re.compile(r"\bgarages?\b|motorhuis", re.I)
 
 
 def xa_area_excluded(name):
     """Rooms that do not count in the nett floor area of SANS 10400-XA (3.14: the floor area inside the building envelope). Passages, enclosed stairs and
     storerooms DO count; garages (outside the envelope, 5.5.5) and outdoor spaces do not."""
-    if EXTERNAL_RE.search(name or ""):
+    if room_kind(name) == "outside":
         return "External space - not inside the building envelope"
-    if GARAGE_RE.search(name or "") and not LIVED_IN_RE.search(name or ""):
+    if room_kind(name) == "garage":
         return "Garage - outside the building envelope: not in the nett floor area"
     return ""
 
@@ -1641,8 +1737,8 @@ def fen_verdict(limit, within, calc_ok, t4_ok, no_frame):
     return bool(t4_ok), "MEETS TABLE 4" if t4_ok else "FAILS TABLE 4"
 
 
-STORAGE_RE = re.compile(r"\b(storage|stores?|store\s?rooms?|cupboards?|linen)\b", re.I)
-LIVED_IN_RE = re.compile(r"\b(bed|bedroom|sleep|lounge|living|kitchen|dining|study|office|studio|flat|dwelling)", re.I)
+STORAGE_RE = re.compile(r"\b(storage|stores?|store\s?rooms?|cupboards?|linen|stoor|stoorkamer|pakkamer|linnekas|linne|kas)\b", re.I)
+LIVED_IN_RE = re.compile(r"\b(bed|bedroom|sleep|lounge|living|kitchen|dining|study|office|studio|flat|dwelling)|slaapk|sitkamer|leefkamer|woonkamer|woonstel|kombuis|eetkamer|studeer|kantoor", re.I)
 
 
 def lv_excluded_reason(name):
@@ -1651,13 +1747,13 @@ def lv_excluded_reason(name):
     r = excluded_reason(name)
     if r:
         return r
-    if STORAGE_RE.search(name or "") and not LIVED_IN_RE.search(name or ""):
+    if room_kind(name) == "store":
         return "Storage - not a habitable room: compliant, no natural light or ventilation required"
     return ""
 
 
 # a WC / toilet (public ones too) may rely on artificial light and mechanical ventilation
-WC_ARTIFICIAL_RE = re.compile(r"\b(toilets?|wc|w\.c\.?|vc|lavatory|loo|cloakroom|powder\s?room)\b", re.I)
+WC_ARTIFICIAL_RE = re.compile(r"\b(toilets?|wc|w\.c\.?|vc|lavatory|loo|cloakroom|powder\s?room|gaste-?toilet|gastoilet|kleinhuisie)\b", re.I)
 
 
 def check_room(room, schedule, light_pct):
@@ -1691,8 +1787,8 @@ def check_room(room, schedule, light_pct):
         if op.glazed_area_m2 <= 0 and op.kind != "Door" and op.glazed_pct >= 99.5:
             assumed.append(tag)
     no_area = room.area_m2 <= 0
-    sanitary = bool(WC_ARTIFICIAL_RE.search(room.name or ""))
-    circulation = bool(re.search(r"\b(passage|corridor|hall|hallway|lobby|landing|stair)", room.name, re.I))
+    sanitary = room_kind(room.name) == "wc"
+    circulation = room_kind(room.name) == "passage"
     area = room.area_m2 if not no_area else 1.0
     cat1 = light_pct <= min(RULES.values()) + 1e-9
     # 4.2.1.1.3: the 0,2 m2 floor goes with the 10 % route (b); the 5 % route (a, category 1) has none
@@ -5710,7 +5806,7 @@ def cov_from_rooms(rooms, walls_pct=15.0, block_name="Building", total=None):
         if a <= 0:
             continue
         nm = r.name or ""
-        if EXTERNAL_RE.search(nm):
+        if is_outside(nm):
             if re.search(r"carport|veranda|verandah|patio|porch|pergola|stoep|stoop", nm, re.I):
                 roofs.append({"name": nm, "area": round(a, 2), "on": bool(re.search(r"carport", nm, re.I))})
             continue
@@ -7043,6 +7139,7 @@ def ifc_shading_scan(path, byel=None):
     tz = T[:, :, 2]
     spaces = _ifc_space_tris(ifc)
     per = {}
+    sides_ = {}
     for cls in ("IfcWindow", "IfcDoor"):
         for el in _ifc_open_els(ifc, cls):
             tag = re.sub(r"_\d+$", "", (el.Name or "").strip().upper())
@@ -7088,6 +7185,20 @@ def ifc_shading_scan(path, byel=None):
                 zed = float(Zk[edge].min())
                 Gm = max(0.0, zed - z1)
                 Hm = Gm + (z1 - z0)
+            side_ = None
+            if Pm > 0:                                         # does it reach past both sides of the glass by P (5.2.1 a)? Pieces next to each other count together
+                lo_, hi_ = tmin, tmax
+                c_ = (D.max(axis=1) >= Pm - 0.06) & (np.abs(tz.min(axis=1) - zed) <= 0.3) & (D.min(axis=1) <= Pm)
+                iv_ = sorted(zip(TT[c_].min(axis=1).tolist(), TT[c_].max(axis=1).tolist()))
+                for _i in range(60):
+                    a0_, b0_ = lo_, hi_
+                    for x0_, x1_ in iv_:
+                        if x0_ <= hi_ + 0.1 and x1_ >= lo_ - 0.1:
+                            lo_, hi_ = min(lo_, x0_), max(hi_, x1_)
+                    if (a0_, b0_) == (lo_, hi_):
+                        break
+                side_ = min(tmin - lo_, hi_ - tmax) + 0.06 >= Pm
+            sides_.setdefault(tag, []).append(side_)
             per.setdefault(tag, []).append((Pm * 1000.0, Hm * 1000.0 if Pm > 0 else 0.0, Gm * 1000.0, (z1 - z0) * 1000.0, ang))
             if byel is not None:
                 byel[el.GlobalId] = (round(Pm * 1000.0), round(Hm * 1000.0) if Pm > 0 else 0, round(ang))
@@ -7096,6 +7207,7 @@ def ifc_shading_scan(path, byel=None):
         # worst window of the tag = the smallest P compared with its H
         w = min(lst, key=lambda r: (r[0] / r[1]) if r[1] > 0 else -1.0)
         out[tag] = {"n": len(lst), "P_mm": round(w[0]), "H_mm": round(w[1]), "G_mm": round(w[2]), "glass_mm": round(w[3]),
+                    "side_ok": (all(x_ for x_ in sides_.get(tag, []) if x_ is not None) if any(x_ is not None for x_ in sides_.get(tag, [])) else None),
                     "face": round(w[4]), "per": [[round(r[0]), round(r[1]), round(r[4])] for r in lst]}
     return out
 
@@ -8235,11 +8347,11 @@ class _HwRowFilter(QObject):
 # Lighting rules: (kind of room, words in the room name, hours the lights are on each day, watts per light, m2 of floor per light).
 # Starting values: the designer edits them (Lighting rules button). The 7 W LED light is an assumption, not a standard value.
 LT_DEFAULT_RULES = [
-    ["Bathrooms, toilets, showers", "bath|shower|toilet|wc|w\\.c|ensuite|en-suite|powder|cloak", 2.0, 7.0, 4.0],
-    ["Bedrooms", "bed|nursery|guest room|sleeping", 4.0, 7.0, 5.0],
-    ["Kitchens", "kitchen|scullery|pantry|kitchenette", 5.0, 7.0, 4.0],
-    ["Lounge, living, family", "lounge|living|family|tv room|sitting|open plan|great room", 5.0, 7.0, 5.0],
-    ["Dining", "dining|breakfast", 3.0, 7.0, 5.0],
+    ["Bathrooms, toilets, showers", "bath|shower|toilet|wc|w\\.c|ensuite|en-suite|powder|cloak|badk|stortk", 2.0, 7.0, 4.0],
+    ["Bedrooms", "bed|nursery|guest room|sleeping|slaapk", 4.0, 7.0, 5.0],
+    ["Kitchens", "kitchen|scullery|pantry|kitchenette|kombuis|opwas|spens", 5.0, 7.0, 4.0],
+    ["Lounge, living, family", "lounge|living|family|tv room|sitting|open plan|great room|sitkamer|leefkamer|woonkamer", 5.0, 7.0, 5.0],
+    ["Dining", "dining|breakfast|eetkamer", 3.0, 7.0, 5.0],
     ["Study, office", "study|office|studio", 6.0, 7.0, 5.0],
     ["Passages, halls, stairs", "pass|hall|corridor|entrance|foyer|lobby|stair|landing|entry", 2.0, 7.0, 5.0],
     ["Laundry, stores, garage", "laundry|utility|store|garage|linen|cupboard|closet|wardrobe|dress|cellar|plant|meter|bin", 1.0, 7.0, 6.0],
@@ -10029,6 +10141,7 @@ class MainWindow(QMainWindow):
             self.room_table, self.add_room_row,
             extra=[("Combine selected rooms (open plan)", self._combine_rooms),
                    ("Split combined room", self._split_rooms),
+                   ("Room types...", self.room_types_dialog),
                    ("Clear windows/doors from rooms", self._clear_room_windows)])
         fbar = QHBoxLayout()
         fbar.addWidget(QLabel("Floor:"))
@@ -11885,6 +11998,61 @@ class MainWindow(QMainWindow):
                     self._num(T.item(r, 11)))
         return sched
 
+    def room_types_dialog(self):
+        """What the program takes each room for, and a list to correct it. Rooms with the same name share one type."""
+        names = {}
+        try:
+            for rm in list(self.read_rooms()) + list(self.xa_rooms()):
+                names.setdefault(_room_key(rm.name), rm.name)
+        except Exception:
+            pass
+        if not names:
+            QMessageBox.information(self, APP_NAME, "Add the rooms first.")
+            return
+        d = QDialog(self)
+        d.setWindowTitle("Room types")
+        d.resize(620, 560)
+        v = QVBoxLayout(d)
+        t_ = QLabel("The type decides whether a room needs light and ventilation and whether it counts as floor area for Energy (XA). "
+                    "It is read from the name; change it here if it is wrong.")
+        t_.setWordWrap(True)
+        v.addWidget(t_)
+        tb = QTableWidget(len(names), 2)
+        tb.setHorizontalHeaderLabels(["Room", "Type"])
+        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        tb.verticalHeader().setVisible(False)
+        lab = dict(ROOM_KINDS)
+        for i, (k, nm) in enumerate(sorted(names.items())):
+            it = QTableWidgetItem(nm)
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            it.setData(Qt.ItemDataRole.UserRole, k)
+            tb.setItem(i, 0, it)
+            cb = QComboBox()
+            cb.addItem("From the name: " + lab[room_kind_auto(nm)], "")
+            for kk, tx in ROOM_KINDS:
+                cb.addItem(tx, kk)
+            cb.setCurrentIndex(max(0, cb.findData(ROOM_TYPES.get(k, ""))))
+            tb.setCellWidget(i, 1, cb)
+        v.addWidget(tb, 1)
+        bb = QHBoxLayout()
+        bb.addStretch()
+        ok = QPushButton("OK"); no = QPushButton("Cancel")
+        ok.clicked.connect(d.accept); no.clicked.connect(d.reject)
+        bb.addWidget(ok); bb.addWidget(no)
+        v.addLayout(bb)
+        if d.exec() != QDialog.DialogCode.Accepted:
+            return
+        for i in range(tb.rowCount()):
+            k, kind = tb.item(i, 0).data(Qt.ItemDataRole.UserRole), tb.cellWidget(i, 1).currentData()
+            if kind:
+                ROOM_TYPES[k] = kind
+            else:
+                ROOM_TYPES.pop(k, None)
+        self.update_glazing_status()
+        if getattr(self, "results", None):
+            self.run_check(goto=False)
+        self._run_xa_quiet()
+
     def read_rooms(self):
         rooms = []
         for r in range(self.room_table.rowCount()):
@@ -12319,6 +12487,9 @@ class MainWindow(QMainWindow):
             if r != QMessageBox.StandardButton.Yes:
                 return
         self.internal_tags = set()
+        ROOM_TYPES.clear()
+        self._calc_rules = CALC_RULES
+        self._old_rules_note(False)
         self.ifc_data = None
         self.ifc_path = ""
         self.ifc_info = ""
@@ -12355,6 +12526,8 @@ class MainWindow(QMainWindow):
             "deduct_frames": self.frame_chk.isChecked(),
             "light_full_opening": self.full_chk.isChecked(),
             "rules": rules_state(),
+            "room_types": dict(ROOM_TYPES),
+            "calc_rules": getattr(self, "_calc_rules", CALC_RULES),
             "skip_unglazed": self.skip_chk.isChecked(),
             "glaze_limit": self.glaze_spin.value(),
             "frame_mm": self.frame_spin.value(),
@@ -13456,6 +13629,15 @@ class MainWindow(QMainWindow):
         self._mark_clean()
         self.statusBar().showMessage(f"Project opened: {path}", 8000)
 
+    def _old_rules_note(self, has_work):
+        """A project that was worked out before the energy rules were corrected says so until it has been checked again."""
+        lab = getattr(self, "xa_old_lbl", None)
+        old = has_work and getattr(self, "_calc_rules", CALC_RULES) < CALC_RULES
+        if lab is not None:
+            lab.setVisible(bool(old))
+        if old:
+            self.toast("This project was worked out under older energy rules. Run Energy (XA) again: some results may differ from what was submitted.", ms=12000)
+
     def _apply_project_data(self, data):
         if getattr(self, "_undo", None) is not None:
             self._undo.clear()
@@ -13468,6 +13650,10 @@ class MainWindow(QMainWindow):
         self.frame_chk.setChecked(bool(data.get("deduct_frames", False)))
         self.full_chk.setChecked(bool(data.get("light_full_opening", False)))
         apply_rules(data.get("rules"))
+        ROOM_TYPES.clear()
+        ROOM_TYPES.update({_room_key(k): v for k, v in (data.get("room_types") or {}).items() if v in dict(ROOM_KINDS)})
+        self._calc_rules = int(data.get("calc_rules") or 0)
+        self._old_rules_note(bool(data.get("rooms") or data.get("schedule")))
         self.skip_chk.setChecked(bool(data.get("skip_unglazed", True)))
         self.glaze_spin.setValue(float(data.get("glaze_limit", 20.0) or 20.0))
         self.internal_tags = set(data.get("internal_tags", []))
@@ -17133,6 +17319,12 @@ class MainWindow(QMainWindow):
                 vb.addWidget(lab)
             v = vb
 
+        self.xa_old_lbl = QLabel("<b>This project was worked out under older rules.</b> Since then the floor area (passages count, garages do not), windows over 20%, "
+                                 "the weight of walls and the sides of overhangs are worked out more exactly. Press Run and compare with what was submitted.")
+        self.xa_old_lbl.setWordWrap(True)
+        self.xa_old_lbl.setStyleSheet("background:#fff4d6;color:#5a4300;border:2px solid #d9a21b;border-radius:6px;padding:8px 10px;")
+        self.xa_old_lbl.hide()
+        v.addWidget(self.xa_old_lbl)
         heading("Where is the building?",
                 "Two quick steps: click the province, then pick the nearest town. The energy zone is set for you.")
         v.addWidget(self._make_units_chk())
@@ -17464,10 +17656,10 @@ class MainWindow(QMainWindow):
                            "Custom and type your supplier's figures when you have them. "
                            "E = solar exposure factor, 1.0 = no shading credit."))
         _an = QLabel(XA_AVAIL_NOTE); _an.setWordWrap(True); v.addWidget(_an)
-        self.xa_glass_table = QTableWidget(0, 8)
+        self.xa_glass_table = QTableWidget(0, 9)
         self.xa_glass_table.setHorizontalHeaderLabels(["Tag", "Frame type", "Glass type", "Glass U-value",
                                                        "Solar gain S", "Exposure E", "Window U (glass + frame)",
-                                                       "Overhang / shade projection P (mm)"])
+                                                       "Overhang / shade projection P (mm)", "Overhang goes past both sides by P"])
         self.xa_glass_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.xa_glass_table.setMinimumHeight(120)
         self.xa_glass_table.setItemDelegate(GlassItemDelegate(self.xa_glass_table))
@@ -17523,6 +17715,7 @@ class MainWindow(QMainWindow):
         v.addLayout(gr_)
         bot = QHBoxLayout()
         run = QPushButton("Run XA check")
+        run.clicked.connect(lambda *_: (setattr(self, "_calc_rules", CALC_RULES), self.xa_old_lbl.hide()))
         run.clicked.connect(self._run_xa)
         prev = QPushButton("Preview XA report")
         prev.clicked.connect(lambda: self.preview_pdf_report(self._write_xa_pdf, self._run_xa))
@@ -17976,6 +18169,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "lt_tbl"):
             self._lt_refresh()                      # rooms may have changed: lights per room follow them
         zone = self.xa_zone.currentText()
+        for el in self.xa_elements:
+            el["type"] = xa_wall_type(el) or el.get("type", "")
         for key, _t, _h, types, _p, _d in XA_CATEGORIES:
             t = self.xa_tables[key]
             t.setRowCount(0)
@@ -18069,6 +18264,19 @@ class MainWindow(QMainWindow):
         top2.addWidget(QLabel("Used on:" if xa_category(el.get("type", "")) != "floors" else "On floor:"))
         top2.addWidget(where_edit, 1)
         top2.addWidget(QLabel("Area (m2):")); top2.addWidget(area_edit)
+        mass_edit = QDoubleSpinBox()
+        mass_edit.setRange(0.0, 3000.0)
+        mass_edit.setDecimals(0)
+        mass_edit.setSpecialValueText("from the layers")
+        mass_edit.setSuffix(" kg/m2")
+        try:
+            mass_edit.setValue(float(el.get("mass_kg") or 0.0))
+        except (TypeError, ValueError):
+            pass
+        mass_edit.setToolTip("The weight decides whether the wall is heavy (270 kg/m2 or more) or light. It is worked out from the layers. "
+                             "Type the supplier's figure here if you have it; 0 goes back to the layers.")
+        if xa_category(el.get("type", "")) == "walls":
+            top2.addWidget(QLabel("Wall weight:")); top2.addWidget(mass_edit)
         lay.addLayout(top2)
         tbl = QTableWidget(0, 5)
         tbl.setHorizontalHeaderLabels(["Material", "Thickness mm", "Conductivity W/mK", "Fixed R (m2K/W)", "R"])
@@ -18137,7 +18345,7 @@ class MainWindow(QMainWindow):
                 if it:
                     it.setText(f"{rr:.3f}")
             tmp = {"type": typ.currentText(), "films": films.isChecked(), "layers": layers,
-                   "name": name.text()}
+                   "name": name.text(), "mass_kg": mass_edit.value()}
             res = xa_check_element(tmp, self.xa_zone.currentText())
             draw_prev()
             info.setText(f"Total R {res['total']:.2f}   |   required for zone {self.xa_zone.currentText()}: "
@@ -18175,6 +18383,7 @@ class MainWindow(QMainWindow):
         tbl.currentCellChanged.connect(lambda *_a: draw_prev())
         typ.currentTextChanged.connect(recalc)
         films.toggled.connect(recalc)
+        mass_edit.valueChanged.connect(recalc)
         bar = QHBoxLayout()
         a = QPushButton("Add layer")
         a.clicked.connect(lambda: (add_row(), recalc()))
@@ -18216,9 +18425,10 @@ class MainWindow(QMainWindow):
             el["where"] = where_edit.currentText().strip()
             el["area"] = area_edit.text().strip()
             el["layers"] = [row_data(i) for i in range(tbl.rowCount())]
+            el["mass_kg"] = mass_edit.value()
             self._xa_refresh()
 
-    MAIN_ROOM_RE = re.compile(r"bed|lounge|living|dining|family|tv|study|main", re.I)
+    MAIN_ROOM_RE = re.compile(r"bed|lounge|living|dining|family|tv|study|main|slaapk|sitkamer|leefkamer|woonkamer|eetkamer|studeer", re.I)
 
     def orientation_summary(self):
         """Plain-language summary used on screen and in both reports."""
@@ -18570,7 +18780,7 @@ class MainWindow(QMainWindow):
         rows = self.lt_rows()
         inn = sum(r["kwh"] for r in rows)
         ext = self.lt_ext_kwh()
-        nfa = sum(r.area_m2 for r in self.xa_rooms() if not EXTERNAL_RE.search(r.name or ""))
+        nfa = sum(r.area_m2 for r in self.xa_rooms() if not is_outside(r.name))
         load_w = sum(r["n"] * r["w"] for r in rows) + sum(e["n"] * e["w"] for e in self._lt_ext)
         led = self.lt_lamp.currentIndex() in (0, 1)
         return {"nfa": nfa, "allow_w": self._lt_lpd() * nfa, "load_w": load_w, "led": led, "kwh_m2": self.lt_kwh_m2.value(),
@@ -18840,7 +19050,7 @@ class MainWindow(QMainWindow):
             g = unit_label(r.unit) or "No unit"
             c_ = self._lt_calc(r)
             a_ = grp.setdefault(g, [0.0, 0.0])
-            if not EXTERNAL_RE.search(r.name or "") and (r.unit or not excluded_reason(r.name)):
+            if not is_outside(r.name) and (r.unit or not excluded_reason(r.name)):
                 a_[0] += r.area_m2
             a_[1] += c_["n"] * c_["w"]
         grp = {g_: v_ for g_, v_ in grp.items() if v_[0] > 0}          # common areas with no floor area (passages, stoeps) are not a unit
@@ -18958,7 +19168,7 @@ class MainWindow(QMainWindow):
         return list(out.items())
 
     def _hw_people(self, rooms, whole):
-        beds = sum(1 for r in rooms if re.search(r"bed", r.name, re.I) and not re.search(r"bath", r.name, re.I))
+        beds = sum(1 for r in rooms if is_bedroom(r.name))
         if whole:
             try:
                 return max(1, int(float(str(self.rd.get("population", "")).split()[0])))
@@ -19303,7 +19513,7 @@ class MainWindow(QMainWindow):
         result lists how many geysers of which size the building needs. Collectors are shared over the units by number of people."""
         import math
         names_ = list(units)
-        beds = {n: sum(1 for r in units[n] if re.search(r"bed", r.name, re.I) and not re.search(r"bath", r.name, re.I)) for n in names_}
+        beds = {n: sum(1 for r in units[n] if is_bedroom(r.name)) for n in names_}
         sumb = sum(beds.values())
         typed = d.get("ppl") or 0
         ppl_u = {}
@@ -19322,7 +19532,7 @@ class MainWindow(QMainWindow):
         entries, subs = [], []
         for n in names_:
             rooms_u = units[n]
-            nfa = sum(r.area_m2 for r in rooms_u if not EXTERNAL_RE.search(r.name or ""))      # the 80 m2 of category 1 is the whole floor area, passages too
+            nfa = sum(r.area_m2 for r in rooms_u if not is_outside(r.name))      # the 80 m2 of category 1 is the whole floor area, passages too
             cat1 = {1: True, 2: False}.get(int(d.get("cat", 0)), 0 < nfa <= 80.0)
             pp = ANNEX_B["store_cat1"] if cat1 else ANNEX_B["store_l"]
             lit = ANNEX_B["hotw_cat1"] if cat1 else ANNEX_B["hotw_l"]
@@ -19385,7 +19595,7 @@ class MainWindow(QMainWindow):
             ppl = ppls[key]
             col_ = (sh_total * ppl / sol_p if sol_p else 0.0) if shared else d.get("col", 0.0)
             pre_ = d.get("pre", 0.0) if _hw_is_solar(str(d.get("sys", ""))) else 0.0
-            nfa_ = sum(r_.area_m2 for r_ in rooms if not EXTERNAL_RE.search(r_.name or ""))
+            nfa_ = sum(r_.area_m2 for r_ in rooms if not is_outside(r_.name))
             cat1 = {1: True, 2: False}.get(int(d.get("cat", 0)), 0 < nfa_ <= 80.0)
             units = self._hw_units(rooms) if whole else []
             if len(units) >= 2:
@@ -19803,7 +20013,7 @@ class MainWindow(QMainWindow):
             if v["P_mm"] <= 0:
                 res, ok = "no projection", False
             elif v["P_mm"] + 1e-9 >= need:
-                res, ok = "shaded", True
+                res, ok = ("shaded", True) if (self.xa_glass.get(tag) or {}).get("side") == "yes" else ("deep enough, not past both sides", False)
             else:
                 res, ok = "not shaded", False
             if not rel:
@@ -19817,7 +20027,7 @@ class MainWindow(QMainWindow):
         intro = ("The overhang above every window was measured from the IFC model (roofs, slabs, beams and soffits). P is how far "
                  "the projection sticks out from the glass. H is the vertical distance from the underside of the projection down to "
                  "the bottom of the glass. The worst window of each type is shown. Glazing facing W, NW, N, NE and E counts as "
-                 f"shaded when P is at least {mult:.2f} x H (latitude {self._xa_latitude():.1f} degrees south, table 3).")
+                 f"shaded when the projection goes past both sides of the glass by P (5.2.1) and P is at least {mult:.2f} x H (latitude {self._xa_latitude():.1f} degrees south, table 3).")
         return intro, head, rows, [10, 9, 10, 17, 12, 22, 20]
 
     def _air_report_parts(self, cell, okc, badc):
@@ -19849,7 +20059,7 @@ class MainWindow(QMainWindow):
         lat, lon = self._site_lonlat()
         north = self._north_deg()
         rooms = self.xa_rooms()
-        beds = sum(1 for r in rooms if re.search(r"bed", r.name, re.I) and not re.search(r"bath", r.name, re.I))
+        beds = sum(1 for r in rooms if is_bedroom(r.name))
         try:
             persons = int(float(str(self.rd.get("population", "")).split()[0]))
         except (ValueError, IndexError):
@@ -20045,6 +20255,8 @@ class MainWindow(QMainWindow):
                 if abs(v - float(self.xa_glass[t].get("P") or 0.0)) > 1e-9:
                     self.xa_glass[t]["P_src"] = "manual"          # a typed value replaces the measured one
                     self.xa_glass[t]["H"] = 0.0                   # and H goes back to the window height
+                    if self.xa_glass[t].get("side_src") != "manual":
+                        self.xa_glass[t]["side"] = ""             # the sides were measured for the old overhang
                 self.xa_glass[t]["P"] = v
 
     # ---------- SANS 10400-XA:2026 extra checks: roof lights, category 1 wall, air conditioning, sensors ----------
@@ -20251,6 +20463,16 @@ class MainWindow(QMainWindow):
                               f"gap above the glass G = {shd_['G_mm']} mm, glass {shd_['glass_mm']} mm, so H = {shd_['H_mm']} mm. "
                               "Type a value to replace it.")
             gt.setItem(r, 7, pi)
+            if shd_ and g.get("side_src") != "manual" and g.get("P_src") != "manual" and shd_.get("side_ok") is not None:      # measured from the model
+                g["side"] = "yes" if shd_["side_ok"] else "no"
+            sb_ = QComboBox()
+            for tx_, dv_ in (("Not confirmed", ""), ("Yes", "yes"), ("No", "no")):
+                sb_.addItem(tx_, dv_)
+            sb_.setCurrentIndex(max(0, sb_.findData(g.get("side", ""))))
+            sb_.setToolTip("SANS 10400-XA 5.2.1: the overhang must go past both sides of the glass by the same distance P as it sticks out "
+                           "(or there is an equivalent reveal). Only then does the window count as shaded.")
+            sb_.currentIndexChanged.connect(lambda _i, g_=g, sb_=sb_: g_.update(side=sb_.currentData(), side_src="manual"))
+            gt.setCellWidget(r, 8, sb_)
 
             def frame_u(r=r, t=t):
                 name = gt.cellWidget(r, 1).currentText()
@@ -20320,6 +20542,7 @@ class MainWindow(QMainWindow):
         self.xa_fen_results = []
         self.xa_use = {}
         self.xa_shade_credit = []
+        no_side = set()
         self.xa_head_entries = {}
         north = self._north_deg()
         lat = self._xa_latitude()
@@ -20362,6 +20585,9 @@ class MainWindow(QMainWindow):
                     shaded = pmm > 0 and pmm + 1e-9 >= hmm * mult
                     if cred:
                         shaded = bool(cred["all_ok"])
+                    if shaded and self.xa_glass.get(tag, {}).get("side") != "yes":
+                        shaded = False                          # deep enough, but not (known to be) wide enough: 5.2.1 a
+                        no_side.add(tag)
                     for code, q_ in facing_parts(base_side, over_side, tag, qty):
                         og["wins"].append({"vent": o.openable_m2 * q_, "area": o.area_m2 * q_, "u": u, "s": sg,
                                            "sector": compass_sector(code, north) if code else "",
@@ -20387,6 +20613,9 @@ class MainWindow(QMainWindow):
                 it = QTableWidgetItem(val)
                 ft.setItem(r, c, it)
         rows_o, by_sector, notes_o = xa_orientation_check(orient_groups, north, lat)
+        if no_side:
+            notes_o.append("The overhang over %s is deep enough, but it counts as shading only when it also goes past both sides of the glass by the same distance (5.2.1). "
+                           "Confirm it in the last column of the glass table." % ", ".join(sorted(no_side)))
         for i_, fr in enumerate(self.xa_fen_results):
             nof_ = sorted({w_["tag"] for w_ in orient_groups[fr["floor"]]["wins"] if XA_FRAMES.get(self.xa_glass.get(w_["tag"], {}).get("frame", "")) is None
                            and self.xa_glass.get(w_["tag"], {}).get("frame") != "Custom frame U-value" and self.xa_glass.get(w_["tag"], {}).get("type") != "Custom"})
@@ -21254,7 +21483,8 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
 <span style="font-size:9pt; color:#444444;">Energy zone {e(zone)}{(' - ' + e(town)) if town in XA_TOWNS else ''}
  &nbsp;|&nbsp; {today}</span></td></tr></table>
 <table width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="{RED}" height="3"></td></tr></table>
-{self._project_info_html()}"""]
+{self._project_info_html()}
+<p style="font-size:8pt; color:#555555;">Checked against {XA_EDITION}. Worked out with MCP Practice Suite {e(app_version() or '1.86')}.</p>"""]
         body = _TagList(body)
         rows = []
         for el in self.xa_elements:
@@ -21534,7 +21764,7 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
             rooms = self.xa_rooms()
         except Exception:
             rooms = []
-        inside = [rm for rm in rooms if not EXTERNAL_RE.search(rm.name or "")]
+        inside = [rm for rm in rooms if not is_outside(rm.name)]
         hab = [rm for rm in inside if xa_counts(rm)]
         self.xa_nett.setText(f"{sum(rm.area_m2 for rm in hab):.2f} m2" if hab else "-")
         code = self.xa_occ.currentText().split(" - ")[0].strip()
@@ -21724,7 +21954,7 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
                 f'<th bgcolor="#DCDCDC" align="left" style="padding:5px; font-size:9pt;">Result</th><th bgcolor="#DCDCDC" style="padding:5px; font-size:9pt;">Status</th></tr>'
                 f'{"".join(body)}</table>'
                 f'<p style="font-size:10pt; font-weight:bold;">{e(overall)}</p>'
-                f'<p style="font-size:9pt; color:#666666;">{e(rd.get("company") or APP_NAME)}  |  SANS Compliance Suite. Supports, and does not replace, the competent person\'s rational design.</p>'
+                f'<p style="font-size:9pt; color:#666666;">Checked against {e(XA_EDITION)} and {e(RULES_EDITION[0])}. Worked out with version {e(app_version() or '1.86')}.<br>{e(rd.get("company") or APP_NAME)}  |  SANS Compliance Suite. Supports, and does not replace, the competent person\'s rational design.</p>'
                 f'</body></html>')
 
     def _render_html_image(self, html, width=900, scale=3.0):
@@ -21941,7 +22171,8 @@ Energy Efficiency Report (SANS 10400-XA)</span><br>
                  f'<p style="font-size:9pt; color:#666666;">THIS REPORT WAS COMPILED BY</p>'
                  f'<p style="font-size:12pt; font-weight:bold; color:#222222; margin-top:0px;">'
                  f'{e(rd["prepared_by"] or rd["company"])}'
-                 f'{(" &nbsp;(Reg. " + e(rd["reg_no"]) + ")") if rd["reg_no"] else ""}</p>']
+                 f'{(" &nbsp;(Reg. " + e(rd["reg_no"]) + ")") if rd["reg_no"] else ""}</p>'
+                 f'<p style="font-size:8pt; color:#777777;">Checked against {e(XA_EDITION)}. Worked out with MCP Practice Suite {e(app_version() or '1.86')}.</p>']
         if rd["contact"]:
             cover.append(f'<p style="font-size:8pt; color:#777777;">{e(rd["contact"])}</p>')
 
@@ -22682,7 +22913,8 @@ color:{'#1B7F3B' if n_ok == len(self.results) else RED};">{n_ok} / {len(self.res
 <p style="font-size:8pt; color:#555555;">Natural light = {'whole opening including frame' if LIGHT_FULL_OPENING[0] else 'glazed area'} / floor area (minimum {RULES[self.rule_box.currentText()]:g}%,
 at least {MIN_LIGHT_M2:g} m&sup2; on the 10% rule). Ventilation = openable area / floor area (minimum {VENT_PERCENT:g}% and not less than {MIN_VENT_M2:g} m&sup2;, or {MIN_VENT_CAT1_M2:g} m&sup2; for category 1 rooms). Rules follow {RULES_EDITION[0]}. SANS 10400-O Edition 4 was gazetted on 30 May 2025: confirm the numbers against the edition in force.
 Passages and circulation spaces need neither.
-Glazing limit: glazing may not exceed {GLAZE_LIMIT[0]:g}% of the net floor area, otherwise a rational design is needed.</p>
+Windows over {GLAZE_LIMIT[0]:g}% of a storey's nett floor area must meet SANS 10400-XA table 4: see the Energy report. The figure per room is a guide.
+Worked out with MCP Practice Suite {e(app_version() or '1.86')}.</p>
 <p style="font-size:9pt; font-weight:bold;">{e(glazing_summary(self.results))}</p>"""]
         body = _TagList(body)
         body.sec = 'Building totals'

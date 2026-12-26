@@ -51,3 +51,38 @@ b = M.check_room(R("Lounge", 20.0, "W1:1"), {"W1": M.Opening("W1", 2000, 1500, 8
 assert a["glaze_pct"] == b["glaze_pct"] == 15.0 and b["glazed"] < a["glazed"]
 w.update_glazing_status()
 print("ok light page")
+# ---- wall weight decides heavy or light
+import re
+for nm, pr in M.XA_PRESETS.items():
+    if pr[0] in (M.W_HEAVY, M.W_LIGHT):
+        el = {"name": nm, "type": pr[0], "layers": [M.make_layer(l) for l in pr[2]]}
+        m, src = M.wall_mass(el)
+        assert m is not None and M.xa_wall_type(el) == pr[0], (nm, m)
+        print("   %4.0f kg/m2  %s" % (m, nm))
+aac = {"name": "AAC", "type": M.W_HEAVY, "layers": [M.make_layer({"mat": "AAC block (aerated concrete ~600 kg/m3)", "t": 200})]}
+c = M.xa_check_element(aac, "1")
+assert c["type"] == M.W_LIGHT and c["req"] == 2.2 and not c["ok"]                     # called heavy, but it is not
+assert M.xa_check_element(dict(aac, mass_kg=300), "1")["req"] == 0.60
+assert M.xa_wall_type({"type": M.W_HEAVY, "layers": [M.make_layer({"mat": "Custom (type conductivity)", "t": 200})]}) == M.W_HEAVY   # not known: as chosen
+print("ok wall weight")
+# ---- room names, also in Afrikaans, and types set by hand
+K = M.room_kind
+for n_, k_ in {"Gang": "passage", "Ingangsportaal": "passage", "Motorhuis": "garage", "Dubbelmotorhuis": "garage", "Voorstoep": "outside", "Stoorkamer": "store",
+               "Gastetoilet": "wc", "Badkamer": "bath", "Hoofslaapkamer": "room", "Kombuis": "room", "Bedroom 1": "room", "Passage": "passage", "Bathroom 2": "bath", "WC": "wc"}.items():
+    assert K(n_) == k_, (n_, K(n_))
+assert M.is_bedroom("Slaapkamer 2") and M.is_bedroom("Main Bed") and not M.is_bedroom("Bathroom") and not M.is_bedroom("Badkamer")
+assert K("Braai room") == "outside"
+M.ROOM_TYPES["braai room"] = "room"
+assert K("Braai  Room") == "room" and not M.xa_area_excluded("Braai room") and w.project_data()["room_types"] == {"braai room": "room"}
+w._apply_project_data({"rooms": [], "schedule": [], "rules": None})
+assert not M.ROOM_TYPES and w._calc_rules == 0
+print("ok room types")
+# ---- an overhang counts only when it also goes past both sides
+sh = dict(clr, S=0.55, type="Custom", frame="Aluminium - no thermal break (U 5.9)", P=2000.0, P_src="manual")
+w.xa_rooms = lambda: state["rooms"]
+w.xa_schedule = lambda: state["sched"]
+f = run(rooms, S, {"W1": sh})[0]
+assert not f["ok"] and any("both sides" in n for n in w.xa_orient["notes"]), (f, w.xa_orient["notes"])
+f = run(rooms, S, {"W1": dict(sh, side="yes", side_src="manual")})[0]
+assert f["ok"], f                                                                    # SHGC 0.55 is under 0.66 when shaded
+print("ok shading sides")
